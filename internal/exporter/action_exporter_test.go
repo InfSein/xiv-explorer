@@ -494,6 +494,94 @@ func TestRenderActionSheetImagesAndBalancedSlicing(t *testing.T) {
 	}
 }
 
+func TestRenderActionCompactImageLayoutAndCompactness(t *testing.T) {
+	job := gamedata.JobSkillGroup{
+		ID:           19,
+		NameCn:       "骑士",
+		Abbreviation: "PLD",
+		IconID:       62119,
+		RoleGroup:    gamedata.JobRoleTank,
+	}
+	actionByID := make(map[int]gamedata.JobActionEntry)
+	var jobIDs []int
+	for i := 1; i <= 18; i++ {
+		id := 1000 + i
+		jobIDs = append(jobIDs, id)
+		actionByID[id] = gamedata.JobActionEntry{
+			ID:          id,
+			Source:      "action",
+			NameCn:      fmt.Sprintf("测试剑技 %02d", i),
+			IconID:      2000 + i,
+			ClassJobID:  19,
+			Description: "对目标发动物理攻击 威力：220\n追加效果：持续伤害与减伤防护。\n多行说明用于拉开详图与精简图高度差距。",
+		}
+	}
+	var roleIDs []int
+	for i := 1; i <= 6; i++ {
+		id := 2000 + i
+		roleIDs = append(roleIDs, id)
+		actionByID[id] = gamedata.JobActionEntry{
+			ID:           id,
+			Source:       "action",
+			NameCn:       fmt.Sprintf("职能防御技 %02d", i),
+			IconID:       3000 + i,
+			IsRoleAction: true,
+			Description:  "减轻自身受到的伤害 20%。",
+		}
+	}
+	var traits []gamedata.JobTraitEntry
+	for i := 1; i <= 6; i++ {
+		traits = append(traits, gamedata.JobTraitEntry{
+			ID:          4000 + i,
+			NameCn:      fmt.Sprintf("骑士特性 %02d", i),
+			IconID:      5000 + i,
+			Description: "特定技能的威力获得提升。",
+		})
+	}
+	roster := &gamedata.JobSkillRoster{
+		Job:            job,
+		PvEJobActions:  jobIDs,
+		PvERoleActions: roleIDs,
+		PvETraits:      traits,
+	}
+	doc, err := BuildActionSheetDocumentFromResolver(roster, ActionExportPvE, i18n.LangZH, "7.58", func(id, _ int) *gamedata.JobActionEntry {
+		a, ok := actionByID[id]
+		if !ok {
+			return nil
+		}
+		cp := a
+		return &cp
+	})
+	if err != nil {
+		t.Fatalf("构建测试文档失败: %v", err)
+	}
+
+	loadIcon := func(iconID int) (*image.RGBA, error) {
+		return makeSyntheticIconRGBA(iconID), nil
+	}
+	detailed, err := RenderActionSheetImages(context.Background(), doc, ActionExportOptions{}, loadIcon)
+	if err != nil {
+		t.Fatalf("渲染详图失败: %v", err)
+	}
+	compact, err := RenderActionCompactImage(context.Background(), doc, loadIcon)
+	if err != nil {
+		t.Fatalf("渲染精简图标图失败: %v", err)
+	}
+	if compact.ItemCount != doc.TotalItems || compact.Width != actionImgWidthDIP*int(actionImgScale) {
+		t.Fatalf("精简图标图尺寸或条目数异常: %+v", compact)
+	}
+	img, err := png.Decode(bytes.NewReader(compact.PNG))
+	if err != nil {
+		t.Fatalf("精简图标图不是合法 PNG: %v", err)
+	}
+	if img.Bounds().Dx() != compact.Width || img.Bounds().Dy() != compact.Height {
+		t.Fatalf("精简图标图解码尺寸不匹配: got=%+v want=%dx%d", img.Bounds(), compact.Width, compact.Height)
+	}
+	if compact.Height >= detailed.FullHeight/2 {
+		t.Fatalf("精简图标图未达到预期高度压缩效果: compact=%d detailed=%d", compact.Height, detailed.FullHeight)
+	}
+}
+
 func TestActionServiceEndToEndExports(t *testing.T) {
 	svc := gamedata.NewService(buildTestActionStore())
 	expSvc := NewActionService(svc)
@@ -559,7 +647,30 @@ func TestActionServiceEndToEndExports(t *testing.T) {
 		t.Fatalf("未生成第一张切分图: %v", err)
 	}
 
-	// 3. 图片 + Excel 打包为 ZIP
+	// 3. 精简图标图单文件导出
+	compactPath := filepath.Join(t.TempDir(), "pld-compact.png")
+	if err := expSvc.StartExport(ActionExportOptions{
+		JobID:      19,
+		Mode:       ActionExportPvE,
+		Format:     ActionExportCompactImage,
+		Lang:       i18n.LangZH,
+		OutputPath: compactPath,
+	}, nil); err != nil {
+		t.Fatalf("StartExport CompactImage 失败: %v", err)
+	}
+	p = waitDone()
+	if !p.IsCompleted || p.ErrorMessage != "" || p.CompactImageBytes == 0 {
+		t.Fatalf("精简图标图导出未完成: %+v", p)
+	}
+	compactRaw, err := os.ReadFile(compactPath)
+	if err != nil {
+		t.Fatalf("读取精简图标图失败: %v", err)
+	}
+	if _, err := png.Decode(bytes.NewReader(compactRaw)); err != nil {
+		t.Fatalf("精简图标图文件不是合法 PNG: %v", err)
+	}
+
+	// 4. 全部导出打包为 ZIP（详细完整图 + 切分图 + 精简图标图 + Excel）
 	zipPath := filepath.Join(t.TempDir(), "pld-both.zip")
 	if err := expSvc.StartExport(ActionExportOptions{
 		JobID:               19,
@@ -574,7 +685,7 @@ func TestActionServiceEndToEndExports(t *testing.T) {
 		t.Fatalf("StartExport Both Zip 失败: %v", err)
 	}
 	p = waitDone()
-	if !p.IsCompleted || p.FullImageBytes == 0 || p.XLSXBytes == 0 {
+	if !p.IsCompleted || p.FullImageBytes == 0 || p.CompactImageBytes == 0 || p.XLSXBytes == 0 {
 		t.Fatalf("组合 ZIP 导出异常: %+v", p)
 	}
 	zr, err := zip.OpenReader(zipPath)
@@ -582,15 +693,23 @@ func TestActionServiceEndToEndExports(t *testing.T) {
 		t.Fatalf("打开组合 ZIP 失败: %v", err)
 	}
 	defer zr.Close()
-	if len(zr.File) != 1+p.SliceCount+1 {
-		t.Fatalf("组合 ZIP 文件数量异常: got=%d want=%d", len(zr.File), 2+p.SliceCount)
+	if len(zr.File) != 1+p.SliceCount+1+1 {
+		t.Fatalf("组合 ZIP 文件数量异常: got=%d want=%d", len(zr.File), 3+p.SliceCount)
 	}
+	wantCompactName := ActionCompactImageFileName(base, i18n.LangZH)
+	foundCompact := false
 	for _, f := range zr.File {
+		if f.Name == wantCompactName {
+			foundCompact = true
+		}
 		if strings.HasSuffix(f.Name, ".png") && !strings.Contains(f.Name, i18n.T(i18n.LangZH, "actions_export.file_suffix_full")) {
 			if f.UncompressedSize64 > uint64(DefaultMaxActionSliceBytes) {
-				t.Fatalf("ZIP 中切分图片 %s 超过 4MB: %d", f.Name, f.UncompressedSize64)
+				t.Fatalf("ZIP 中图片 %s 超过 4MB: %d", f.Name, f.UncompressedSize64)
 			}
 		}
+	}
+	if !foundCompact {
+		t.Fatalf("组合 ZIP 中缺少精简图标图 %s", wantCompactName)
 	}
 }
 
@@ -622,7 +741,7 @@ func TestActionExporterRealClientIfConfigured(t *testing.T) {
 		}
 
 		actSvc := NewActionService(svc)
-		bundle, iErr := actSvc.renderActionImagesWithProgress(context.Background(), doc, ActionExportOptions{
+		bundle, iconMap, iErr := actSvc.renderActionImagesWithProgress(context.Background(), doc, ActionExportOptions{
 			MaxSliceBytes:       DefaultMaxActionSliceBytes,
 			TargetPageHeightDIP: DefaultActionPageHeightDIP,
 		}, nil)
@@ -636,6 +755,16 @@ func TestActionExporterRealClientIfConfigured(t *testing.T) {
 			if len(sl.PNG) > DefaultMaxActionSliceBytes {
 				t.Fatalf("职业 #%d 第 %d 张切片超过 4MB: %d", jobID, sl.Index, len(sl.PNG))
 			}
+		}
+		compactRes, cErr := actSvc.renderActionCompactImageWithProgress(context.Background(), doc, iconMap, nil)
+		if cErr != nil {
+			t.Fatalf("职业 #%d 精简图标图渲染失败: %v", jobID, cErr)
+		}
+		if len(compactRes.PNG) == 0 || compactRes.Height >= bundle.FullHeight {
+			t.Fatalf("职业 #%d 精简图标图尺寸异常: compact=%d full=%d", jobID, compactRes.Height, bundle.FullHeight)
+		}
+		if len(compactRes.PNG) > DefaultMaxActionSliceBytes {
+			t.Fatalf("职业 #%d 精简图标图超过 4MB: %d", jobID, len(compactRes.PNG))
 		}
 	}
 }

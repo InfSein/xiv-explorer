@@ -487,21 +487,6 @@ func (a *App) renderTextSearchView(c *ui.Context) {
 							a.runTextSearch(false)
 						}
 					})
-
-					// 匹配模式实时反馈胶囊（悬停展示语法提示）
-					modeLbl := a.t("text_search.mode_fuzzy")
-					modeTip := a.t("text_search.mode_fuzzy_tip")
-					modeKind := pillNeutral
-					if parsed.Mode == gamedata.TextMatchExact {
-						modeLbl = a.t("text_search.mode_exact")
-						modeTip = a.t("text_search.mode_exact_tip")
-						modeKind = pillAccent
-					}
-					modeBox := ui.Box(c.Key("ts-mode-badge")).Shrink(0)
-					kitTooltip(c, modeBox, modeTip)
-					modeBox.Children(func() {
-						drawPill(c, modeLbl, modeKind)
-					})
 				})
 
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {

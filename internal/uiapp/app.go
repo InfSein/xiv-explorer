@@ -1,9 +1,13 @@
 package uiapp
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"image/png"
 	"io/fs"
+	"math"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -135,6 +139,10 @@ type App struct {
 	playerPopoverOpen    bool
 	playerSeekPos        float64
 	lastOpenedURL        string
+	lastOpenedLocalPath  string
+	openPathHook         func(path string, isFile bool)
+	clipboardImageWriter func([]byte) error
+	musicExportHook      func(entry gamedata.MusicEntry, asOGG bool, data []byte)
 
 	// 多语言会话缓存与共享只读客户端句柄（消除切语言重加载与图标闪烁）
 	langSwitching      bool
@@ -158,6 +166,14 @@ type App struct {
 	saveRecPending bool
 	saveRecRunning bool
 	saveRecDone    chan struct{}
+
+	// AI 术语偏好记忆、翻译记录与智能助手会话历史及其异步落盘队列
+	aiHistory            config.AIHistoryStore
+	saveAIHistoryMu      sync.Mutex
+	saveAIHistoryNext    config.AIHistoryStore
+	saveAIHistoryPending bool
+	saveAIHistoryRunning bool
+	saveAIHistoryDone    chan struct{}
 
 	// 配置与引导/设置表单草稿
 	cfg              config.AppConfig
@@ -209,6 +225,9 @@ type App struct {
 	selectedItemID     int
 	selectedDetail     *gamedata.ItemDetail
 	showHQ             bool
+	showRecipeCrystals bool
+	itemFoldInitID     map[string]int
+	itemFoldOpen       map[string]bool
 	activeRecipeIdx    int
 	copiedKey          string
 	copiedUntil        time.Time
@@ -681,17 +700,23 @@ type App struct {
 	transCopiedUntil     time.Time
 	transGlossaryScroll  ui.ScrollState
 	transResultScroll    ui.ScrollState
+	transHistoryOpen     bool
+	transHistoryScroll   ui.ScrollState
+	transActiveHistoryID string
 
 	// 「工具 / 智能助手」状态
-	assistMessages     []assistantMessageItem
-	assistDraft        string
-	assistBusy         bool
-	assistSeq          uint64
-	assistCancel       context.CancelFunc
-	assistScroll       ui.ScrollState
-	assistScrollBottom bool
-	assistCopiedIdx    int
-	assistCopiedUntil  time.Time
+	assistMessages      []assistantMessageItem
+	assistDraft         string
+	assistBusy          bool
+	assistSeq           uint64
+	assistCancel        context.CancelFunc
+	assistScroll        ui.ScrollState
+	assistScrollBottom  bool
+	assistCopiedIdx     int
+	assistCopiedUntil   time.Time
+	assistSessionID     string
+	assistHistoryOpen   bool
+	assistHistoryScroll ui.ScrollState
 }
 
 type appUpdateState uint8
@@ -711,11 +736,22 @@ func NewApp(appVersion, dataDir string, schemasFS fs.FS) *App {
 	ensureDefaultFonts()
 	cfg, _ := config.LoadAppConfig(dataDir)
 	records, _ := config.LoadUserRecords(dataDir)
+	aiHistory := config.LoadAIHistory(dataDir)
 	initLang := i18n.LangZH
 	if cfg.Language != "" {
 		initLang = i18n.NormalizeLang(cfg.Language)
 	} else {
 		initLang = i18n.DetectSystemLanguage()
+	}
+	initVol := 75.0
+	if cfg.MusicVolume != nil {
+		v := *cfg.MusicVolume
+		if v < 0 {
+			v = 0
+		} else if v > 100 {
+			v = 100
+		}
+		initVol = float64(v)
 	}
 	a := &App{
 		appVersion:      appVersion,
@@ -725,6 +761,7 @@ func NewApp(appVersion, dataDir string, schemasFS fs.FS) *App {
 		listW:           itemListDefWidth,
 		cfg:             cfg,
 		records:         records,
+		aiHistory:       aiHistory,
 		lang:            initLang,
 		setupMode:       inferSetupMode(cfg.CNPath, cfg.GlobalPath, initLang),
 		draftCNPath:     cfg.CNPath,
@@ -739,6 +776,8 @@ func NewApp(appVersion, dataDir string, schemasFS fs.FS) *App {
 		bitmaps:         NewBitmapCache(600),
 		modelViewer:     newModelViewerState(cfg.CharacterPreset),
 		showHQ:          true,
+		itemFoldInitID:  make(map[string]int),
+		itemFoldOpen:    make(map[string]bool),
 		itemQuery: gamedata.ItemSearchQuery{
 			Filter:   "all",
 			Sort:     "id_asc",
@@ -799,7 +838,7 @@ func NewApp(appVersion, dataDir string, schemasFS fs.FS) *App {
 			PageSize:    30,
 		},
 		musicPageStr:        "1",
-		musicVolume:         75,
+		musicVolume:         initVol,
 		standaloneMusicLoop: true,
 		musicPlayer:         newMusicPlayer(),
 		playlistListW:       316,
@@ -884,6 +923,7 @@ func NewApp(appVersion, dataDir string, schemasFS fs.FS) *App {
 	}
 	a.rebuildFavIndex()
 	if a.musicPlayer != nil {
+		a.musicPlayer.SetVolume(initVol / 100.0)
 		a.musicPlayer.SetOnTrackEnd(func(trackKey string) {
 			a.dispatchUI(func() {
 				a.handlePlaylistTrackEnded(trackKey)
@@ -1040,6 +1080,149 @@ func (a *App) flushRecordsSave() {
 	if running && done != nil {
 		<-done
 	}
+}
+
+func (a *App) saveAIHistoryAsync() {
+	histCopy := a.aiHistory.Clone()
+	if a.win == nil {
+		_ = config.SaveAIHistory(a.dataDir, histCopy)
+		return
+	}
+	a.saveAIHistoryMu.Lock()
+	a.saveAIHistoryNext = histCopy
+	a.saveAIHistoryPending = true
+	if !a.saveAIHistoryRunning {
+		a.saveAIHistoryRunning = true
+		done := make(chan struct{})
+		a.saveAIHistoryDone = done
+		go func() {
+			defer close(done)
+			for {
+				a.saveAIHistoryMu.Lock()
+				if !a.saveAIHistoryPending {
+					a.saveAIHistoryRunning = false
+					a.saveAIHistoryMu.Unlock()
+					return
+				}
+				h := a.saveAIHistoryNext
+				a.saveAIHistoryPending = false
+				a.saveAIHistoryMu.Unlock()
+				_ = config.SaveAIHistory(a.dataDir, h)
+			}
+		}()
+	}
+	a.saveAIHistoryMu.Unlock()
+}
+
+func (a *App) flushAIHistorySave() {
+	a.saveAIHistoryMu.Lock()
+	done := a.saveAIHistoryDone
+	running := a.saveAIHistoryRunning
+	a.saveAIHistoryMu.Unlock()
+	if running && done != nil {
+		<-done
+	}
+}
+
+func (a *App) setMusicVolume(vol float64) {
+	if vol < 0 {
+		vol = 0
+	} else if vol > 100 {
+		vol = 100
+	}
+	a.musicVolume = vol
+	if a.musicPlayer != nil {
+		a.musicPlayer.SetVolume(vol / 100.0)
+	}
+	rounded := int(math.Round(vol))
+	if a.cfg.MusicVolume == nil || *a.cfg.MusicVolume != rounded {
+		a.cfg.MusicVolume = &rounded
+		a.saveConfigAsync()
+	}
+}
+
+func (a *App) openLocalDirectoryInExplorer(targetPath string, isFile bool) {
+	p := strings.TrimSpace(targetPath)
+	if p == "" {
+		return
+	}
+	a.lastOpenedLocalPath = p
+	if a.openPathHook != nil {
+		a.openPathHook(p, isFile)
+		return
+	}
+	if a.win == nil {
+		return
+	}
+	go func() {
+		if isFile {
+			if _, err := os.Stat(p); err == nil {
+				mygo.Shell.ShowItemInFolder(p)
+				return
+			}
+			dir := filepath.Dir(p)
+			_ = os.MkdirAll(dir, 0o755)
+			_ = mygo.Shell.OpenPath(dir)
+			return
+		}
+		_ = os.MkdirAll(p, 0o755)
+		_ = mygo.Shell.OpenPath(p)
+	}()
+}
+
+func encodeIconPNGWithService(svc *gamedata.Service, iconID int, variant string, hr1 bool) ([]byte, error) {
+	if svc == nil || iconID < 0 {
+		return nil, errors.New("unavailable")
+	}
+	raw, _, err := svc.ReadIconVariantRaw(iconID, variant, hr1)
+	if (err != nil || len(raw) == 0) && hr1 {
+		raw, _, err = svc.ReadIconVariantRaw(iconID, variant, false)
+	}
+	if err == nil && len(raw) > 0 {
+		return sqpack.DecodeTexToPNGWithCompression(raw, png.DefaultCompression)
+	}
+	if variant == "" {
+		img, imgErr := svc.GetIconImage(iconID, false)
+		if imgErr == nil && img != nil {
+			var buf bytes.Buffer
+			if encErr := png.Encode(&buf, img); encErr != nil {
+				return nil, encErr
+			}
+			return buf.Bytes(), nil
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return nil, errors.New("empty icon")
+}
+
+func (a *App) encodeIconPNG(iconID int, variant string, hr1 bool) ([]byte, error) {
+	return encodeIconPNGWithService(a.service, iconID, variant, hr1)
+}
+
+func (a *App) copyIconImageToClipboard(iconID int, variant string, hr1 bool) {
+	if a.service == nil || iconID < 0 {
+		return
+	}
+	if a.clipboardImageWriter != nil {
+		pngBytes, err := a.encodeIconPNG(iconID, variant, hr1)
+		if err == nil && len(pngBytes) > 0 {
+			_ = a.clipboardImageWriter(pngBytes)
+		}
+		return
+	}
+	if a.win == nil {
+		return
+	}
+	svc := a.service
+	go func() {
+		pngBytes, err := encodeIconPNGWithService(svc, iconID, variant, hr1)
+		if err != nil || len(pngBytes) == 0 {
+			return
+		}
+		_ = mygo.Clipboard.WriteImage(pngBytes)
+	}()
 }
 
 func (a *App) isFavorite(kind config.RecordKind, id int) bool {
@@ -1315,6 +1498,7 @@ func (a *App) Close() {
 	a.cancelAllAITasks()
 	a.flushConfigSave()
 	a.flushRecordsSave()
+	a.flushAIHistorySave()
 	if a.musicPlayer != nil {
 		a.musicPlayer.Close()
 	}

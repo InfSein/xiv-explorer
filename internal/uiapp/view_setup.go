@@ -757,18 +757,13 @@ func (a *App) renderSettingsView(c *ui.Context) {
 					// 页面主标题
 					ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Baseline).Gap(12).Children(func() {
 						ui.Text(c, a.t("settings.title")).FontSize(t.text.x3l).FontWeight(600).LetterSpacing(-0.3).TextColor(t.foreground)
-						numText(c, "v"+a.appVersion).FontSize(t.text.xs).TextColor(t.muted)
 					})
 
 					// 1. 语言与外观设置
-					langDesc := a.t("lang.desc") + " · " + a.t("lang.secondary_hint_"+string(a.Language()))
 					drawSettingsSection(c, a.t("settings.section_appearance"), "",
 						func() {
 							ui.Row(c).FillWidth().Padding(14, 16).Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(16).Children(func() {
-								ui.Column(c).Gap(2).Grow(1).Shrink(1).Children(func() {
-									ui.Text(c, a.t("lang.label")).FontSize(t.text.sm).FontWeight(500).TextColor(t.foreground)
-									ui.Text(c, langDesc).FontSize(t.text.xs).TextColor(t.muted)
-								})
+								ui.Text(c, a.t("lang.label")).FontSize(t.text.sm).FontWeight(500).TextColor(t.foreground).Grow(1).Shrink(1)
 								a.renderLanguageSegmentedBar(c, "settings-lang", false)
 							})
 						},
@@ -784,18 +779,18 @@ func (a *App) renderSettingsView(c *ui.Context) {
 						},
 					)
 
-					// 2. FF14 游戏客户端路径配置
+					// 2. 数据来源路径配置
 					pathDirty := normalizeUserPathInput(a.draftCNPath) != strings.TrimSpace(a.cfg.CNPath) ||
 						normalizeUserPathInput(a.draftGlobalPath) != strings.TrimSpace(a.cfg.GlobalPath)
-					drawSettingsSection(c, a.t("settings.section_clients"), a.t("settings.clients_footnote"),
+					drawSettingsSection(c, a.t("settings.section_clients"), "",
 						func() {
 							ui.Column(c).FillWidth().Padding(14, 16).Children(func() {
-								a.renderSinglePathInput(c, "settings-cn", a.t("settings.cn_label"), a.t("settings.cn_hint"), a.t("settings.cn_placeholder"), &a.draftCNPath, a.t("settings.cn_dialog"))
+								a.renderSinglePathInput(c, "settings-cn", a.t("settings.cn_label"), "", a.t("settings.cn_placeholder"), &a.draftCNPath, a.t("settings.cn_dialog"))
 							})
 						},
 						func() {
 							ui.Column(c).FillWidth().Padding(14, 16).Children(func() {
-								a.renderSinglePathInput(c, "settings-global", a.t("settings.global_label"), a.t("settings.global_hint"), a.t("settings.global_placeholder"), &a.draftGlobalPath, a.t("settings.global_dialog"))
+								a.renderSinglePathInput(c, "settings-global", a.t("settings.global_label"), "", a.t("settings.global_placeholder"), &a.draftGlobalPath, a.t("settings.global_dialog"))
 							})
 						},
 						func() {
@@ -852,14 +847,9 @@ func (a *App) renderSettingsView(c *ui.Context) {
 					}
 					statsText := emptyPlaceholder
 					if a.status != nil {
-						statsText = a.tf("settings.stats_summary",
-							"items", formatInt(a.status.Stats.TotalItems),
-							"recipes", formatInt(a.status.Stats.TotalRecipes),
-							"gather", formatInt(a.status.Stats.GatherableItems),
-							"ach", formatInt(a.status.Stats.TotalAchievements),
-							"ms", fmt.Sprintf("%d", a.status.Stats.LoadTimeMs),
-						)
+						statsText = fmt.Sprintf("%d ms", a.status.Stats.LoadTimeMs)
 					}
+					cfgPath := config.ConfigFilePath(a.dataDir)
 					backupDirDisp := a.snapshotDir()
 					if a.versionStatus != nil && a.versionStatus.SnapshotDir != "" {
 						backupDirDisp = a.versionStatus.SnapshotDir
@@ -868,8 +858,12 @@ func (a *App) renderSettingsView(c *ui.Context) {
 						func() { drawSettingKVRow(c, a.t("settings.kv_cn"), cnState) },
 						func() { drawSettingKVRow(c, a.t("settings.kv_global"), glState) },
 						func() { drawSettingKVRow(c, a.t("settings.kv_overview"), statsText) },
-						func() { drawSettingKVRow(c, a.t("settings.kv_config_path"), config.ConfigFilePath(a.dataDir)) },
-						func() { drawSettingKVRow(c, a.t("settings.kv_backup_dir"), backupDirDisp) },
+						func() {
+							a.drawSettingKVRowWithOpen(c, "settings-open-cfg", a.t("settings.kv_config_path"), cfgPath, true)
+						},
+						func() {
+							a.drawSettingKVRowWithOpen(c, "settings-open-snap", a.t("settings.kv_backup_dir"), backupDirDisp, false)
+						},
 					)
 				})
 			})
@@ -962,6 +956,19 @@ func drawSettingKVRow(c *ui.Context, label, value string) {
 	})
 }
 
+func (a *App) drawSettingKVRowWithOpen(c *ui.Context, btnKey, label, value string, isFile bool) {
+	t := themeOf(c)
+	ui.Row(c).FillWidth().MinHeight(42).Padding(8, 16).Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(12).Children(func() {
+		ui.Text(c, label).FontSize(t.text.sm).TextColor(t.subdued).Shrink(0).SingleLine()
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0).Justify(ui.End).Children(func() {
+			ui.Text(c, value).FontSize(t.text.xs).TextColor(t.muted).FontFeatures("tnum").Selectable().TextAlign(ui.End).SingleLine().Grow(1).Shrink(1)
+			if kitButton(c, btnKey, a.t("settings.open_dir"), btnOpts{variant: btnOutline, size: btnSizeXs, icon: icoFolder}) {
+				a.openLocalDirectoryInExplorer(value, isFile)
+			}
+		})
+	})
+}
+
 func (a *App) renderSinglePathInput(
 	c *ui.Context,
 	keyPrefix string,
@@ -991,7 +998,9 @@ func (a *App) renderSinglePathInput(
 		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Children(func() {
 			ui.Column(c).Gap(1).Grow(1).Shrink(1).Children(func() {
 				ui.Text(c, title).FontSize(t.text.sm).FontWeight(500).TextColor(t.foreground)
-				ui.Text(c, hint).FontSize(t.text.xs).TextColor(t.muted)
+				if hint != "" {
+					ui.Text(c, hint).FontSize(t.text.xs).TextColor(t.muted)
+				}
 			})
 			switch diag.status {
 			case pathValid:

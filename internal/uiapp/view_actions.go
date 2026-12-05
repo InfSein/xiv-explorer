@@ -121,14 +121,10 @@ func (a *App) formatActionRowSubtitle(act gamedata.JobActionEntry) string {
 }
 
 func (a *App) formatActionRowMeta(act gamedata.JobActionEntry) string {
-	var parts []string
 	if act.Level > 0 {
-		parts = append(parts, a.tf("actions.level_badge", "lv", strconv.Itoa(act.Level)))
+		return a.tf("actions.level_badge", "lv", strconv.Itoa(act.Level))
 	}
-	if act.RecastTime100ms > 0 {
-		parts = append(parts, a.formatActionDuration(act.RecastTime100ms, false))
-	}
-	return strings.Join(parts, " · ")
+	return "-"
 }
 
 func (a *App) renderActionListRow(c *ui.Context, key string, act gamedata.JobActionEntry, isSel, favorited bool) bool {
@@ -171,9 +167,7 @@ func (a *App) renderActionListRow(c *ui.Context, key string, act gamedata.JobAct
 			})
 			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Text(c, a.formatActionRowSubtitle(act)).FontSize(t.text.xs).TextColor(t.muted).SingleLine().Grow(1).Shrink(1)
-				if meta := a.formatActionRowMeta(act); meta != "" {
-					numText(c, meta).FontSize(t.text.micro).TextColor(t.muted).SingleLine().Shrink(0)
-				}
+				numText(c, a.formatActionRowMeta(act)).FontSize(t.text.micro).TextColor(t.muted).SingleLine().Shrink(0)
 			})
 		})
 	})
@@ -788,15 +782,15 @@ func (a *App) renderActionCard(c *ui.Context, key string, act gamedata.JobAction
 				}
 				if act.IsDerived {
 					metaParts = append(metaParts, a.t("actions.badge_derived"))
-				} else if act.RecastTime100ms > 0 && act.RecastTime100ms != 25 {
-					metaParts = append(metaParts, a.formatActionDuration(act.RecastTime100ms, false))
-				} else if act.CategoryName != "" && act.Level == 0 {
+				} else if act.CategoryName != "" && act.Level == 0 && act.AozNumber == 0 {
 					metaParts = append(metaParts, act.CategoryName)
 				}
 			}
+			metaText := "-"
 			if len(metaParts) > 0 {
-				numText(c, strings.Join(metaParts, " · ")).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+				metaText = strings.Join(metaParts, " · ")
 			}
+			numText(c, metaText).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
 		})
 	})
 
@@ -987,19 +981,13 @@ func (a *App) renderActionDetailWithOpts(c *ui.Context, opts actionDetailPaneOpt
 						})
 					}
 					ui.Column(c).Gap(4).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-						ui.Row(c).Gap(6).AlignItems(ui.Baseline).Wrap().Children(func() {
-							ui.Text(c, displayAct.NameCn).FontSize(t.text.xl).FontWeight(600).LetterSpacing(-0.3).TextColor(t.foreground).Selectable()
+						ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+							a.renderDetailPrimaryNameWithCopy(c, opts.keyPrefix, displayAct.ID, displayAct.NameCn)
 							if a.isNewAction(displayAct.ID) {
 								a.drawLatestBadge(c)
 							}
 						})
-						if secLines := a.secondaryDataLines(displayAct.NameCn, displayAct.NameJa, displayAct.NameEn); len(secLines) > 0 {
-							ui.Column(c).Gap(1).Children(func() {
-								for _, sec := range secLines {
-									ui.Textf(c, "%s  %s", sec.badge, sec.text).FontSize(t.text.xs).TextColor(t.muted).Selectable()
-								}
-							})
-						}
+						a.renderDetailSecondaryNamesWithCopy(c, opts.keyPrefix, displayAct.ID, displayAct.NameCn, displayAct.NameJa, displayAct.NameEn)
 						var metaParts []string
 						if displayAct.CategoryName != "" {
 							metaParts = append(metaParts, displayAct.CategoryName)
@@ -1207,14 +1195,8 @@ func (a *App) renderTraitDetailContent(c *ui.Context, keyPrefix string, tr *game
 					})
 				}
 				ui.Column(c).Gap(4).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-					ui.Text(c, tr.NameCn).FontSize(t.text.xl).FontWeight(600).LetterSpacing(-0.3).TextColor(t.foreground).Selectable()
-					if secLines := a.secondaryDataLines(tr.NameCn, tr.NameJa, tr.NameEn); len(secLines) > 0 {
-						ui.Column(c).Gap(1).Children(func() {
-							for _, sec := range secLines {
-								ui.Textf(c, "%s  %s", sec.badge, sec.text).FontSize(t.text.xs).TextColor(t.muted).Selectable()
-							}
-						})
-					}
+					a.renderDetailPrimaryNameWithCopy(c, keyPrefix+"-trait", tr.ID, tr.NameCn)
+					a.renderDetailSecondaryNamesWithCopy(c, keyPrefix+"-trait", tr.ID, tr.NameCn, tr.NameJa, tr.NameEn)
 					ui.Row(c).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
 						drawPill(c, a.t("actions.group_traits"), pillAccent)
 						if tr.Level > 0 {

@@ -114,3 +114,33 @@ func TestAppLogoBitmapValid(t *testing.T) {
 		t.Fatalf("appLogoBitmap().Size() = %dx%d, 期望 128x128", w, h)
 	}
 }
+
+func TestFFXIVAxisIconFontEmbeddedAndRenderable(t *testing.T) {
+	if !strings.Contains(fontStack, xivIconFont) || !strings.Contains(fontStackJA, xivIconFont) {
+		t.Fatalf("fontStack/fontStackJA 未包含 %q: zh=%q ja=%q", xivIconFont, fontStack, fontStackJA)
+	}
+	xivData, err := embeddedFontsFS.ReadFile(xivAxisFontFile)
+	if err != nil || len(xivData) < 1000 {
+		t.Fatalf("读取内嵌图标字体失败: len=%d err=%v", len(xivData), err)
+	}
+	if ver := binary.BigEndian.Uint32(xivData[:4]); ver != 0x00010000 {
+		t.Fatalf("图标字体不是有效的 TTF 头: %#08x", ver)
+	}
+	ensureDefaultFonts()
+	if fontsErr != nil {
+		msg := fontsErr.Error()
+		if strings.Contains(msg, "no text engine") || strings.Contains(msg, "fontconfig") {
+			t.Skipf("当前无头环境缺少字体渲染引擎，跳过渲染校验: %v", fontsErr)
+		}
+		t.Fatalf("注册内嵌图标字体失败: %v", fontsErr)
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Row(c).Fill().Background(ui.RGB(255, 255, 255)).Gap(12).Children(func() {
+			ui.Text(c, xivGlyphHQ).Font(xivIconFont).FontSize(20).TextColor(ui.RGB(0, 0, 0))
+			ui.Text(c, "100 "+xivGlyphGil).Font(fontStack).FontSize(20).TextColor(ui.RGB(0, 0, 0))
+		})
+	}, 300, 80)
+	if !tt.HasText(xivGlyphHQ) || !tt.HasText("100 "+xivGlyphGil) {
+		t.Fatalf("未能渲染 FFXIV Axis 图标字形: %v", tt.Texts())
+	}
+}

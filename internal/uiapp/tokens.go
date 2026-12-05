@@ -89,8 +89,8 @@ var (
 
 // 排版、尺寸与动效常量。
 const (
-	fontStack   = defaultEnglishFont + ", Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Segoe UI, system-ui"
-	fontStackJA = defaultEnglishFont + ", Yu Gothic UI, Meiryo, Hiragino Sans, Noto Sans JP, Segoe UI, system-ui"
+	fontStack   = defaultEnglishFont + ", Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Segoe UI, system-ui, " + xivIconFont
+	fontStackJA = defaultEnglishFont + ", Yu Gothic UI, Meiryo, Hiragino Sans, Noto Sans JP, Segoe UI, system-ui, " + xivIconFont
 
 	lineUI    float32 = 1.45
 	lineProse float32 = 1.62

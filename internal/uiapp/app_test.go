@@ -126,7 +126,7 @@ func TestFirstRunSetupAndSettingsFlow(t *testing.T) {
 	if err := tt.Click("设置"); err != nil {
 		t.Fatalf("点击设置导航失败: %v", err)
 	}
-	if app.tab != tabSettings || !tt.HasText("界面主题") || !tt.HasText("FF14 游戏客户端") {
+	if app.tab != tabSettings || !tt.HasText("界面主题") || !tt.HasText("数据来源") {
 		t.Fatalf("期望切换到设置页面，tab=%v", app.tab)
 	}
 
@@ -864,20 +864,22 @@ func TestAchievementsViewFiltersAndColumns(t *testing.T) {
 
 	tt := ui.NewTester(app.View, 1366, 768)
 
-	// 1. 验证合并后的表头且不再存在拆分的独立列头
+	// 1. 验证重命名后的表头且不再存在拆分的独立列头
 	texts := tt.Texts()
-	if !slices.Contains(texts, "奖励称号 / 物品") || slices.Contains(texts, "奖励称号") || slices.Contains(texts, "奖励物品") {
-		t.Fatalf("奖励列合并未生效: %v", texts)
+	if !slices.Contains(texts, "奖励") || slices.Contains(texts, "奖励称号") || slices.Contains(texts, "奖励物品") || slices.Contains(texts, "奖励称号 / 物品") {
+		t.Fatalf("奖励列表头调整未生效: %v", texts)
 	}
 
-	// 验证点数列宽度已扩大且表头与数值右对齐（遵循表格数值列右对齐规范）
+	// 验证点数列宽度增加 50% (126px) 且表头与数值水平居中对齐
 	hdrPts, okHdr := tt.Find("点数")
 	valPts, okVal := tt.Find("30")
 	if !okHdr || !okVal {
 		t.Fatalf("未定位到点数表头或数值节点: hdr=%v val=%v", okHdr, okVal)
 	}
-	if hdrPts.W < 80 || math.Abs(float64((hdrPts.X+hdrPts.W)-(valPts.X+valPts.W))) > 1.0 {
-		t.Fatalf("点数列宽度或右对齐未对齐: hdr=%+v val=%+v", hdrPts, valPts)
+	hdrCenter := hdrPts.X + hdrPts.W/2
+	valCenter := valPts.X + valPts.W/2
+	if hdrPts.W < 120 || math.Abs(float64(hdrCenter-valCenter)) > 1.0 {
+		t.Fatalf("点数列宽度或居中对齐未对齐: hdr=%+v val=%+v", hdrPts, valPts)
 	}
 
 	// 2. 验证即使英文成就名非空，日文成就名也同步展示，且日文在前英文在后
@@ -956,7 +958,7 @@ func TestAchievementsViewFiltersAndColumns(t *testing.T) {
 
 	// 验证最小窗口尺寸 1024×640 下成就页稳定渲染
 	ttMin := ui.NewTester(app.View, 1024, 640)
-	if !ttMin.HasText("成就与称号") || !ttMin.HasText("奖励称号 / 物品") || !ttMin.HasText("サスタシャの踏破者") {
+	if !ttMin.HasText("成就与称号") || !ttMin.HasText("奖励") || !ttMin.HasText("サスタシャの踏破者") {
 		t.Fatalf("最小视口下成就页面渲染异常: %v", ttMin.Texts())
 	}
 
@@ -2542,10 +2544,13 @@ func TestChangelogSidebarButtonAndStructuredView(t *testing.T) {
 	if app.tab != tabChangelog {
 		t.Fatalf("期望跳转至 tabChangelog，实际: %v", app.tab)
 	}
-	for _, want := range []string{"更新日志", "当前 v2.1.0", "开发中版本", "v2.1.0", "当前版本", "v2.0.0", "2026-11-24", "任务与理符查询"} {
+	for _, want := range []string{"更新日志", "开发中版本", "v2.1.0", "当前版本", "v2.0.0", "2026-11-24", "任务与理符查询"} {
 		if !tt.HasText(want) {
 			t.Fatalf("更新日志页面缺少预期结构化内容 %q: %v", want, tt.Texts())
 		}
+	}
+	if tt.HasText("当前 v2.1.0") || tt.HasText("3 个版本") {
+		t.Fatalf("更新日志左上角不应再展示当前版本胶囊或版本统计文案: %v", tt.Texts())
 	}
 
 	// 验证标题在正文上方且均实际绘制在可视区域内（分层排版而非纯文本拼接）
@@ -2977,7 +2982,7 @@ func TestHistoryRecentAndFavoritesWorkflow(t *testing.T) {
 	if err := tt.Click("收藏成就"); err != nil {
 		t.Fatalf("点击收藏成就 tab 失败: %v", err)
 	}
-	if app.favTab != "achievement" || !tt.HasText("奖励称号 / 物品") || !tt.HasText("美食鉴赏家") || tt.HasText("胜利的荣光1") {
+	if app.favTab != "achievement" || !tt.HasText("奖励") || !tt.HasText("美食鉴赏家") || tt.HasText("胜利的荣光1") {
 		t.Fatalf("收藏成就 tab 未展示与成就页一致的表格视图: favTab=%q texts=%v", app.favTab, tt.Texts())
 	}
 
@@ -3336,33 +3341,32 @@ func TestItemPageAdjustments(t *testing.T) {
 		t.Fatalf("点击英文名称复制按钮剪贴板应为「Astral Silk」，实际: %q", got)
 	}
 
-	// 4. 验证 NQ/HQ 切换按钮已从右上角工具条移入详情标题行并与品质标识整合
-	nqRect, okNQ := tt.Find(app.t("common.nq"))
-	hqRect, okHQ := tt.Find(app.t("common.hq"))
-	if !okNQ || !okHQ {
-		t.Fatalf("详情内未找到整合后的 NQ/HQ 切换按钮: nq=%v hq=%v", okNQ, okHQ)
+	// 4. 验证已使用 FFXIV HQ 字符按钮替换原有 HQ/NQ 切换组件，且切换后不再展示非当前品质属性
+	hqBtnRect, okHQBtn := tt.Find(app.t("detail.hq_toggle_to_nq"))
+	if !okHQBtn {
+		t.Fatalf("详情内未找到整合后的 HQ 字符切换按钮: texts=%v", tt.Texts())
 	}
-	if nqRect.Y <= favRect.Y+favRect.H || hqRect.Y <= favRect.Y+favRect.H {
-		t.Fatalf("NQ/HQ 切换按钮应位于详情内容区而非右上角顶栏: fav=%+v nq=%+v hq=%+v", favRect, nqRect, hqRect)
+	if hqBtnRect.Y <= favRect.Y+favRect.H {
+		t.Fatalf("HQ 切换按钮应位于详情内容区而非右上角顶栏: fav=%+v hqBtn=%+v", favRect, hqBtnRect)
 	}
-	if math.Abs(float64(nqRect.Y-copyPrimaryRect.Y)) > 12 {
-		t.Fatalf("NQ/HQ 切换按钮应与主标题行对齐: copy=%+v nq=%+v", copyPrimaryRect, nqRect)
+	if math.Abs(float64(hqBtnRect.Y-copyPrimaryRect.Y)) > 12 {
+		t.Fatalf("HQ 切换按钮应与主标题行对齐: copy=%+v hqBtn=%+v", copyPrimaryRect, hqBtnRect)
 	}
-	// 默认显示 HQ 数值 115；点击 NQ 后应切换为 100，再点击 HQ 恢复 115
-	if !app.showHQ || !tt.HasText("115") {
-		t.Fatalf("默认应显示 HQ 数值 115: showHQ=%v", app.showHQ)
+	// 默认显示 HQ 数值 115 且隐藏 NQ 数值 100；点击切换为 NQ 后显示 100 且隐藏 115；再点击恢复 HQ
+	if !app.showHQ || !tt.HasText("115") || tt.HasText("100") || tt.HasText("NQ 100") {
+		t.Fatalf("默认 HQ 模式应仅显示 115 且不显示 NQ 数值: showHQ=%v texts=%v", app.showHQ, tt.Texts())
 	}
-	if err := tt.Click(app.t("common.nq")); err != nil {
-		t.Fatalf("点击详情内 NQ 按钮失败: %v", err)
+	if err := tt.Click(app.t("detail.hq_toggle_to_nq")); err != nil {
+		t.Fatalf("点击详情内 HQ 图标切换为 NQ 失败: %v", err)
 	}
-	if app.showHQ || !tt.HasText("100") {
-		t.Fatalf("点击 NQ 后应切换为 NQ 模式并显示 100: showHQ=%v", app.showHQ)
+	if app.showHQ || !tt.HasText("100") || tt.HasText("115") {
+		t.Fatalf("切换为 NQ 后应仅显示 100 且不再显示 115: showHQ=%v texts=%v", app.showHQ, tt.Texts())
 	}
-	if err := tt.Click(app.t("common.hq")); err != nil {
-		t.Fatalf("点击详情内 HQ 按钮失败: %v", err)
+	if err := tt.Click(app.t("detail.hq_toggle_to_hq")); err != nil {
+		t.Fatalf("点击详情内 HQ 图标恢复为 HQ 失败: %v", err)
 	}
-	if !app.showHQ || !tt.HasText("115") {
-		t.Fatalf("点击 HQ 后应恢复 HQ 模式并显示 115: showHQ=%v", app.showHQ)
+	if !app.showHQ || !tt.HasText("115") || tt.HasText("100") {
+		t.Fatalf("恢复 HQ 后应仅显示 115: showHQ=%v texts=%v", app.showHQ, tt.Texts())
 	}
 
 	// 5. 验证「用于制作」最后一行仅 1 个卡片时，其宽度仍与首行满列卡片严格对齐
@@ -3382,27 +3386,34 @@ func TestItemPageAdjustments(t *testing.T) {
 		t.Fatalf("第 4 张卡片应位于第二行: card1=%+v card4=%+v", used1, used4)
 	}
 
-	// 6. 验证列表与详情的类型名称前方确实渲染了类型图标像素（RGB=(210,40,190)）
+	// 6. 验证列表及详情顶栏不再展示类型图标，仅详情主信息类型名称前方渲染等高类型图标（RGB=(210,40,190)）
 	rendered := ui.Render(app.View, 1366, 768, 1)
 	purpleCountLeft := 0
-	purpleCountRight := 0
+	purpleCountTopBar := 0
+	purpleCountHero := 0
 	splitX := int(app.sidebarW + app.listW)
+	topBarMaxY := int(favRect.Y + favRect.H + 2)
 	for y := 0; y < 768; y++ {
 		for x := 0; x < 1366; x++ {
 			px := rendered.RGBAAt(x, y)
 			if px.R > 190 && px.G < 70 && px.B > 170 {
 				if x < splitX {
 					purpleCountLeft++
+				} else if y <= topBarMaxY {
+					purpleCountTopBar++
 				} else {
-					purpleCountRight++
+					purpleCountHero++
 				}
 			}
 		}
 	}
-	if purpleCountLeft < 100 {
-		t.Fatalf("左侧物品列表类型名称前方未渲染类型图标像素: count=%d", purpleCountLeft)
+	if purpleCountLeft != 0 {
+		t.Fatalf("左侧物品列表不应再渲染类型图标像素，实际 count=%d", purpleCountLeft)
 	}
-	if purpleCountRight < 200 {
-		t.Fatalf("右侧物品详情（顶栏与主信息行）类型名称前方未渲染类型图标像素: count=%d", purpleCountRight)
+	if purpleCountTopBar != 0 {
+		t.Fatalf("详情左上角不应再渲染类型图标像素，实际 count=%d", purpleCountTopBar)
+	}
+	if purpleCountHero < 80 {
+		t.Fatalf("详情名称下方类型文本左侧未渲染类型图标像素: count=%d", purpleCountHero)
 	}
 }

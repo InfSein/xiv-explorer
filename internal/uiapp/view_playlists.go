@@ -1232,34 +1232,44 @@ func (a *App) renderPlaylistControlDock(c *ui.Context, pl config.MusicPlaylist, 
 					ui.Text(c, a.tf("playlists.dock_other_playing", "name", otherName)).
 						FontSize(t.text.xs).TextColor(t.muted).SingleLine().Grow(1).Shrink(1)
 				default:
-					ui.Icon(c, icoPlaylist).Size(iconSm, iconSm).Shrink(0).TextColor(t.muted)
-					ui.Text(c, a.t("playlists.dock_idle")).FontSize(t.text.xs).TextColor(t.muted).SingleLine().Grow(1).Shrink(1)
+					renderAudioPlaybackIndicatorKeyed(c, "pl-dock-ind-idle-"+pl.ID, false)
+					ui.Text(c, "").FontSize(t.text.sm).FontWeight(600).TextColor(t.foreground).SingleLine().Grow(1).Shrink(1)
 				}
 			})
 
-			// 三种播放模式切换
-			modeIdx := 0
-			switch a.playlistMode {
-			case config.PlaylistModeShuffle:
-				modeIdx = 1
-			case config.PlaylistModeSingle:
-				modeIdx = 2
+			// 三种播放模式切换（仅展示图标，文本在悬停 Tooltip 显示）
+			modeOpts := []struct {
+				mode  config.PlaylistPlayMode
+				label string
+				ico   *ui.SVG
+			}{
+				{config.PlaylistModeLoop, a.t("playlists.mode_loop"), icoRepeat},
+				{config.PlaylistModeShuffle, a.t("playlists.mode_shuffle"), icoShuffle},
+				{config.PlaylistModeSingle, a.t("playlists.mode_single"), icoRepeatOne},
 			}
-			modeLabels := []string{
-				a.t("playlists.mode_loop"),
-				a.t("playlists.mode_shuffle"),
-				a.t("playlists.mode_single"),
-			}
-			if next, changed := kitSegmentedTabs(c, "pl-play-mode", modeIdx, modeLabels); changed {
-				switch next {
-				case 1:
-					a.setPlaylistMode(config.PlaylistModeShuffle)
-				case 2:
-					a.setPlaylistMode(config.PlaylistModeSingle)
-				default:
-					a.setPlaylistMode(config.PlaylistModeLoop)
+			ui.Row(c.Key("pl-play-mode")).Padding(2).Gap(2).Radius(t.radius.lg).Background(t.segTrack).AlignItems(ui.Center).Shrink(0).Children(func() {
+				for _, mo := range modeOpts {
+					active := a.playlistMode == mo.mode
+					btn := ui.ButtonBase(c.Key("pl-play-mode-"+string(mo.mode))).Label(mo.label).
+						Size(26, 24).Radius(t.radius.md).
+						Center().Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
+					fg := t.muted
+					if active {
+						btn.Background(t.segActive).Border(hairline, t.border)
+						fg = t.foreground
+					} else if btn.Hovered() {
+						btn.Background(t.tint(0.75))
+						fg = t.subdued
+					}
+					kitTooltip(c, btn, mo.label)
+					btn.Children(func() {
+						ui.Icon(c, mo.ico).Size(iconSm, iconSm).TextColor(fg)
+					})
+					if btn.Clicked() && !active {
+						a.setPlaylistMode(mo.mode)
+					}
 				}
-			}
+			})
 		})
 
 		// 第二行：传输按钮 + 进度滑块 + 音量滑块
@@ -1387,8 +1397,8 @@ func (a *App) renderPlaylistControlDock(c *ui.Context, pl config.MusicPlaylist, 
 				thumbX := r.X + 6 + trackW*ratio - 5
 				p.Fill(ui.Rect{X: thumbX, Y: r.Y + (r.H-10)/2, W: 10, H: 10}, t.primary, 5)
 			})
-			if volSlider.Changed() && a.musicPlayer != nil {
-				a.musicPlayer.SetVolume(a.musicVolume / 100.0)
+			if volSlider.Changed() {
+				a.setMusicVolume(a.musicVolume)
 			}
 		})
 

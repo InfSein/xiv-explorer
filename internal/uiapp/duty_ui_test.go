@@ -254,7 +254,7 @@ func TestFormatDutyPartyComposition(t *testing.T) {
 				RoleIndependent: true,
 			},
 			wantMain: "最多 144 人（1～8人组队）",
-			wantSub:  "不限职能",
+			wantSub:  "",
 		},
 		{
 			name: "24人团队任务固定编队",
@@ -268,10 +268,10 @@ func TestFormatDutyPartyComposition(t *testing.T) {
 				RangedPerParty:  2,
 			},
 			wantMain: "3×8 人（共 24 人）",
-			wantSub:  "1防护 / 2治疗 / 5进攻",
+			wantSub:  "",
 		},
 		{
-			name: "标准4人迷宫含RoleIndependent标记仍显示职能构成",
+			name: "标准4人迷宫仅展示人数规模不展示职能构成",
 			duty: gamedata.DutyEntry{
 				PartyCount:      1,
 				MembersPerParty: 4,
@@ -283,10 +283,10 @@ func TestFormatDutyPartyComposition(t *testing.T) {
 				RoleIndependent: true,
 			},
 			wantMain: "4 人",
-			wantSub:  "1防护 / 1治疗 / 2进攻",
+			wantSub:  "",
 		},
 		{
-			name: "异闻迷宫区分近远DPS且含RoleIndependent标记",
+			name: "异闻迷宫同样仅展示人数规模",
 			duty: gamedata.DutyEntry{
 				PartyCount:        1,
 				MembersPerParty:   4,
@@ -299,7 +299,7 @@ func TestFormatDutyPartyComposition(t *testing.T) {
 				RoleIndependent:   true,
 			},
 			wantMain: "4 人",
-			wantSub:  "1防 / 1治 / 1近 / 1远",
+			wantSub:  "",
 		},
 		{
 			name: "单人副本无职能说明",

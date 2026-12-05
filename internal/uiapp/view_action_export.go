@@ -165,6 +165,36 @@ func (a *App) startActionXLSXExportFlow() {
 	}()
 }
 
+func (a *App) startActionCompactImageExportFlow() {
+	roster := a.selectedActionRoster()
+	if roster == nil || a.actionExporterSvc == nil || a.win == nil {
+		return
+	}
+	a.actionExportError = ""
+	optsTemplate := a.buildActionExportOptions(roster, "", false)
+	base := exporter.DefaultActionExportBaseName(roster.Job, optsTemplate.Mode)
+	defaultName := exporter.ActionCompactImageFileName(base, a.Language())
+	title := a.t("actions_export.compact_dialog_title")
+	filterName := a.t("actions_export.filter_png")
+
+	go func() {
+		savePath, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+			Parent:            a.win,
+			Title:             title,
+			DefaultPath:       defaultName,
+			CreateDirectories: true,
+			Filters:           []mygo.FileFilter{{Name: filterName, Extensions: []string{"png"}}},
+		})
+		if err != nil || strings.TrimSpace(savePath) == "" {
+			return
+		}
+		a.dispatchUI(func() {
+			optsTemplate.OutputPath = savePath
+			a.startActionExportTask(optsTemplate)
+		})
+	}()
+}
+
 func (a *App) actionExportModeStats(roster *gamedata.JobSkillRoster, mode exporter.ActionExportMode) (total, skills, role, traits int) {
 	if roster == nil {
 		return 0, 0, 0, 0
@@ -206,7 +236,7 @@ func (a *App) renderActionExportModal(c *ui.Context) {
 
 	total, skills, role, traits := a.actionExportModeStats(roster, a.actionExportMode)
 	baseName := exporter.DefaultActionExportBaseName(roster.Job, a.actionExportMode)
-	isExcelOnly := a.actionExportFormat == exporter.ActionExportExcel
+	isSingleFile := a.actionExportFormat == exporter.ActionExportExcel || a.actionExportFormat == exporter.ActionExportCompactImage
 
 	ui.DialogBase(c.Key("action-export-modal"), &a.actionExportOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(t.scrim)
@@ -275,6 +305,10 @@ func (a *App) renderActionExportModal(c *ui.Context) {
 							a.actionExportFormat = exporter.ActionExportImage
 							a.actionExportError = ""
 						}
+						if kitToggleChip(c, "action-exp-fmt-compact", a.t("actions_export.format_compact"), "", a.actionExportFormat == exporter.ActionExportCompactImage, nil) && !isRunning {
+							a.actionExportFormat = exporter.ActionExportCompactImage
+							a.actionExportError = ""
+						}
 						if kitToggleChip(c, "action-exp-fmt-xlsx", a.t("actions_export.format_xlsx"), "", a.actionExportFormat == exporter.ActionExportExcel, nil) && !isRunning {
 							a.actionExportFormat = exporter.ActionExportExcel
 							a.actionExportError = ""
@@ -295,6 +329,13 @@ func (a *App) renderActionExportModal(c *ui.Context) {
 						numText(c, a.tf("actions_export.image_preview_full", "name", fullName)).FontSize(t.text.xs).TextColor(t.foreground)
 						numText(c, a.tf("actions_export.image_preview_split", "pattern", splitPattern)).FontSize(t.text.xs).TextColor(t.foreground)
 					}
+					if a.actionExportFormat == exporter.ActionExportCompactImage || a.actionExportFormat == exporter.ActionExportBoth {
+						if a.actionExportFormat == exporter.ActionExportCompactImage {
+							ui.Text(c, a.t("actions_export.compact_desc")).FontSize(t.text.xs).LineHeight(lineProse).TextColor(t.subdued)
+						}
+						compactName := exporter.ActionCompactImageFileName(baseName, a.Language())
+						numText(c, a.tf("actions_export.compact_preview", "name", compactName)).FontSize(t.text.xs).TextColor(t.foreground)
+					}
 					if a.actionExportFormat == exporter.ActionExportExcel || a.actionExportFormat == exporter.ActionExportBoth {
 						if a.actionExportFormat == exporter.ActionExportExcel {
 							ui.Text(c, a.t("actions_export.xlsx_desc")).FontSize(t.text.xs).LineHeight(lineProse).TextColor(t.subdued)
@@ -305,7 +346,7 @@ func (a *App) renderActionExportModal(c *ui.Context) {
 				})
 
 				// 多文件导出时展示本地输出目录选择
-				if !isExcelOnly {
+				if !isSingleFile {
 					ui.Column(c).FillWidth().Gap(6).Children(func() {
 						ui.Text(c, a.t("actions_export.output_dir")).FontSize(t.text.xs).FontWeight(500).TextColor(t.subdued)
 						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
@@ -393,6 +434,11 @@ func (a *App) renderActionExportModal(c *ui.Context) {
 							"count", strconv.Itoa(p.SliceCount),
 							"maxSize", exporter.FormatActionBytes(p.MaxSliceBytes),
 						)
+					case p.CompactImageBytes > 0:
+						summary = a.tf("actions_export.summary_compact",
+							"size", exporter.FormatActionBytes(p.CompactImageBytes),
+							"count", formatInt(p.TotalItems),
+						)
 					case p.XLSXBytes > 0:
 						summary = a.tf("actions_export.summary_xlsx", "count", formatInt(p.TotalItems))
 					}
@@ -421,7 +467,8 @@ func (a *App) renderActionExportModal(c *ui.Context) {
 
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				canExport := !isRunning && total > 0 && a.actionExporterSvc != nil
-				if isExcelOnly {
+				switch a.actionExportFormat {
+				case exporter.ActionExportExcel:
 					if kitButton(c, "action-exp-save-xlsx", a.t("actions_export.save_xlsx_btn"), btnOpts{
 						variant:  btnDefault,
 						size:     btnSizeSm,
@@ -430,7 +477,16 @@ func (a *App) renderActionExportModal(c *ui.Context) {
 					}) {
 						a.startActionXLSXExportFlow()
 					}
-				} else {
+				case exporter.ActionExportCompactImage:
+					if kitButton(c, "action-exp-save-compact", a.t("actions_export.save_compact_btn"), btnOpts{
+						variant:  btnDefault,
+						size:     btnSizeSm,
+						icon:     icoDownload,
+						disabled: !canExport,
+					}) {
+						a.startActionCompactImageExportFlow()
+					}
+				default:
 					if kitButton(c, "action-exp-zip-btn", a.t("actions_export.zip_btn"), btnOpts{
 						variant:  btnOutline,
 						size:     btnSizeSm,

@@ -17,51 +17,59 @@ import (
 )
 
 const (
-	actionImgWidthDIP   = 820
-	actionImgScale      = float32(2.0)
-	actionImgPadXDIP    = 20
-	actionImgLeftColDIP = 286
-	actionImgColGapDIP  = 14
-	actionImgRightColW  = actionImgWidthDIP - actionImgPadXDIP*2 - actionImgLeftColDIP - actionImgColGapDIP // 480 DIP
-	actionImgDividerDIP = 1
-	actionImgSecGapDIP  = 10
-	actionImgFontZH     = "Google Sans, Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Segoe UI, system-ui"
-	actionImgFontJA     = "Google Sans, Yu Gothic UI, Meiryo, Hiragino Sans, Noto Sans JP, Segoe UI, system-ui"
+	actionImgWidthDIP      = 820
+	actionImgScale         = float32(2.0)
+	actionImgPadXDIP       = 20
+	actionImgLeftColDIP    = 286
+	actionImgColGapDIP     = 14
+	actionImgRightColW     = actionImgWidthDIP - actionImgPadXDIP*2 - actionImgLeftColDIP - actionImgColGapDIP // 480 DIP
+	actionImgDividerDIP    = 1
+	actionImgSecGapDIP     = 10
+	compactGridCols        = 4
+	compactGridGapDIP      = 8
+	compactCardWidthDIP    = (actionImgWidthDIP - actionImgPadXDIP*2 - compactGridGapDIP*(compactGridCols-1)) / compactGridCols // 189 DIP
+	compactImgSecGapDIP    = 6
+	compactImgBottomPadDIP = 8
+	actionImgFontZH        = "Google Sans, Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Segoe UI, system-ui"
+	actionImgFontJA        = "Google Sans, Yu Gothic UI, Meiryo, Hiragino Sans, Noto Sans JP, Segoe UI, system-ui"
 )
 
 var (
-	colImgWhite           = ui.Hex("#FFFFFF")
-	colImgBannerBg        = ui.Hex("#2E3B82")
-	colImgParchment       = ui.Hex("#F4F3EB")
-	colImgOuterBorder     = ui.Hex("#DAD7CA")
-	colImgDivider         = ui.Hex("#D8D5C8")
-	colImgSectionTitle    = ui.Hex("#2E3B82")
-	colImgColHeaderBg     = ui.Hex("#59659E")
-	colImgIconBorder      = ui.Hex("#383C4F")
-	colImgIconFallbackBg  = ui.Hex("#E6E3D7")
-	colImgTextMain        = ui.Hex("#222531")
-	colImgTextBody        = ui.Hex("#262934")
-	colImgTextSub         = ui.Hex("#555A6E")
-	colImgTextMuted       = ui.Hex("#64697C")
-	colImgFooterBg        = ui.Hex("#ECEAE0")
-	colImgNoticeBg        = ui.Hex("#E9ECF5")
-	colImgNoticeBorder    = ui.Hex("#C9D0E6")
-	colImgPillBg          = ui.Hex("#EFECE1")
-	colImgPillBorder      = ui.Hex("#D3CFBE")
-	colImgMetaCast        = ui.Hex("#C96860")
-	colImgMetaRecast      = ui.Hex("#7EA95B")
-	colImgMetaCost        = ui.Hex("#6680C0")
-	colImgMetaRange       = ui.Hex("#7A8092")
-	colImgMetaRadius      = ui.Hex("#D0A038")
-	rgbaOuterBorder       = color.RGBA{R: 0xDA, G: 0xD7, B: 0xCA, A: 0xFF}
-	rgbaDivider           = color.RGBA{R: 0xD8, G: 0xD5, B: 0xC8, A: 0xFF}
-	rgbaParchment         = color.RGBA{R: 0xF4, G: 0xF3, B: 0xEB, A: 0xFF}
-	svgActionMetaCast     = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor"><rect x="1.5" y="4.5" width="9" height="7" rx="1.5"/><path d="M12.2 4.5h1.8a.5.5 0 0 1 .5.5v6a.5.5 0 0 1-.5.5h-1.8z" opacity="0.55"/></svg>`))
-	svgActionMetaRecast   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor"><circle cx="8" cy="8" r="6.2" opacity="0.25"/><path d="M8 1.8A6.2 6.2 0 1 1 2.6 11.1L8 8Z"/></svg>`))
-	svgActionMetaCost     = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor"><rect x="2" y="3" width="12" height="2.4" rx="1"/><rect x="2" y="6.8" width="9.5" height="2.4" rx="1"/><rect x="2" y="10.6" width="6.5" height="2.4" rx="1"/></svg>`))
-	svgActionMetaRange    = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="2.8" y1="8" x2="13.2" y2="8"/><polyline points="5.5 5 2.5 8 5.5 11"/><polyline points="10.5 5 13.5 8 10.5 11"/></svg>`))
-	svgActionMetaRadius   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor"><circle cx="8" cy="8" r="5.5" opacity="0.22"/><circle cx="8" cy="8" r="2.6"/></svg>`))
-	svgActionIconFallback = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 4 14 11 14 11 22 20 10 13 10 13 2"/></svg>`))
+	colImgWhite             = ui.Hex("#FFFFFF")
+	colImgBannerBg          = ui.Hex("#2E3B82")
+	colImgParchment         = ui.Hex("#F4F3EB")
+	colImgOuterBorder       = ui.Hex("#DAD7CA")
+	colImgDivider           = ui.Hex("#D8D5C8")
+	colImgSectionTitle      = ui.Hex("#2E3B82")
+	colImgColHeaderBg       = ui.Hex("#59659E")
+	colImgIconBorder        = ui.Hex("#383C4F")
+	colImgIconFallbackBg    = ui.Hex("#E6E3D7")
+	colImgTextMain          = ui.Hex("#222531")
+	colImgTextBody          = ui.Hex("#262934")
+	colImgTextSub           = ui.Hex("#555A6E")
+	colImgTextMuted         = ui.Hex("#64697C")
+	colImgFooterBg          = ui.Hex("#ECEAE0")
+	colImgNoticeBg          = ui.Hex("#E9ECF5")
+	colImgNoticeBorder      = ui.Hex("#C9D0E6")
+	colImgPillBg            = ui.Hex("#EFECE1")
+	colImgPillBorder        = ui.Hex("#D3CFBE")
+	colImgCompactCardBg     = ui.Hex("#FAF9F3")
+	colImgCompactCardBorder = ui.Hex("#DDD9CA")
+	colImgCompactSecRule    = ui.Hex("#DCD9CC")
+	colImgMetaCast          = ui.Hex("#C96860")
+	colImgMetaRecast        = ui.Hex("#7EA95B")
+	colImgMetaCost          = ui.Hex("#6680C0")
+	colImgMetaRange         = ui.Hex("#7A8092")
+	colImgMetaRadius        = ui.Hex("#D0A038")
+	rgbaOuterBorder         = color.RGBA{R: 0xDA, G: 0xD7, B: 0xCA, A: 0xFF}
+	rgbaDivider             = color.RGBA{R: 0xD8, G: 0xD5, B: 0xC8, A: 0xFF}
+	rgbaParchment           = color.RGBA{R: 0xF4, G: 0xF3, B: 0xEB, A: 0xFF}
+	svgActionMetaCast       = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor"><rect x="1.5" y="4.5" width="9" height="7" rx="1.5"/><path d="M12.2 4.5h1.8a.5.5 0 0 1 .5.5v6a.5.5 0 0 1-.5.5h-1.8z" opacity="0.55"/></svg>`))
+	svgActionMetaRecast     = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor"><circle cx="8" cy="8" r="6.2" opacity="0.25"/><path d="M8 1.8A6.2 6.2 0 1 1 2.6 11.1L8 8Z"/></svg>`))
+	svgActionMetaCost       = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor"><rect x="2" y="3" width="12" height="2.4" rx="1"/><rect x="2" y="6.8" width="9.5" height="2.4" rx="1"/><rect x="2" y="10.6" width="6.5" height="2.4" rx="1"/></svg>`))
+	svgActionMetaRange      = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="2.8" y1="8" x2="13.2" y2="8"/><polyline points="5.5 5 2.5 8 5.5 11"/><polyline points="10.5 5 13.5 8 10.5 11"/></svg>`))
+	svgActionMetaRadius     = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor"><circle cx="8" cy="8" r="5.5" opacity="0.22"/><circle cx="8" cy="8" r="2.6"/></svg>`))
+	svgActionIconFallback   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 4 14 11 14 11 22 20 10 13 10 13 2"/></svg>`))
 )
 
 // ActionSheetImageSlice 表示切分后的单页技能图片及其覆盖的条目区间。
@@ -82,6 +90,14 @@ type ActionSheetImageBundle struct {
 	FullWidth  int
 	FullHeight int
 	Slices     []ActionSheetImageSlice
+}
+
+// ActionCompactImageResult 保存仅包含图标与名称的精简网格技能图结果。
+type ActionCompactImageResult struct {
+	PNG       []byte
+	Width     int
+	Height    int
+	ItemCount int
 }
 
 type flatActionRow struct {
@@ -127,7 +143,18 @@ func RenderActionSheetImages(
 	loadIcon func(iconID int) (*image.RGBA, error),
 ) (*ActionSheetImageBundle, error) {
 	svc := &ActionService{iconLoader: loadIcon}
-	return svc.renderActionImagesWithProgress(ctx, doc, opts, nil)
+	bundle, _, err := svc.renderActionImagesWithProgress(ctx, doc, opts, nil)
+	return bundle, err
+}
+
+// RenderActionCompactImage 将职业技能表文档渲染为仅含图标与名称的紧凑四列网格长图。
+func RenderActionCompactImage(
+	ctx context.Context,
+	doc *ActionSheetDocument,
+	loadIcon func(iconID int) (*image.RGBA, error),
+) (*ActionCompactImageResult, error) {
+	svc := &ActionService{iconLoader: loadIcon}
+	return svc.renderActionCompactImageWithProgress(ctx, doc, nil, nil)
 }
 
 func (s *ActionService) loadActionIconRGBA(iconID int) (*image.RGBA, error) {
@@ -148,9 +175,9 @@ func (s *ActionService) renderActionImagesWithProgress(
 	doc *ActionSheetDocument,
 	opts ActionExportOptions,
 	onUpdate func(ActionExportProgress),
-) (*ActionSheetImageBundle, error) {
+) (*ActionSheetImageBundle, map[int]*ui.Bitmap, error) {
 	if doc == nil || doc.TotalItems == 0 {
-		return nil, fmt.Errorf("无可用职业技能数据")
+		return nil, nil, fmt.Errorf("无可用职业技能数据")
 	}
 	maxSliceBytes := opts.MaxSliceBytes
 	if maxSliceBytes <= 0 {
@@ -170,7 +197,7 @@ func (s *ActionService) renderActionImagesWithProgress(
 	}
 	iconMap, err := s.preloadDocumentIcons(ctx, doc)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	// 2. 初始化单个 headless 渲染器，逐块渲染横幅、分组表头与每一条完整技能/特性行
@@ -203,7 +230,7 @@ func (s *ActionService) renderActionImagesWithProgress(
 	}
 	for sIdx, sec := range doc.Sections {
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return nil, nil, ctx.Err()
 		}
 		assets.secHeaders[sIdx][0] = assets.renderSectionHeaderBlock(sec, false)
 		assets.secHeaders[sIdx][1] = assets.renderSectionHeaderBlock(sec, true)
@@ -214,7 +241,7 @@ func (s *ActionService) renderActionImagesWithProgress(
 	for sIdx, sec := range doc.Sections {
 		for _, row := range sec.Rows {
 			if ctx.Err() != nil {
-				return nil, ctx.Err()
+				return nil, nil, ctx.Err()
 			}
 			var img *image.RGBA
 			if sec.IsTrait {
@@ -254,16 +281,16 @@ func (s *ActionService) renderActionImagesWithProgress(
 	fullRGBA := assets.stitchPageRGBA(0, len(assets.items), fullBanner, fullFooter)
 	fullPNG, err := encodePNGWithLevel(fullRGBA, png.DefaultCompression)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return nil, nil, ctx.Err()
 	}
 
 	// 4. 计算均衡切分方案，并在编码后闭环校验每张切片严格 <= maxSliceBytes
 	slices, err := assets.buildBalancedSlices(ctx, len(fullPNG), fullRGBA.Bounds().Dy(), maxSliceBytes, targetHeightDIP, onUpdate)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	return &ActionSheetImageBundle{
@@ -271,6 +298,157 @@ func (s *ActionService) renderActionImagesWithProgress(
 		FullWidth:  fullRGBA.Bounds().Dx(),
 		FullHeight: fullRGBA.Bounds().Dy(),
 		Slices:     slices,
+	}, iconMap, nil
+}
+
+func (s *ActionService) renderActionCompactImageWithProgress(
+	ctx context.Context,
+	doc *ActionSheetDocument,
+	preloadedIcons map[int]*ui.Bitmap,
+	onUpdate func(ActionExportProgress),
+) (*ActionCompactImageResult, error) {
+	if doc == nil || doc.TotalItems == 0 {
+		return nil, fmt.Errorf("无可用职业技能数据")
+	}
+
+	iconMap := preloadedIcons
+	if iconMap == nil {
+		if onUpdate != nil {
+			s.updateProgress(func(p *ActionExportProgress) {
+				p.Percent = 18
+				p.Stage = i18n.T(doc.Lang, "actions_export.stage_icons")
+			}, onUpdate)
+		}
+		var err error
+		iconMap, err = s.preloadDocumentIcons(ctx, doc)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	if onUpdate != nil {
+		s.updateProgress(func(p *ActionExportProgress) {
+			p.Percent = 38
+			p.Stage = i18n.T(doc.Lang, "actions_export.stage_render")
+		}, onUpdate)
+	}
+
+	fontFamily := actionImgFontZH
+	if doc.Lang == i18n.LangJA {
+		fontFamily = actionImgFontJA
+	}
+	assets := &renderedActionAssets{
+		svc:        s,
+		doc:        doc,
+		icons:      iconMap,
+		scalePx:    int(actionImgScale),
+		fontFamily: fontFamily,
+		bcpLang:    i18n.BCP47Tag(doc.Lang),
+	}
+	assets.blockRender = newBlockRenderer(assets.bcpLang)
+
+	badge := i18n.Tf(doc.Lang, "actions_export.compact_badge", "count", strconv.Itoa(doc.TotalItems))
+	banner := assets.renderBannerBlock(badge)
+	footer := assets.renderFooterBlock(badge)
+
+	type compactOp struct {
+		img *image.RGBA
+		gap int
+	}
+	var ops []compactOp
+	ops = append(ops, compactOp{img: banner})
+	totalH := banner.Bounds().Dy()
+
+	if doc.PvPHasteNotice != "" {
+		notice := assets.renderNoticeBlock(doc.PvPHasteNotice)
+		ops = append(ops, compactOp{img: notice})
+		totalH += notice.Bounds().Dy()
+	}
+
+	secGapPx := compactImgSecGapDIP * assets.scalePx
+	rendered := 0
+	for sIdx, sec := range doc.Sections {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if sIdx > 0 {
+			ops = append(ops, compactOp{gap: secGapPx})
+			totalH += secGapPx
+		}
+		hdr := assets.renderCompactSectionHeaderBlock(sec)
+		ops = append(ops, compactOp{img: hdr})
+		totalH += hdr.Bounds().Dy()
+
+		for start := 0; start < len(sec.Rows); start += compactGridCols {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			end := min(start+compactGridCols, len(sec.Rows))
+			gridRow := assets.renderCompactGridRowBlock(sec.Rows[start:end])
+			ops = append(ops, compactOp{img: gridRow})
+			totalH += gridRow.Bounds().Dy()
+			rendered += end - start
+			if onUpdate != nil {
+				pct := 38 + (rendered*42)/max(doc.TotalItems, 1)
+				lastName := sec.Rows[end-1].Name
+				s.updateProgress(func(p *ActionExportProgress) {
+					p.Percent = pct
+					p.CurrentItem = lastName
+				}, onUpdate)
+			}
+		}
+	}
+
+	bottomPadPx := compactImgBottomPadDIP * assets.scalePx
+	ops = append(ops, compactOp{gap: bottomPadPx})
+	totalH += bottomPadPx
+	ops = append(ops, compactOp{img: footer})
+	totalH += footer.Bounds().Dy()
+
+	w := banner.Bounds().Dx()
+	out := image.NewRGBA(image.Rect(0, 0, w, totalH))
+	y := 0
+	borderW := assets.scalePx
+	for idx, op := range ops {
+		if op.img != nil {
+			copyRGBAStrips(out, y, op.img)
+			if idx > 0 {
+				drawVerticalBorders(out, y, op.img.Bounds().Dy(), borderW, rgbaOuterBorder)
+			}
+			y += op.img.Bounds().Dy()
+		} else if op.gap > 0 {
+			fillParchmentRows(out, y, op.gap, rgbaParchment)
+			drawVerticalBorders(out, y, op.gap, borderW, rgbaOuterBorder)
+			y += op.gap
+		}
+	}
+	if totalH >= borderW {
+		fillHorizontalBand(out, totalH-borderW, borderW, 0, w, rgbaOuterBorder)
+	}
+
+	if onUpdate != nil {
+		s.updateProgress(func(p *ActionExportProgress) {
+			p.Percent = 85
+			p.Stage = i18n.T(doc.Lang, "actions_export.stage_slice")
+			p.CurrentItem = ActionCompactImageFileName(DefaultActionExportBaseName(doc.Job, doc.Mode), doc.Lang)
+		}, onUpdate)
+	}
+
+	pngData, err := encodePNGWithLevel(out, png.DefaultCompression)
+	if err != nil {
+		return nil, err
+	}
+	if len(pngData) > DefaultMaxActionSliceBytes {
+		if best, bErr := encodePNGWithLevel(out, png.BestCompression); bErr == nil {
+			pngData = best
+		}
+	}
+
+	return &ActionCompactImageResult{
+		PNG:       pngData,
+		Width:     w,
+		Height:    totalH,
+		ItemCount: doc.TotalItems,
 	}, nil
 }
 
@@ -485,6 +663,47 @@ func (a *renderedActionAssets) renderSectionHeaderBlock(sec ActionSheetSection, 
 					ui.Text(c, rightColTitle).Font(a.fontFamily).FontSize(13).FontWeight(600).TextColor(colImgWhite).SingleLine()
 				})
 			})
+		})
+	})
+}
+
+func (a *renderedActionAssets) renderCompactSectionHeaderBlock(sec ActionSheetSection) *image.RGBA {
+	countText := i18n.Tf(a.doc.Lang, "common.items_count", "count", strconv.Itoa(len(sec.Rows)))
+	return a.blockRender.renderBlock(colImgParchment, func(c *ui.Context) {
+		ui.Column(c).FillWidth().Padding(12, actionImgPadXDIP, 6, actionImgPadXDIP).
+			Background(colImgParchment).Children(func() {
+			ui.Row(c).FillWidth().Padding(0, 0, 5, 0).
+				BorderWidth(0, 0, 1, 0).BorderColor(colImgCompactSecRule).
+				Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
+					ui.Box(c).Width(3).Height(15).Radius(2).Background(colImgSectionTitle).Shrink(0)
+					ui.Text(c, sec.Title).Font(a.fontFamily).FontSize(15.5).FontWeight(700).TextColor(colImgSectionTitle)
+				})
+				ui.Text(c, countText).Font(a.fontFamily).FontSize(11.5).FontWeight(500).
+					FontFeatures("tnum").TextColor(colImgTextMuted).SingleLine()
+			})
+		})
+	})
+}
+
+func (a *renderedActionAssets) renderCompactGridRowBlock(rows []ActionSheetRow) *image.RGBA {
+	return a.blockRender.renderBlock(colImgParchment, func(c *ui.Context) {
+		ui.Row(c).FillWidth().Padding(4, actionImgPadXDIP).Gap(compactGridGapDIP).
+			Background(colImgParchment).AlignItems(ui.Stretch).Children(func() {
+			for i, row := range rows {
+				ui.Row(c.Key(fmt.Sprintf("cg-card-%d", i))).
+					Width(compactCardWidthDIP).Shrink(0).
+					Padding(6, 8).Gap(8).Radius(6).
+					Background(colImgCompactCardBg).Border(1, colImgCompactCardBorder).
+					AlignItems(ui.Center).Children(func() {
+					a.drawExportGameIcon(c, row.IconID, 38, 5)
+					ui.Text(c, row.Name).Font(a.fontFamily).FontSize(13).FontWeight(600).
+						LineHeight(1.3).TextColor(colImgTextMain).Grow(1).Shrink(1)
+				})
+			}
+			for pad := len(rows); pad < compactGridCols; pad++ {
+				ui.Box(c.Key(fmt.Sprintf("cg-pad-%d", pad))).Width(compactCardWidthDIP).Shrink(0)
+			}
 		})
 	})
 }

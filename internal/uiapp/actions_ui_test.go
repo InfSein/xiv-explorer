@@ -614,6 +614,14 @@ func TestActionsExportModalInteractionAndViewport(t *testing.T) {
 		t.Fatalf("图片导出预览文案异常: %v", tt.Texts())
 	}
 
+	// 切换至「精简图标图 (PNG)」：应展示精简图预览与「保存图片」按钮
+	if err := tt.Click("精简图标图 (PNG)"); err != nil {
+		t.Fatalf("切换精简图标图格式失败: %v", err)
+	}
+	if app.actionExportFormat != exporter.ActionExportCompactImage || !tt.HasText("精简图标图：骑士_PLD_PvE_精简.png") || !tt.HasText("保存图片") {
+		t.Fatalf("精简图标图格式弹窗展示异常: fmt=%q texts=%v", app.actionExportFormat, tt.Texts())
+	}
+
 	// 切换至 Excel 格式：应展示 .xlsx 示例与「保存 Excel」按钮
 	if err := tt.Click("Excel 表格 (.xlsx)"); err != nil {
 		t.Fatalf("切换 Excel 格式失败: %v", err)
@@ -622,15 +630,18 @@ func TestActionsExportModalInteractionAndViewport(t *testing.T) {
 		t.Fatalf("Excel 格式弹窗展示异常: fmt=%q texts=%v", app.actionExportFormat, tt.Texts())
 	}
 
-	// 切换至「图片 + Excel」与 PvP 模式，并验证最小窗口 1024×640 下渲染无溢出报错
-	if err := tt.Click("图片 + Excel"); err != nil {
-		t.Fatalf("切换组合导出失败: %v", err)
+	// 切换至「全部导出」与 PvP 模式，并验证最小窗口 1024×640 下渲染无溢出报错
+	if err := tt.Click("全部导出"); err != nil {
+		t.Fatalf("切换全部导出失败: %v", err)
 	}
 	if err := tt.Click("PvP 技能"); err != nil {
 		t.Fatalf("切换 PvP 模式失败: %v", err)
 	}
-	if app.actionExportMode != exporter.ActionExportPvP || !tt.HasText("完整长图：骑士_PLD_PvP_完整.png") || !tt.HasText("文件名示例：骑士_PLD_PvP_技能表.xlsx") {
-		t.Fatalf("PvP 组合导出预览异常: mode=%q texts=%v", app.actionExportMode, tt.Texts())
+	if app.actionExportMode != exporter.ActionExportPvP ||
+		!tt.HasText("完整长图：骑士_PLD_PvP_完整.png") ||
+		!tt.HasText("精简图标图：骑士_PLD_PvP_精简.png") ||
+		!tt.HasText("文件名示例：骑士_PLD_PvP_技能表.xlsx") {
+		t.Fatalf("PvP 全部导出预览异常: mode=%q texts=%v", app.actionExportMode, tt.Texts())
 	}
 
 	tt.SetSize(1024, 640)

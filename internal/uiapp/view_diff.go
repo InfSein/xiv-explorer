@@ -562,7 +562,7 @@ func (a *App) renderAchievementDiffTable(c *ui.Context) {
 		ui.Text(c, a.t("achievements.col_id")).FontSize(t.text.xs).FontWeight(500).TextColor(t.muted).Width(diffAchColIDW).Shrink(0)
 		ui.Text(c, a.t("achievements.col_name")).FontSize(t.text.xs).FontWeight(500).TextColor(t.muted).Width(diffAchColNameW).Shrink(0)
 		ui.Text(c, a.t("achievements.col_category")).FontSize(t.text.xs).FontWeight(500).TextColor(t.muted).Width(achColCatW).Shrink(0)
-		ui.Text(c, a.t("achievements.col_points")).FontSize(t.text.xs).FontWeight(500).TextColor(t.muted).Width(achColPointsW).Shrink(0).TextAlign(ui.End)
+		ui.Text(c, a.t("achievements.col_points")).FontSize(t.text.xs).FontWeight(500).TextColor(t.muted).Width(achColPointsW).Shrink(0).TextAlign(ui.Center)
 		ui.Text(c, a.t("achievements.col_condition")).FontSize(t.text.xs).FontWeight(500).TextColor(t.muted).Grow(1).Shrink(1).MinWidth(achColCondMin)
 		ui.Text(c, a.t("achievements.col_reward")).FontSize(t.text.xs).FontWeight(500).TextColor(t.muted).Width(achColRewardW).Shrink(0)
 		ui.Box(c).Width(achColFavW).Shrink(0).Center().Children(func() {
@@ -624,7 +624,7 @@ func (a *App) renderAchievementDiffTable(c *ui.Context) {
 
 					// 4. 点数
 					numTextf(c, "%d", ach.Points).FontSize(t.text.xs).FontWeight(600).TextColor(t.foreground).
-						Width(achColPointsW).Shrink(0).TextAlign(ui.End).SingleLine()
+						Width(achColPointsW).Shrink(0).TextAlign(ui.Center).SingleLine()
 
 					// 5. 达成条件（变更条目同时附加字段变更明细）
 					ui.Column(c).Grow(1).Shrink(1).MinWidth(achColCondMin).Gap(5).Children(func() {

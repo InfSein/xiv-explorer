@@ -12,7 +12,14 @@ import (
 // defaultEnglishFont 是客户端默认使用的内嵌西文与数字字体家族名称。
 const defaultEnglishFont = "Google Sans"
 
-//go:embed fonts/GoogleSans-Regular.ttf fonts/GoogleSans-Medium.ttf fonts/GoogleSans-Bold.ttf
+// xivIconFont 是基于 FF14 官方特殊字符字体（FFXIV Axis Icons）的图标字体家族名与常用 PUA 码位。
+const (
+	xivIconFont = "FFXIV Axis"
+	xivGlyphHQ  = "\uE03C" // <i class="xiv hq"></i>
+	xivGlyphGil = "\uE049" // <i class="xiv gil"></i>
+)
+
+//go:embed fonts/GoogleSans-Regular.ttf fonts/GoogleSans-Medium.ttf fonts/GoogleSans-Bold.ttf fonts/FFXIV_Lodestone_SSF.ttf
 var embeddedFontsFS embed.FS
 
 var embeddedFontFiles = []string{
@@ -20,6 +27,8 @@ var embeddedFontFiles = []string{
 	"fonts/GoogleSans-Medium.ttf",
 	"fonts/GoogleSans-Bold.ttf",
 }
+
+const xivAxisFontFile = "fonts/FFXIV_Lodestone_SSF.ttf"
 
 var (
 	fontsOnce   sync.Once
@@ -76,6 +85,15 @@ func ensureDefaultFonts() {
 				log.Printf("%v", fontsErr)
 				return
 			}
+		}
+		if xivData, err := embeddedFontsFS.ReadFile(xivAxisFontFile); err != nil {
+			fontsErr = fmt.Errorf("读取内嵌字体 %s 失败: %w", xivAxisFontFile, err)
+			log.Printf("%v", fontsErr)
+			return
+		} else if err := ui.RegisterFont(xivData, xivIconFont); err != nil {
+			fontsErr = fmt.Errorf("注册内嵌字体 %s 失败: %w", xivAxisFontFile, err)
+			log.Printf("%v", fontsErr)
+			return
 		}
 	})
 }

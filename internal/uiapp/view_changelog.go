@@ -170,7 +170,7 @@ func (a *App) renderChangelogView(c *ui.Context) {
 		a.changelogCatFilter = "all"
 	}
 
-	// 计算总条目数与各分类总数（不受分类筛选影响，用于筛选芯片角标）
+	// 计算各分类总数（不受分类筛选影响，用于筛选芯片角标）
 	totalEntries := 0
 	catCounts := make(map[changelog.CategoryKind]int, 4)
 	latestReleasedVer := ""
@@ -187,21 +187,12 @@ func (a *App) renderChangelogView(c *ui.Context) {
 	filtered := filterChangelogReleases(releases, a.changelogVerFilter, a.changelogCatFilter, a.changelogSearch)
 
 	kitPanel(c, a.panelRadius(c)).Fill().Children(func() {
-		// 1. 统一页头：标题 + 当前应用版本 + 版本选择 + 搜索框 + 分类筛选
+		// 1. 统一页头：标题 + 版本选择 + 搜索框 + 分类筛选
 		ui.Column(c).FillWidth().Padding(12, 16, 10, 16).Gap(8).
 			BorderWidth(0, 0, hairline, 0).BorderColor(t.border).Children(func() {
 			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Wrap().Gap(8).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 					ui.Text(c, a.t("changelog.title")).FontSize(t.text.base).FontWeight(600).TextColor(t.foreground).SingleLine()
-					if cleanVer := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(a.appVersion), "v"), "V"); cleanVer != "" {
-						drawPill(c, a.tf("changelog.current_ver_badge", "version", cleanVer), pillAccent)
-					}
-					if ok {
-						numText(c, a.tf("changelog.summary",
-							"releases", formatInt(len(releases)),
-							"items", formatInt(totalEntries),
-						)).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
-					}
 				})
 
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {

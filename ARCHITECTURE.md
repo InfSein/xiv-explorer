@@ -9,7 +9,8 @@
 | `mygo.json` | MyGo 应用构建清单，定义软件名称、标识符、版本号、应用图标 (`resources/icon.png`) 及 Windows 安装包配置。 |
 | `package.json` | 零依赖 npm 快捷脚本入口，提供跨平台一键本地调试 (`npm run dev`)、Windows 构建 (`npm run build`)、静态检查与自动化测试 (`npm test`)。 |
 | `resources/icon.png` / `resources/embed.go` | 1024×1024 透明背景应用图标与 `//go:embed` 资源包；构建时由 MyGo 自动生成 Windows `.exe` 内嵌图标及 NSIS 安装包图标，同时供运行时窗口、任务栏与界面品牌徽标复用。 |
-| `internal/config/config.go` | 管理应用持久化配置（`config.json`），支持界面语言（`language`）、主题、3D 角色试穿预设（`character_preset`）、AI 服务配置（`ai`）与国服/国际服路径只读校验及版本号读取。 |
+| `internal/config/config.go` | 管理应用持久化配置（`config.json`），支持界面语言（`language`）、主题、音乐播放器音量（`music_volume`）、3D 角色试穿预设（`character_preset`）、AI 服务配置（`ai`）与国服/国际服路径只读校验及版本号读取。 |
+| `internal/config/ai_history.go` | 管理并原子持久化 AI 相关状态于 `ai_history.json`：按语言方向记忆术语翻译的多候选选中/取消选择偏好、保存术语翻译历史记录（上限 100 条）与智能助手多轮对话会话历史（上限 60 条）。 |
 | `internal/config/records.go` / `playlists.go` | 管理持久化最近浏览记录（物品/任务/理符/副本/坐骑/宠物/幻卡/音乐，上限 500 条）、收藏名单（物品/任务/理符/成就/副本/坐骑/宠物/幻卡/音乐，区分 `bgm` 与 `orchestrion`）、自定义音乐播放列表（上限 5 个、支持列表与曲目排序及播放模式记忆）及各页面上次浏览状态 (`LastVisited`)，序列化存储于应用数据目录 `history.json`。 |
 | `internal/i18n/` | 内嵌中文/日语/英语 JSON 词条表与 `{key}` 占位符格式化，提供跨平台非阻塞系统语言自动探测、MyGo BCP 47 映射及副语言展示规则。 |
 | `internal/changelog/` | Keep a Changelog 格式 Markdown 结构化解析器，提取版本号、发布日期、中/英/日语义分类、加粗标题/正文、二级子条目及行内代码与链接。 |
@@ -56,9 +57,9 @@
 | `internal/exporter/exporter.go` | 生成带 UTF-8 BOM 的 RFC 4180 / SaintCoinach 三行表头 CSV，支持本地目录清理重解包与 Zip 打包导出（含实时进度与中断）。 |
 | `internal/exporter/icon_exporter.go` | 按 SaintCoinach 路径分布（`ui/icon/000000/[chs/hq/]000000[_hr1].png`）提供多线程无损 PNG 解码到本地目录与流式 Zip 压缩包导出器。 |
 | `internal/exporter/diff_exporter.go` | 版本对比全量差异导出引擎：支持图标高清优先批量导出（`图标ID.png`、可选变更旧图）、物品及其他实体图标按 `编号_名称.png` 批量导出、BGM 批量导出（`.ogg`/`.scd`）及 CSV/JSON/Markdown 变更报告导出。 |
-| `internal/exporter/action_exporter.go` / `action_xlsx.go` / `action_image.go` | 职业技能表导出引擎：支持纯 Go 多工作表 Excel（`.xlsx`）生成，以及高清完整长图与单张 ≤ 4 MB、保持技能完整不截断的均衡多图切分导出。 |
+| `internal/exporter/action_exporter.go` / `action_xlsx.go` / `action_image.go` | 职业技能表导出引擎：支持纯 Go 多工作表 Excel（`.xlsx`）生成、高清完整与单张 ≤ 4 MB 均衡切分详细长图导出，以及仅含图标与名称的四列紧凑精简网格图导出。 |
 | `internal/updater/updater.go` | 基于 GitHub Release（含限流重定向回退与 `SHA256SUMS.txt` 校验）的应用内置自更新客户端，支持静默后台下载、可回滚原子文件替换与旧版备份清理。 |
-| `internal/uiapp/fonts.go` | 使用 `//go:embed` 内嵌 Google Sans (`Regular`/`Medium`/`Bold`) 字体文件并在应用初始化时通过 `ui.RegisterFont` 注册为默认西文与数字字体。 |
+| `internal/uiapp/fonts.go` | 使用 `//go:embed` 内嵌 Google Sans (`Regular`/`Medium`/`Bold`) 与 FF14 游戏特殊字符图标字体（`FFXIV_Lodestone_SSF.ttf`，用于 HQ 与金币等游戏内字形），并在应用初始化时通过 `ui.RegisterFont` 注册。 |
 | `internal/uiapp/tokens.go` | 参考 Godwit 客户端构建 Tailwind v4 OKLCH 中性浅色/深色主题体系、按界面语言切换的字体回退栈、浮起面板 (`kitPanel`)、卡片、侧栏项、分段滑块、拖拽分隔条及统一矢量图标库。 |
 | `internal/uiapp/icons.go` | 游戏图标与地图贴图的后台异步解码及 MyGo GPU `*ui.Bitmap` 有界缓存。 |
 | `internal/uiapp/context_menu.go` | 统一列表项右键上下文菜单与多站点外部链接生成器（支持物品、任务、理符、成就、副本、坐骑、宠物、九宫幻卡、技能与特性、音乐与图标的名称/多语言/ID/检索宏复制、收藏切换，以及按类型与当前语言自动适配的灰机维基、花环数据库、Teamcraft、Gamer Escape、Universalis、FFXIV Collect、BestCraft、饥饿的猫与鱼糕外链直达）。 |
@@ -75,7 +76,7 @@
 | `internal/uiapp/view_mounts.go` | 坐骑检索与阅读工作台（含内置页内搜索栏、多人/浮空/专属技能/骑乘音乐/召唤道具筛选、图鉴大图预览、参数指标、三段图鉴说明、召唤道具与骑乘 BGM 直跳及专属技能列表）。 |
 | `internal/uiapp/view_companions.go` | 宠物检索与阅读工作台（含内置页内搜索栏、种族与行为下拉筛选、范围攻击与萌宠之王特效筛选、图鉴大图预览、萌宠之王数值/特技、三段图鉴说明与召唤道具直跳）。 |
 | `internal/uiapp/view_tripletriad.go` | 九宫幻卡检索与阅读工作台（含内置页内搜索栏、星级与类型下拉筛选、EX/对局/副本/可兑换筛选、卡面大图与四向菱形数值面板、金碟币回收、说明、幻卡道具直跳、获取来源及可掉落 NPC 列表与地图定位）。 |
-| `internal/uiapp/view_actions.go` / `view_action_export.go` | 「数据 / 技能」三栏工作台与技能表导出弹窗（左侧按职能分组的可玩职业列表、中央支持 PvE 职业技能/职能技能/职业特性与 PvP 一般/极限技相关/共通/职能分组卡片网格、对战加速提示及跨职业检索、右侧完整咏唱/复唱/消耗/距离/范围指标、技能说明与关联直跳，并支持导出完整/均分切分长图与 Excel 工作簿）。 |
+| `internal/uiapp/view_actions.go` / `view_action_export.go` | 「数据 / 技能」三栏工作台与技能表导出弹窗（左侧按职能分组的可玩职业列表、中央支持 PvE 职业技能/职能技能/职业特性与 PvP 一般/极限技相关/共通/职能分组卡片网格、对战加速提示及跨职业检索、右侧完整咏唱/复唱/消耗/距离/范围指标、技能说明与关联直跳，并支持导出详细完整/均分切分长图、精简图标名称图与 Excel 工作簿）。 |
 | `internal/uiapp/audio_player.go` | 基于 `mygo/audio` 与 `audio/vorbis` 的纯 Go Ogg Vorbis 音频流播放器，支持播放/暂停/停止、拖拽进度、循环区间、曲终自动切歌回调及音量与静音控制。 |
 | `internal/uiapp/view_music.go` | 「资源 / 音乐」双栏工作台（汇集游戏 BGM 与管弦乐琴曲目、超 50 条自动折叠的使用场景与关联任务/副本/坐骑直跳、内置试听播放器、循环控制、收藏与加入播放列表浮层及 `.ogg`/`.scd` 导出，支持复用展示详情）。 |
 | `internal/uiapp/view_playlists.go` | 「工具 / 列表播放」双栏播放列表管理与队列播放工作台（最多 5 个自定义播放列表，支持新建、上下排序、重命名、清空/删除确认、曲目排序与移除、播放全部及列表循环/随机播放/单曲循环，并与右上角全局迷你播放器实时联动）。 |
@@ -85,8 +86,8 @@
 | `internal/uiapp/view_diff.go` / `view_diff_icons.go` / `view_diff_text.go` / `view_diff_export.go` / `latest_badge.go` | 悬浮面板版本快照对比视图（人类可读游戏版本号下拉选择、带全部/已下载/未下载分栏与纯图标操作的 GitHub 快照管理弹窗、异步快照解析加载状态、成就完整对比表格、独立「图标」平铺与缺失数据提示分区、独立「文本」双列对照与多段差异高亮对比分区、统一差异与资源批量导出弹窗、详情一键直跳及全局各模块最新版本新增标记与筛选组件）。 |
 | `internal/uiapp/view_text_search.go` | 「工具 / 文本检索」全量文本检索工作台（支持启动后后台静默预建索引与加载期进度提示、顺序模糊与英文双引号连贯精确模式实时指示、命中字符高亮、表格多语言对照列、长文本摘录展开、范围/表分布筛选、分页及关联实体详情直跳）。 |
 | `internal/uiapp/view_ai_settings.go` | 设置页「AI 服务配置」分段组件：支持 OpenAI 兼容 API 地址、可切换明密文的 API Key、支持拉取列表筛选点选或手动输入的模型字段以及连通性测试与持久化保存。 |
-| `internal/uiapp/view_translator.go` | 「工具 / 术语翻译」工作台：支持中/日/英互译（默认日→中），先匹配并展示可逐条勾选与跳转核验的官方游戏术语表，再保留 Markdown/BBCode 原格式流式翻译。 |
-| `internal/uiapp/view_assistant.go` / `markdown.go` | 「工具 / 智能助手」多轮对话工作台与原生 Markdown 渲染器：支持空态示例快捷提问、可折叠实时数据工具调用轨迹、Markdown 表格/列表/代码块流式渲染与一键复制。 |
+| `internal/uiapp/view_translator.go` | 「工具 / 术语翻译」工作台：支持中/日/英互译（默认日→中），先匹配并支持同名术语互斥勾选、偏好自动记忆与跳转核验官方游戏术语表，保留 Markdown/BBCode 原格式流式翻译，并提供翻译历史抽屉回看/删除/清空。 |
+| `internal/uiapp/view_assistant.go` / `markdown.go` | 「工具 / 智能助手」多轮对话工作台与原生 Markdown 渲染器：支持空态示例快捷提问、可折叠实时数据工具调用轨迹、Markdown 表格/列表/代码块流式渲染、一键复制，以及多会话历史持久化切换与管理。 |
 | `internal/uiapp/view_modals.go` | Godwit 对话框规范地图贴图预览弹窗（带坐标大头针）、全量 CSV 导出弹窗（原生目录/保存对话框 + 细进度条 + 取消控制）及 GitHub Release 检查更新弹窗。 |
 | `.github/workflows/ci.yml` | PR 与非主分支推送自动检查：`mygo.json` 校验、`gofmt`、`go vet`、`mygo vet`、单元测试（含无头 UI 测试）及 Windows `amd64/arm64` 构建验证。 |
 | `.github/workflows/release.yml` | `master` 分支更新或推送 `v*` 标签时自动验证并构建 Windows `amd64/arm64` NSIS 安装包与便携 ZIP，生成 `SHA256SUMS.txt` 并创建/更新 GitHub Release。 |

@@ -2,11 +2,13 @@ package uiapp
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/InfSein/xiv-explorer/internal/config"
 	"github.com/InfSein/xiv-explorer/internal/gamedata"
+	"github.com/InfSein/xiv-explorer/internal/i18n"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -79,12 +81,7 @@ func (a *App) renderItemDetailWithOpts(c *ui.Context, opts itemDetailPaneOpts) {
 				}
 				if item.CategoryName != "" {
 					ui.Text(c, "·").FontSize(t.text.xs).TextColor(t.muted).SingleLine().Shrink(0)
-					ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(1).MinWidth(0).Children(func() {
-						if item.CategoryIconID > 0 {
-							a.drawInlineGameIcon(c, item.CategoryIconID, 14, t.radius.xs)
-						}
-						ui.Text(c, item.CategoryName).FontSize(t.text.xs).TextColor(t.muted).SingleLine().Shrink(1)
-					})
+					ui.Text(c, item.CategoryName).FontSize(t.text.xs).TextColor(t.muted).SingleLine().Shrink(1)
 				}
 				if item.ItemLevel > 0 {
 					numText(c, "· "+a.tf("detail.ilvl", "ilvl", fmt.Sprintf("%d", item.ItemLevel))).FontSize(t.text.xs).TextColor(t.muted).SingleLine().Shrink(0)
@@ -136,31 +133,31 @@ func (a *App) renderItemDetailWithOpts(c *ui.Context, opts itemDetailPaneOpts) {
 					}
 
 					if hasColTurnIn {
-						a.renderCollectableTurnInsSection(c, item.NameCn, item.CollectableTurnIns, onJumpItem)
+						a.renderCollectableTurnInsSection(c, opts.keyPrefix, item.ID, item.NameCn, item.CollectableTurnIns, onJumpItem)
 					}
 
 					if hasColReward {
-						a.renderCollectableRewardsSection(c, opts.keyPrefix, contentW, item.NameCn, item.CollectableRewards, onJumpItem)
+						a.renderCollectableRewardsSection(c, opts.keyPrefix, item.ID, contentW, item.NameCn, item.CollectableRewards, onJumpItem)
 					}
 
 					if hasAch {
-						a.renderRewardAchievementsSection(c, item.RewardedFromAchievements)
+						a.renderRewardAchievementsSection(c, opts.keyPrefix, item.ID, item.RewardedFromAchievements)
 					}
 
 					if hasQuestSrc {
-						a.renderQuestSourcesSection(c, opts.keyPrefix, contentW, item.RewardedFromQuests, onJumpQuest)
+						a.renderQuestSourcesSection(c, opts.keyPrefix, item.ID, contentW, item.RewardedFromQuests, onJumpQuest)
 					}
 
 					if hasLeveTurnIn {
-						a.renderLeveSourcesSection(c, opts.keyPrefix+"-leve-turnin", contentW, a.t("detail.leve_turnins"), item.TurnInForLeves, true, onJumpLeve)
+						a.renderLeveSourcesSection(c, opts.keyPrefix+"-leve-turnin", "leve-turnins", item.ID, contentW, a.t("detail.leve_turnins"), item.TurnInForLeves, true, onJumpLeve)
 					}
 
 					if hasLeveReward {
-						a.renderLeveSourcesSection(c, opts.keyPrefix+"-leve-reward", contentW, a.t("detail.leve_rewards"), item.RewardedFromLeves, false, onJumpLeve)
+						a.renderLeveSourcesSection(c, opts.keyPrefix+"-leve-reward", "leve-rewards", item.ID, contentW, a.t("detail.leve_rewards"), item.RewardedFromLeves, false, onJumpLeve)
 					}
 
 					if hasShops {
-						a.renderShopsSection(c, item.NameCn, item.Shops, onJumpItem)
+						a.renderShopsSection(c, opts.keyPrefix, item.ID, item.NameCn, item.Shops, onJumpItem)
 					}
 
 					if hasRecipes {
@@ -168,15 +165,15 @@ func (a *App) renderItemDetailWithOpts(c *ui.Context, opts itemDetailPaneOpts) {
 					}
 
 					if hasGather {
-						a.renderGatheringSections(c, item.NameCn, item.Gathering)
+						a.renderGatheringSections(c, opts.keyPrefix, item.ID, item.NameCn, item.Gathering)
 					}
 
 					if hasRetainer {
-						a.renderRetainerSection(c, item.RetainerVentures)
+						a.renderRetainerSection(c, opts.keyPrefix, item.ID, item.RetainerVentures)
 					}
 
 					if hasUsedIn {
-						a.renderUsedInRecipesSection(c, opts.keyPrefix, contentW, item.UsedInRecipes, onJumpItem)
+						a.renderUsedInRecipesSection(c, opts.keyPrefix, item.ID, contentW, item.UsedInRecipes, onJumpItem)
 					}
 
 					if !hasShops && !hasRecipes && !hasUsedIn && !hasGather && !hasRetainer && !hasAch &&
@@ -312,47 +309,117 @@ func (a *App) renderInlineCopyButton(c *ui.Context, key, a11yLabel, text string,
 	}
 }
 
-// renderItemQualityToggle 在物品详情标题行内渲染整合的 NQ/HQ 品质标识与切换控件。
-func (a *App) renderItemQualityToggle(c *ui.Context, key string) {
-	t := themeOf(c)
-	nqLabel := a.t("common.nq")
-	hqLabel := a.t("common.hq")
+const itemDetailAutoCollapseLimit = 10
 
-	ui.Row(c.Key(key)).Height(22).Padding(2).Gap(2).Radius(t.radius.md).
-		Background(t.segTrack).AlignItems(ui.Center).Shrink(0).Children(func() {
-		renderOpt := func(subKey, lbl string, active, isHQOpt bool) bool {
-			btn := ui.ButtonBase(c.Key(subKey)).Label(lbl).
-				Height(18).PaddingX(7).Radius(t.radius.sm).
-				Justify(ui.Center).AlignItems(ui.Center).
-				Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
-			fg := t.muted
-			fw := 500
-			if active {
-				fw = 600
-				if isHQOpt {
-					btn.Background(t.warningBg).Border(hairline, t.warningBorder)
-					fg = t.warningText
-				} else {
-					btn.Background(t.segActive).Border(hairline, t.border)
-					fg = t.foreground
-				}
-			} else if btn.Hovered() {
-				btn.Background(t.tint(0.75))
-				fg = t.subdued
+// renderItemMaybeCollapsibleSection 在物品详情某模块项目数超过阈值时自动折叠，供各来源与用途模块共用。
+func (a *App) renderItemMaybeCollapsibleSection(
+	c *ui.Context,
+	keyPrefix string,
+	itemID int,
+	secKey, title, meta string,
+	count int,
+	body func(),
+) {
+	if count <= itemDetailAutoCollapseLimit {
+		drawDetailSection(c, title, meta, nil, body)
+		return
+	}
+	if a.itemFoldInitID == nil {
+		a.itemFoldInitID = make(map[string]int)
+	}
+	if a.itemFoldOpen == nil {
+		a.itemFoldOpen = make(map[string]bool)
+	}
+	if a.itemFoldInitID[keyPrefix] != itemID {
+		prefix := keyPrefix + ":"
+		for k := range a.itemFoldOpen {
+			if strings.HasPrefix(k, prefix) {
+				delete(a.itemFoldOpen, k)
 			}
-			btn.Children(func() {
-				ui.Text(c, lbl).FontSize(t.text.micro).FontWeight(fw).LineHeight(lineTight).TextColor(fg).SingleLine()
-			})
-			return btn.Clicked() && !active
 		}
+		a.itemFoldInitID[keyPrefix] = itemID
+	}
+	stateKey := keyPrefix + ":" + secKey
+	open := a.itemFoldOpen[stateKey]
+	drawCollapsibleDetailSection(c, fmt.Sprintf("%s-fold-%s-%d", keyPrefix, secKey, itemID), title, meta, &open, "", "", body)
+	a.itemFoldOpen[stateKey] = open
+}
 
-		if renderOpt(key+"-nq", nqLabel, !a.showHQ, false) {
-			a.showHQ = false
-		}
-		if renderOpt(key+"-hq", hqLabel, a.showHQ, true) {
-			a.showHQ = true
+// renderDetailPrimaryNameWithCopy 绘制主标题并在右侧紧跟复制图标按钮（供各详情页复用）。
+func (a *App) renderDetailPrimaryNameWithCopy(c *ui.Context, keyPrefix string, entityID int, name string) {
+	t := themeOf(c)
+	ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, name).FontSize(t.text.xl).FontWeight(600).LetterSpacing(-0.3).TextColor(t.foreground).Selectable()
+		a.renderInlineCopyButton(c, fmt.Sprintf("%s-copy-primary-%d", keyPrefix, entityID), a.t("detail.copy_name"), name, 22, 13)
+	})
+}
+
+// renderDetailSecondaryNamesWithCopy 绘制日文/英文等副语言名称及对应复制按钮（供各详情页复用）。
+func (a *App) renderDetailSecondaryNamesWithCopy(c *ui.Context, keyPrefix string, entityID int, primary, nameJa, nameEn string) {
+	t := themeOf(c)
+	secLines := a.secondaryDataLines(primary, nameJa, nameEn)
+	if len(secLines) == 0 {
+		return
+	}
+	ui.Row(c).Gap(12).AlignItems(ui.Center).Wrap().Children(func() {
+		for _, sec := range secLines {
+			ui.Row(c).Gap(3).AlignItems(ui.Center).Children(func() {
+				ui.Textf(c, "%s  %s", sec.badge, sec.text).FontSize(t.text.xs).TextColor(t.muted).Selectable()
+				a.renderInlineCopyButton(
+					c,
+					fmt.Sprintf("%s-copy-%s-%d", keyPrefix, sec.badge, entityID),
+					fmt.Sprintf("%s (%s)", a.t("detail.copy_name"), sec.badge),
+					sec.text,
+					20,
+					11,
+				)
+			})
 		}
 	})
+}
+
+// renderItemQualityToggle 使用 FFXIV 游戏内 HQ 特殊字符渲染可点击切换按钮；切换为 NQ 时绘制左上到右下的斜线标记。
+func (a *App) renderItemQualityToggle(c *ui.Context, key string) {
+	t := themeOf(c)
+	tip := a.t("detail.hq_toggle_to_nq")
+	if !a.showHQ {
+		tip = a.t("detail.hq_toggle_to_hq")
+	}
+
+	btn := ui.ButtonBase(c.Key(key)).Label(tip).
+		Size(24, 22).Radius(t.radius.md).
+		Center().Shrink(0).Cursor(ui.CursorPointer).
+		Transition(colorTransition(motionFast))
+	fg := t.warningText
+	if a.showHQ {
+		btn.Background(t.warningBg).Border(hairline, t.warningBorder)
+		if btn.Hovered() {
+			btn.Background(t.tint(1.5))
+		}
+	} else {
+		fg = t.muted
+		btn.Background(t.segTrack).Border(hairline, t.border)
+		if btn.Hovered() {
+			btn.Background(t.tint(1.25))
+			fg = t.subdued
+		}
+		// 切换为 NQ 时使用斜线折线（Painter.Line 仅支持水平与垂直线）
+		slashCol := t.foreground
+		btn.DrawOver(func(p *ui.Painter, r ui.Rect) {
+			const pad float32 = 4.5
+			p.StrokePolyline([][2]float32{
+				{r.X + pad, r.Y + pad},
+				{r.X + r.W - pad, r.Y + r.H - pad},
+			}, 1.75, slashCol)
+		})
+	}
+	kitTooltip(c, btn, tip)
+	btn.Children(func() {
+		ui.Text(c, xivGlyphHQ).Font(xivIconFont).FontSize(14).LineHeight(1.0).TextColor(fg)
+	})
+	if btn.Clicked() {
+		a.showHQ = !a.showHQ
+	}
 }
 
 // calcAlignedGridCols 按容器实测宽度计算等宽多列网格每行应容纳的列数。
@@ -405,10 +472,7 @@ func (a *App) renderDetailHero(c *ui.Context, keyPrefix string, item *gamedata.I
 			a.drawGameIcon(c, item.IconID, isHQ, 54, t.radius.xl)
 			ui.Column(c).Gap(6).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-					ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, item.NameCn).FontSize(t.text.xl).FontWeight(600).LetterSpacing(-0.3).TextColor(t.foreground).Selectable()
-						a.renderInlineCopyButton(c, fmt.Sprintf("%s-copy-primary-%d", keyPrefix, item.ID), a.t("detail.copy_name"), item.NameCn, 22, 13)
-					})
+					a.renderDetailPrimaryNameWithCopy(c, keyPrefix, item.ID, item.NameCn)
 					if a.isNewItem(item.ID) {
 						a.drawLatestBadge(c)
 					}
@@ -418,23 +482,7 @@ func (a *App) renderDetailHero(c *ui.Context, keyPrefix string, item *gamedata.I
 					numTextf(c, "#%d", item.ID).FontSize(t.text.xs).TextColor(t.muted).Selectable()
 				})
 
-				if secLines := a.secondaryDataLines(item.NameCn, item.NameJa, item.NameEn); len(secLines) > 0 {
-					ui.Row(c).Gap(12).AlignItems(ui.Center).Wrap().Children(func() {
-						for _, sec := range secLines {
-							ui.Row(c).Gap(3).AlignItems(ui.Center).Children(func() {
-								ui.Textf(c, "%s  %s", sec.badge, sec.text).FontSize(t.text.xs).TextColor(t.muted).Selectable()
-								a.renderInlineCopyButton(
-									c,
-									fmt.Sprintf("%s-copy-%s-%d", keyPrefix, sec.badge, item.ID),
-									fmt.Sprintf("%s (%s)", a.t("detail.copy_name"), sec.badge),
-									sec.text,
-									20,
-									11,
-								)
-							})
-						}
-					})
-				}
+				a.renderDetailSecondaryNamesWithCopy(c, keyPrefix, item.ID, item.NameCn, item.NameJa, item.NameEn)
 
 				// 结构化内联元数据行：类型图标 + 类型名称 + 其余纯排版元数据
 				metaParts := []string{
@@ -484,9 +532,9 @@ func (a *App) renderDetailHero(c *ui.Context, keyPrefix string, item *gamedata.I
 					if item.CategoryName != "" {
 						ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
 							if item.CategoryIconID > 0 {
-								a.drawInlineGameIcon(c, item.CategoryIconID, 15, t.radius.xs)
+								a.drawInlineGameIcon(c, item.CategoryIconID, t.text.xs, t.radius.xs)
 							}
-							ui.Text(c, item.CategoryName).FontSize(t.text.xs).TextColor(t.subdued).SingleLine()
+							ui.Text(c, item.CategoryName).FontSize(t.text.xs).LineHeight(1.0).TextColor(t.subdued).SingleLine()
 						})
 					}
 					if len(metaParts) > 0 {
@@ -599,61 +647,60 @@ func (a *App) renderEquipmentStatsSection(c *ui.Context, keyPrefix string, conte
 			type coreStat struct {
 				label string
 				val   string
-				sub   string
 				col   ui.Color
 			}
 			var core []coreStat
 			if st.DamagePhys > 0 {
-				v, sub := st.DamagePhys, ""
+				v := st.DamagePhys
 				if isHQ && st.DamagePhysHQ > st.DamagePhys {
-					v, sub = st.DamagePhysHQ, fmt.Sprintf("NQ %d", st.DamagePhys)
+					v = st.DamagePhysHQ
 				}
-				core = append(core, coreStat{a.t("detail.phys_dmg"), fmt.Sprintf("%d", v), sub, t.foreground})
+				core = append(core, coreStat{a.t("detail.phys_dmg"), fmt.Sprintf("%d", v), t.foreground})
 			}
 			if st.DamageMag > 0 {
-				v, sub := st.DamageMag, ""
+				v := st.DamageMag
 				if isHQ && st.DamageMagHQ > st.DamageMag {
-					v, sub = st.DamageMagHQ, fmt.Sprintf("NQ %d", st.DamageMag)
+					v = st.DamageMagHQ
 				}
-				core = append(core, coreStat{a.t("detail.mag_dmg"), fmt.Sprintf("%d", v), sub, t.infoText})
+				core = append(core, coreStat{a.t("detail.mag_dmg"), fmt.Sprintf("%d", v), t.infoText})
 			}
 			if st.AutoAttack > 0 {
-				v, sub := st.AutoAttack, ""
+				v := st.AutoAttack
 				if isHQ && st.AutoAttackHQ > st.AutoAttack {
-					v, sub = st.AutoAttackHQ, fmt.Sprintf("NQ %.2f", st.AutoAttack)
+					v = st.AutoAttackHQ
 				}
-				core = append(core, coreStat{a.t("detail.auto_attack"), fmt.Sprintf("%.2f", v), sub, t.foreground})
+				core = append(core, coreStat{a.t("detail.auto_attack"), fmt.Sprintf("%.2f", v), t.foreground})
 			}
 			if st.DelaySec > 0 {
-				core = append(core, coreStat{a.t("detail.delay"), fmt.Sprintf("%.2fs", st.DelaySec), "", t.foreground})
+				core = append(core, coreStat{a.t("detail.delay"), fmt.Sprintf("%.2fs", st.DelaySec), t.foreground})
 			}
 			if st.BlockRate > 0 {
-				v, sub := st.BlockRate, ""
+				v := st.BlockRate
 				if isHQ && st.BlockRateHQ > st.BlockRate {
-					v, sub = st.BlockRateHQ, fmt.Sprintf("NQ %d", st.BlockRate)
+					v = st.BlockRateHQ
 				}
-				core = append(core, coreStat{a.t("detail.block_rate"), fmt.Sprintf("%d", v), sub, t.foreground})
+				core = append(core, coreStat{a.t("detail.block_rate"), fmt.Sprintf("%d", v), t.foreground})
 			}
 			if st.Block > 0 {
-				v, sub := st.Block, ""
+				v := st.Block
 				if isHQ && st.BlockHQ > st.Block {
-					v, sub = st.BlockHQ, fmt.Sprintf("NQ %d", st.Block)
+					v = st.BlockHQ
 				}
-				core = append(core, coreStat{a.t("detail.block_str"), fmt.Sprintf("%d", v), sub, t.foreground})
+				core = append(core, coreStat{a.t("detail.block_str"), fmt.Sprintf("%d", v), t.foreground})
 			}
 			if st.DefensePhys > 0 {
-				v, sub := st.DefensePhys, ""
+				v := st.DefensePhys
 				if isHQ && st.DefensePhysHQ > st.DefensePhys {
-					v, sub = st.DefensePhysHQ, fmt.Sprintf("NQ %d", st.DefensePhys)
+					v = st.DefensePhysHQ
 				}
-				core = append(core, coreStat{a.t("detail.phys_def"), fmt.Sprintf("%d", v), sub, t.foreground})
+				core = append(core, coreStat{a.t("detail.phys_def"), fmt.Sprintf("%d", v), t.foreground})
 			}
 			if st.DefenseMag > 0 {
-				v, sub := st.DefenseMag, ""
+				v := st.DefenseMag
 				if isHQ && st.DefenseMagHQ > st.DefenseMag {
-					v, sub = st.DefenseMagHQ, fmt.Sprintf("NQ %d", st.DefenseMag)
+					v = st.DefenseMagHQ
 				}
-				core = append(core, coreStat{a.t("detail.mag_def"), fmt.Sprintf("%d", v), sub, t.foreground})
+				core = append(core, coreStat{a.t("detail.mag_def"), fmt.Sprintf("%d", v), t.foreground})
 			}
 
 			if len(core) > 0 {
@@ -665,12 +712,7 @@ func (a *App) renderEquipmentStatsSection(c *ui.Context, keyPrefix string, conte
 						}
 						col.Children(func() {
 							ui.Text(c, s.label).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
-							ui.Row(c).Gap(6).AlignItems(ui.Baseline).Children(func() {
-								numText(c, s.val).FontSize(t.text.base).FontWeight(600).TextColor(s.col)
-								if s.sub != "" {
-									numText(c, s.sub).FontSize(t.text.micro).TextColor(t.muted)
-								}
-							})
+							numText(c, s.val).FontSize(t.text.base).FontWeight(600).TextColor(s.col)
 						})
 					}
 				})
@@ -687,12 +729,7 @@ func (a *App) renderEquipmentStatsSection(c *ui.Context, keyPrefix string, conte
 						BorderWidth(0, 0, hairline, 0).BorderColor(t.border).
 						Justify(ui.SpaceBetween).AlignItems(ui.Baseline).Gap(8).Children(func() {
 						ui.Text(c, b.Name).FontSize(t.text.xs).TextColor(t.subdued).SingleLine().Grow(1).Shrink(1)
-						ui.Row(c).Gap(6).AlignItems(ui.Baseline).Shrink(0).Children(func() {
-							numTextf(c, "+%d", val).FontSize(t.text.sm).FontWeight(600).TextColor(t.infoText).SingleLine()
-							if isHQ && b.ValueHQ > b.ValueNQ {
-								numTextf(c, "NQ +%d", b.ValueNQ).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
-							}
-						})
+						numTextf(c, "+%d", val).FontSize(t.text.sm).FontWeight(600).TextColor(t.infoText).SingleLine().Shrink(0)
 					})
 				})
 			}
@@ -788,26 +825,14 @@ func (a *App) renderConsumableSection(c *ui.Context, keyPrefix string, contentW 
 					ui.Text(c, p.Name).FontSize(t.text.sm).FontWeight(600).TextColor(t.foreground).SingleLine().Grow(1).Shrink(1)
 					numText(c, mainStr).FontSize(t.text.xs).FontWeight(600).TextColor(t.infoText).SingleLine().Shrink(0)
 				})
-				if item.CanBeHQ {
-					alt := fmt.Sprintf("HQ +%d", p.ValueHQ)
-					if isHQ {
-						alt = fmt.Sprintf("NQ +%d", p.ValueNQ)
-						if p.IsRelative {
-							alt = a.tf("detail.consumable_nq_cap", "val", p.ValueNQ, "max", p.MaxNQ)
-						}
-					} else if p.IsRelative {
-						alt = a.tf("detail.consumable_hq_cap", "val", p.ValueHQ, "max", p.MaxHQ)
-					}
-					numText(c, alt).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
-				}
 			})
 		})
 	})
 }
 
-func (a *App) renderRewardAchievementsSection(c *ui.Context, achs []gamedata.AchievementEntry) {
+func (a *App) renderRewardAchievementsSection(c *ui.Context, keyPrefix string, itemID int, achs []gamedata.AchievementEntry) {
 	t := themeOf(c)
-	drawDetailSection(c, a.t("detail.ach_rewards"), a.tf("common.items_count", "count", fmt.Sprintf("%d", len(achs))), nil, func() {
+	a.renderItemMaybeCollapsibleSection(c, keyPrefix, itemID, "ach-rewards", a.t("detail.ach_rewards"), a.tf("common.items_count", "count", fmt.Sprintf("%d", len(achs))), len(achs), func() {
 		ui.Column(c).FillWidth().Children(func() {
 			for i, ach := range achs {
 				if i > 0 {
@@ -844,9 +869,9 @@ func shopTypePillKind(shopType string) pillKind {
 	}
 }
 
-func (a *App) renderShopsSection(c *ui.Context, itemName string, shops []gamedata.ShopPurchaseSource, onJumpItem func(int)) {
+func (a *App) renderShopsSection(c *ui.Context, keyPrefix string, itemID int, itemName string, shops []gamedata.ShopPurchaseSource, onJumpItem func(int)) {
 	t := themeOf(c)
-	drawDetailSection(c, a.t("detail.shops"), a.tf("common.items_count", "count", fmt.Sprintf("%d", len(shops))), nil, func() {
+	a.renderItemMaybeCollapsibleSection(c, keyPrefix, itemID, "shops", a.t("detail.shops"), a.tf("common.items_count", "count", fmt.Sprintf("%d", len(shops))), len(shops), func() {
 		ui.Column(c).FillWidth().Children(func() {
 			for sIdx, shop := range shops {
 				if sIdx > 0 {
@@ -869,9 +894,13 @@ func (a *App) renderShopsSection(c *ui.Context, itemName string, shops []gamedat
 							for cIdx, cost := range shop.Costs {
 								canJump := cost.ItemID > 1 && cost.ItemID < 100000
 								if !canJump {
-									// 不可跳转的基础货币（如金币）渲染为纯图文，避免伪按钮困惑
+									// 不可跳转的基础货币（如金币使用游戏特殊字符图标）渲染为纯图文，避免伪按钮困惑
 									ui.Row(c.Key(fmt.Sprintf("cost-plain-%d-%d-%d", shop.ShopID, sIdx, cIdx))).
 										Padding(2, 4).Gap(5).AlignItems(ui.Center).Children(func() {
+										if cost.ItemID == 1 {
+											numText(c, a.tf("common.gil_amount", "amount", formatInt(cost.Amount))).FontSize(t.text.xs).FontWeight(600).TextColor(t.foreground).SingleLine()
+											return
+										}
 										if cost.IconID > 0 {
 											a.drawGameIcon(c, cost.IconID, false, 18, t.radius.xs)
 										}
@@ -1010,9 +1039,9 @@ func collectableKindPill(kind string) pillKind {
 	}
 }
 
-func (a *App) renderCollectableTurnInsSection(c *ui.Context, itemName string, list []gamedata.CollectableTurnInSource, onJumpItem func(int)) {
+func (a *App) renderCollectableTurnInsSection(c *ui.Context, keyPrefix string, itemID int, itemName string, list []gamedata.CollectableTurnInSource, onJumpItem func(int)) {
 	t := themeOf(c)
-	drawDetailSection(c, a.t("detail.col_turnin_title"), a.tf("common.items_count", "count", fmt.Sprintf("%d", len(list))), nil, func() {
+	a.renderItemMaybeCollapsibleSection(c, keyPrefix, itemID, "col-turnins", a.t("detail.col_turnin_title"), a.tf("common.items_count", "count", fmt.Sprintf("%d", len(list))), len(list), func() {
 		ui.Column(c).FillWidth().Children(func() {
 			for idx, src := range list {
 				if idx > 0 {
@@ -1112,9 +1141,9 @@ func (a *App) renderCollectableTurnInsSection(c *ui.Context, itemName string, li
 	})
 }
 
-func (a *App) renderCollectableRewardsSection(c *ui.Context, keyPrefix string, contentW float32, itemName string, list []gamedata.CollectableRewardSource, onJumpItem func(int)) {
+func (a *App) renderCollectableRewardsSection(c *ui.Context, keyPrefix string, itemID int, contentW float32, itemName string, list []gamedata.CollectableRewardSource, onJumpItem func(int)) {
 	t := themeOf(c)
-	drawDetailSection(c, a.t("detail.col_reward_title"), a.tf("common.items_count", "count", fmt.Sprintf("%d", len(list))), nil, func() {
+	a.renderItemMaybeCollapsibleSection(c, keyPrefix, itemID, "col-rewards", a.t("detail.col_reward_title"), a.tf("common.items_count", "count", fmt.Sprintf("%d", len(list))), len(list), func() {
 		renderAlignedCardGrid(c, keyPrefix+"-colrew-grid", contentW, len(list), 250, 8, 2, func(idx int) {
 			rew := list[idx]
 			btn := kitLinkSurface(c, ui.ButtonBase(c.Key(fmt.Sprintf("colrew-%d-%d", rew.TurnInItemID, idx))).
@@ -1145,9 +1174,9 @@ func (a *App) renderCollectableRewardsSection(c *ui.Context, keyPrefix string, c
 	})
 }
 
-func (a *App) renderQuestSourcesSection(c *ui.Context, keyPrefix string, contentW float32, quests []gamedata.ItemQuestSource, onJumpQuest func(int)) {
+func (a *App) renderQuestSourcesSection(c *ui.Context, keyPrefix string, itemID int, contentW float32, quests []gamedata.ItemQuestSource, onJumpQuest func(int)) {
 	t := themeOf(c)
-	drawDetailSection(c, a.t("detail.quest_rewards"), a.tf("common.items_count", "count", fmt.Sprintf("%d", len(quests))), nil, func() {
+	a.renderItemMaybeCollapsibleSection(c, keyPrefix, itemID, "quest-sources", a.t("detail.quest_rewards"), a.tf("common.items_count", "count", fmt.Sprintf("%d", len(quests))), len(quests), func() {
 		renderAlignedCardGrid(c, keyPrefix+"-qsrc-grid", contentW, len(quests), 240, 8, 2, func(idx int) {
 			qs := quests[idx]
 			btn := kitLinkSurface(c, ui.ButtonBase(c.Key(fmt.Sprintf("item-qsrc-%d-%d", qs.QuestID, idx))).
@@ -1174,9 +1203,9 @@ func (a *App) renderQuestSourcesSection(c *ui.Context, keyPrefix string, content
 	})
 }
 
-func (a *App) renderLeveSourcesSection(c *ui.Context, keyPrefix string, contentW float32, title string, leves []gamedata.ItemLeveSource, isTurnIn bool, onJumpLeve func(int)) {
+func (a *App) renderLeveSourcesSection(c *ui.Context, keyPrefix, secKey string, itemID int, contentW float32, title string, leves []gamedata.ItemLeveSource, isTurnIn bool, onJumpLeve func(int)) {
 	t := themeOf(c)
-	drawDetailSection(c, title, a.tf("common.items_count", "count", fmt.Sprintf("%d", len(leves))), nil, func() {
+	a.renderItemMaybeCollapsibleSection(c, keyPrefix, itemID, secKey, title, a.tf("common.items_count", "count", fmt.Sprintf("%d", len(leves))), len(leves), func() {
 		renderAlignedCardGrid(c, keyPrefix+"-lsrc-grid", contentW, len(leves), 240, 8, 2, func(idx int) {
 			ls := leves[idx]
 			btn := kitLinkSurface(c, ui.ButtonBase(c.Key(fmt.Sprintf("item-lsrc-%t-%d-%d", isTurnIn, ls.LeveID, idx))).
@@ -1214,55 +1243,55 @@ func (a *App) renderRecipesSection(c *ui.Context, keyPrefix string, item *gameda
 		curTree = &item.RecipeTrees[0]
 	}
 
-	var trailing func()
-	if len(item.Recipes) > 1 {
-		labels := make([]string, len(item.Recipes))
-		for i, r := range item.Recipes {
-			labels[i] = r.CraftJobName
-		}
-		trailing = func() {
-			if nextIdx, chg := kitSegmentedTabs(c, fmt.Sprintf("%s-rec-%d", keyPrefix, item.ID), *activeRecipeIdx, labels); chg {
-				*activeRecipeIdx = nextIdx
-			}
-		}
+	stars := strings.Repeat("★", max(0, cur.Stars))
+	if a.Language() == i18n.LangEN && stars != "" {
+		stars = " " + stars
+	}
+	jobSummary := a.tf("detail.recipe_job_summary",
+		"job", cur.CraftJobName,
+		"lv", strconv.Itoa(cur.RecipeLevel),
+		"stars", stars,
+	)
+
+	trailing := func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			numText(c, jobSummary).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+			numTextf(c, "Recipe #%d", cur.ID).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+		})
 	}
 
-	meta := a.tf("detail.recipes_jobs_meta", "count", len(item.Recipes))
-	if len(item.Recipes) == 1 {
-		meta = ""
-	}
-	drawDetailSection(c, a.t("detail.recipes_title"), meta, trailing, func() {
+	drawDetailSection(c, a.t("detail.recipes_title"), "", trailing, func() {
 		ui.Column(c).FillWidth().Gap(12).Children(func() {
-			// 配方头部摘要
-			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-				a.drawGameIcon(c, cur.CraftJobIconID, false, 32, t.radius.md)
-				ui.Column(c).Gap(3).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-					ui.Row(c).Gap(8).AlignItems(ui.Baseline).Wrap().Children(func() {
-						ui.Textf(c, "%s · Lv.%d%s", cur.CraftJobName, cur.RecipeLevel, formatStarsForLang(a.Language(), cur.Stars)).
-							FontSize(t.text.sm).FontWeight(600).TextColor(t.foreground)
-						if cur.ResultAmount > 1 {
-							numText(c, a.tf("detail.recipe_yield", "count", cur.ResultAmount)).FontSize(t.text.xs).FontWeight(500).TextColor(t.successText)
-						}
-						numTextf(c, "Recipe #%d", cur.ID).FontSize(t.text.micro).TextColor(t.muted)
-					})
-					if cur.SecretRecipeBookName != "" || cur.IsSpecializationRequired || cur.IsExpert || cur.CanQuickSynth {
-						ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
-							if cur.SecretRecipeBookName != "" {
-								drawPill(c, a.tf("detail.recipe_book", "name", cur.SecretRecipeBookName), pillWarning)
-							}
-							if cur.IsSpecializationRequired {
-								drawPill(c, a.t("detail.recipe_specialist"), pillNegative)
-							}
-							if cur.IsExpert {
-								drawPill(c, a.t("detail.recipe_expert"), pillWarning)
-							}
-							if cur.CanQuickSynth {
-								ui.Text(c, a.t("detail.recipe_quick_synth")).FontSize(t.text.micro).TextColor(t.muted)
-							}
-						})
+			if len(item.Recipes) > 1 {
+				labels := make([]string, len(item.Recipes))
+				for i, r := range item.Recipes {
+					labels[i] = r.CraftJobName
+				}
+				if nextIdx, chg := kitSegmentedTabs(c, fmt.Sprintf("%s-rec-%d", keyPrefix, item.ID), *activeRecipeIdx, labels); chg {
+					*activeRecipeIdx = nextIdx
+				}
+			}
+
+			// 产出倍增与特殊配方标记行
+			if cur.ResultAmount > 1 || cur.SecretRecipeBookName != "" || cur.IsSpecializationRequired || cur.IsExpert || cur.CanQuickSynth {
+				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+					if cur.ResultAmount > 1 {
+						numText(c, a.tf("detail.recipe_yield", "count", cur.ResultAmount)).FontSize(t.text.xs).FontWeight(500).TextColor(t.successText)
+					}
+					if cur.SecretRecipeBookName != "" {
+						drawPill(c, a.tf("detail.recipe_book", "name", cur.SecretRecipeBookName), pillWarning)
+					}
+					if cur.IsSpecializationRequired {
+						drawPill(c, a.t("detail.recipe_specialist"), pillNegative)
+					}
+					if cur.IsExpert {
+						drawPill(c, a.t("detail.recipe_expert"), pillWarning)
+					}
+					if cur.CanQuickSynth {
+						ui.Text(c, a.t("detail.recipe_quick_synth")).FontSize(t.text.micro).TextColor(t.muted)
 					}
 				})
-			})
+			}
 
 			// 6 项制作参数：单层轻底色自适应流式指标条（窄屏优雅折行，绝不挤爆）
 			reqCraftLabel := a.t("detail.recipe_sug_craft")
@@ -1303,12 +1332,37 @@ func (a *App) renderRecipesSection(c *ui.Context, keyPrefix string, item *gameda
 			// 制作材料与子配方分解树
 			if curTree != nil {
 				ui.Column(c).FillWidth().Gap(4).Children(func() {
-					ui.Text(c, a.t("detail.recipe_materials")).FontSize(t.text.xs).FontWeight(500).TextColor(t.muted).Padding(2, 0)
+					ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Padding(2, 0).Children(func() {
+						ui.Text(c, a.t("detail.recipe_materials")).FontSize(t.text.xs).FontWeight(500).TextColor(t.muted)
+						sw := ui.SwitchBase(c.Key(fmt.Sprintf("%s-show-crystals-%d", keyPrefix, item.ID)), &a.showRecipeCrystals).
+							Label(a.t("detail.show_crystals")).Cursor(ui.CursorPointer).Shrink(0)
+						sw.Children(func() {
+							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+								ui.Text(c, a.t("detail.show_crystals")).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
+								tr := ui.Row(c).Size(32, 18).Shrink(0).Padding(2).Radius(t.radius.full).
+									Background(t.input).Justify(ui.Start).Transition(colorTransition(motionFast))
+								thumb := t.background
+								switch {
+								case a.showRecipeCrystals:
+									tr.Background(t.primary).Justify(ui.End)
+									thumb = t.primaryText
+								case t.dark:
+									thumb = t.foreground
+								}
+								tr.Children(func() {
+									ui.Box(c).Size(14, 14).Radius(t.radius.full).Background(thumb).
+										Transition(ui.ElementTransition{Position: true, Duration: motionFast})
+								})
+							})
+						})
+					})
 					for idx, ch := range curTree.Children {
 						a.renderRecipeTreeNode(c, ch, 1, 0, fmt.Sprintf("rt-%d-%d", cur.ID, idx), onJumpItem)
 					}
-					for idx, cry := range curTree.Crystals {
-						a.renderCrystalRow(c, cry, 1, fmt.Sprintf("rc-%d-%d", cur.ID, idx), onJumpItem)
+					if a.showRecipeCrystals {
+						for idx, cry := range curTree.Crystals {
+							a.renderCrystalRow(c, cry, 1, fmt.Sprintf("rc-%d-%d", cur.ID, idx), onJumpItem)
+						}
 					}
 				})
 			}
@@ -1347,14 +1401,16 @@ func (a *App) renderRecipeTreeNode(c *ui.Context, node gamedata.RecipeTreeNode, 
 			onJumpItem(node.ItemID)
 		}
 
-		if len(node.Children) > 0 || len(node.Crystals) > 0 {
+		if len(node.Children) > 0 || (a.showRecipeCrystals && len(node.Crystals) > 0) {
 			ui.Column(c).FillWidth().Margin(0, 0, 0, 14).Padding(0, 0, 0, 10).Gap(3).
 				BorderWidth(0, 0, 0, hairline).BorderColor(t.border).Children(func() {
 				for idx, ch := range node.Children {
 					a.renderRecipeTreeNode(c, ch, craftsNeeded, depth+1, fmt.Sprintf("%s-c%d", keyPath, idx), onJumpItem)
 				}
-				for idx, cry := range node.Crystals {
-					a.renderCrystalRow(c, cry, craftsNeeded, fmt.Sprintf("%s-k%d", keyPath, idx), onJumpItem)
+				if a.showRecipeCrystals {
+					for idx, cry := range node.Crystals {
+						a.renderCrystalRow(c, cry, craftsNeeded, fmt.Sprintf("%s-k%d", keyPath, idx), onJumpItem)
+					}
 				}
 			})
 		}
@@ -1381,13 +1437,13 @@ func (a *App) renderCrystalRow(c *ui.Context, cry gamedata.RecipeCrystalNode, cr
 	}
 }
 
-func (a *App) renderGatheringSections(c *ui.Context, itemName string, g gamedata.GatheringMethodDetail) {
+func (a *App) renderGatheringSections(c *ui.Context, keyPrefix string, itemID int, itemName string, g gamedata.GatheringMethodDetail) {
 	t := themeOf(c)
 	now := time.Now()
 
 	// 1. 采矿 / 园艺采集点
 	if len(g.Nodes) > 0 {
-		drawDetailSection(c, a.t("detail.gather_nodes"), a.tf("detail.gather_places_count", "count", len(g.Nodes)), nil, func() {
+		a.renderItemMaybeCollapsibleSection(c, keyPrefix, itemID, "gather-nodes", a.t("detail.gather_nodes"), a.tf("detail.gather_places_count", "count", len(g.Nodes)), len(g.Nodes), func() {
 			ui.Column(c).FillWidth().Children(func() {
 				for idx, node := range g.Nodes {
 					if idx > 0 {
@@ -1462,7 +1518,7 @@ func (a *App) renderGatheringSections(c *ui.Context, itemName string, g gamedata
 
 	// 2. 捕鱼人垂钓钓场
 	if len(g.FishingSpots) > 0 {
-		drawDetailSection(c, a.t("detail.fishing_spots"), a.tf("detail.gather_places_count", "count", len(g.FishingSpots)), nil, func() {
+		a.renderItemMaybeCollapsibleSection(c, keyPrefix, itemID, "fishing-spots", a.t("detail.fishing_spots"), a.tf("detail.gather_places_count", "count", len(g.FishingSpots)), len(g.FishingSpots), func() {
 			ui.Column(c).FillWidth().Gap(8).Children(func() {
 				if g.FishingSpots[0].FishGuideText != "" {
 					kitBlock(c, ui.Box(c).FillWidth().Padding(9, 12), toneCard).Children(func() {
@@ -1514,7 +1570,7 @@ func (a *App) renderGatheringSections(c *ui.Context, itemName string, g gamedata
 
 	// 3. 刺鱼渔场
 	if len(g.Spearfishing) > 0 {
-		drawDetailSection(c, a.t("detail.spearfishing"), a.tf("detail.gather_places_count", "count", len(g.Spearfishing)), nil, func() {
+		a.renderItemMaybeCollapsibleSection(c, keyPrefix, itemID, "spearfishing", a.t("detail.spearfishing"), a.tf("detail.gather_places_count", "count", len(g.Spearfishing)), len(g.Spearfishing), func() {
 			ui.Column(c).FillWidth().Gap(8).Children(func() {
 				if g.Spearfishing[0].Description != "" {
 					kitBlock(c, ui.Box(c).FillWidth().Padding(9, 12), toneCard).Children(func() {
@@ -1589,9 +1645,9 @@ func (a *App) formatCompactTierReq(tier gamedata.RetainerVentureTier) string {
 	return fmt.Sprintf("≥ %d", tier.RequiredStat)
 }
 
-func (a *App) renderRetainerSection(c *ui.Context, ventures []gamedata.RetainerVentureSource) {
+func (a *App) renderRetainerSection(c *ui.Context, keyPrefix string, itemID int, ventures []gamedata.RetainerVentureSource) {
 	t := themeOf(c)
-	drawDetailSection(c, a.t("detail.retainer_title"), a.tf("common.items_count", "count", fmt.Sprintf("%d", len(ventures))), nil, func() {
+	a.renderItemMaybeCollapsibleSection(c, keyPrefix, itemID, "retainer", a.t("detail.retainer_title"), a.tf("common.items_count", "count", fmt.Sprintf("%d", len(ventures))), len(ventures), func() {
 		ui.Column(c).FillWidth().Gap(12).Children(func() {
 			for i, v := range ventures {
 				if i > 0 {
@@ -1641,9 +1697,9 @@ func (a *App) renderRetainerSection(c *ui.Context, ventures []gamedata.RetainerV
 	})
 }
 
-func (a *App) renderUsedInRecipesSection(c *ui.Context, keyPrefix string, contentW float32, used []gamedata.UsedInRecipeItem, onJumpItem func(int)) {
+func (a *App) renderUsedInRecipesSection(c *ui.Context, keyPrefix string, itemID int, contentW float32, used []gamedata.UsedInRecipeItem, onJumpItem func(int)) {
 	t := themeOf(c)
-	drawDetailSection(c, a.t("detail.used_in"), a.tf("common.items_count", "count", fmt.Sprintf("%d", len(used))), nil, func() {
+	a.renderItemMaybeCollapsibleSection(c, keyPrefix, itemID, "used-in", a.t("detail.used_in"), a.tf("common.items_count", "count", fmt.Sprintf("%d", len(used))), len(used), func() {
 		renderAlignedCardGrid(c, keyPrefix+"-used-grid", contentW, len(used), 210, 6, 3, func(idx int) {
 			u := used[idx]
 			btn := kitLinkSurface(c, ui.ButtonBase(c.Key(fmt.Sprintf("used-%d", u.RecipeID))).Label(u.ResultNameCn).

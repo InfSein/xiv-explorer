@@ -22,10 +22,10 @@ func (a *App) achFilterLabels() []string {
 const (
 	achColIDW     float32 = 50
 	achColNameW   float32 = 198
-	achColCatW    float32 = 104
-	achColPointsW float32 = 84
-	achColCondMin float32 = 88
-	achColRewardW float32 = 142
+	achColCatW    float32 = 62
+	achColPointsW float32 = 126
+	achColCondMin float32 = 48
+	achColRewardW float32 = 213
 	achColFavW    float32 = 34
 )
 
@@ -277,7 +277,7 @@ func (a *App) renderAchievementTableHeader(c *ui.Context) {
 		ui.Text(c, a.t("achievements.col_id")).FontSize(t.text.xs).FontWeight(500).TextColor(t.muted).Width(achColIDW).Shrink(0).TextAlign(ui.End)
 		ui.Text(c, a.t("achievements.col_name")).FontSize(t.text.xs).FontWeight(500).TextColor(t.muted).Width(achColNameW).Shrink(0)
 		ui.Text(c, a.t("achievements.col_category")).FontSize(t.text.xs).FontWeight(500).TextColor(t.muted).Width(achColCatW).Shrink(0)
-		ui.Text(c, a.t("achievements.col_points")).FontSize(t.text.xs).FontWeight(500).TextColor(t.muted).Width(achColPointsW).Shrink(0).TextAlign(ui.End)
+		ui.Text(c, a.t("achievements.col_points")).FontSize(t.text.xs).FontWeight(500).TextColor(t.muted).Width(achColPointsW).Shrink(0).TextAlign(ui.Center)
 		ui.Text(c, a.t("achievements.col_condition")).FontSize(t.text.xs).FontWeight(500).TextColor(t.muted).Grow(1).Shrink(1).MinWidth(achColCondMin)
 		ui.Text(c, a.t("achievements.col_reward")).FontSize(t.text.xs).FontWeight(500).TextColor(t.muted).Width(achColRewardW).Shrink(0)
 		ui.Box(c).Width(achColFavW).Shrink(0).Center().Children(func() {
@@ -330,7 +330,7 @@ func (a *App) renderAchievementTableRows(
 						ui.Text(c, ach.CategoryName).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
 					})
 
-					numTextf(c, "%d", ach.Points).FontSize(t.text.xs).FontWeight(600).TextColor(t.foreground).Width(achColPointsW).Shrink(0).TextAlign(ui.End).SingleLine()
+					numTextf(c, "%d", ach.Points).FontSize(t.text.xs).FontWeight(600).TextColor(t.foreground).Width(achColPointsW).Shrink(0).TextAlign(ui.Center).SingleLine()
 
 					desc := ach.DescriptionCn
 					if desc == "" {

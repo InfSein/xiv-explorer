@@ -395,7 +395,7 @@ func TestDiffOptimizationsAndLatestVersionBadgesUI(t *testing.T) {
 	app.diffEntity = "achievement"
 	app.refreshDiff()
 	tt.Frame()
-	if !tt.HasText("《绝境征服者》") || !tt.HasText("通关最新绝境战") || !tt.HasText("奖励称号 / 物品") {
+	if !tt.HasText("《绝境征服者》") || !tt.HasText("通关最新绝境战") || !tt.HasText("奖励") {
 		t.Fatalf("版本对比成就页未直接展示称号与达成条件表格: %v", tt.Texts())
 	}
 

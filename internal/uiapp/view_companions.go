@@ -284,7 +284,7 @@ func (a *App) renderCompanionDetailWithOpts(c *ui.Context, opts companionDetailP
 		ui.Scroll(c.Key(opts.keyPrefix + "-scroll")).TrackScroll(scroll).Grow(1).Shrink(1).FillWidth().Children(func() {
 			ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(20, 24, 32, 24).Children(func() {
 				ui.Column(c).FillWidth().MaxWidth(880).Gap(18).Children(func() {
-					a.renderCompanionHero(c, comp)
+					a.renderCompanionHero(c, opts.keyPrefix, comp)
 					if spec := a.service.GetCompanionModelSpec(comp.ID); spec != nil {
 						a.renderModelPreviewSection(c, opts.keyPrefix+"-m3d", fmt.Sprintf("comp:%d", comp.ID), comp.NameCn, spec)
 					}
@@ -298,7 +298,7 @@ func (a *App) renderCompanionDetailWithOpts(c *ui.Context, opts companionDetailP
 	})
 }
 
-func (a *App) renderCompanionHero(c *ui.Context, comp *gamedata.CompanionEntry) {
+func (a *App) renderCompanionHero(c *ui.Context, keyPrefix string, comp *gamedata.CompanionEntry) {
 	t := themeOf(c)
 	ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Start).Children(func() {
 		if comp.PortraitIconID > 0 {
@@ -318,21 +318,15 @@ func (a *App) renderCompanionHero(c *ui.Context, comp *gamedata.CompanionEntry) 
 		}
 
 		ui.Column(c).Gap(6).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Baseline).Wrap().Children(func() {
-				ui.Text(c, comp.NameCn).FontSize(t.text.xl).FontWeight(600).LetterSpacing(-0.3).TextColor(t.foreground).Selectable()
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+				a.renderDetailPrimaryNameWithCopy(c, keyPrefix, comp.ID, comp.NameCn)
 				if a.isNewCompanion(comp.ID) {
 					a.drawLatestBadge(c)
 				}
 				numTextf(c, "#%d", comp.ID).FontSize(t.text.xs).TextColor(t.muted).Selectable()
 			})
 
-			if secLines := a.secondaryDataLines(comp.NameCn, comp.NameJa, comp.NameEn); len(secLines) > 0 {
-				ui.Row(c).Gap(12).Wrap().Children(func() {
-					for _, sec := range secLines {
-						ui.Textf(c, "%s  %s", sec.badge, sec.text).FontSize(t.text.xs).TextColor(t.muted).Selectable()
-					}
-				})
-			}
+			a.renderDetailSecondaryNamesWithCopy(c, keyPrefix, comp.ID, comp.NameCn, comp.NameJa, comp.NameEn)
 
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
 				if comp.RaceName != "" {
@@ -362,7 +356,11 @@ func (a *App) renderCompanionVerminionSection(c *ui.Context, comp *gamedata.Comp
 				drawMetricSplitCell(c, a.t("companions.kpi_hp"), formatInt(comp.HP), true)
 				drawMetricSplitCell(c, a.t("companions.kpi_atk"), formatInt(comp.Attack), true)
 				drawMetricSplitCell(c, a.t("companions.kpi_def"), formatInt(comp.Defense), true)
-				drawMetricSplitCell(c, a.t("companions.kpi_spd"), a.tf("companions.speed_val", "speed", formatInt(comp.Speed)), true)
+				spdVal := emptyPlaceholder
+				if comp.Speed > 0 {
+					spdVal = strings.Repeat("★", comp.Speed)
+				}
+				drawMetricSplitCell(c, a.t("companions.kpi_spd"), spdVal, true)
 			})
 
 			var strengths []string

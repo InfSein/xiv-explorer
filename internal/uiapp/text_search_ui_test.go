@@ -107,8 +107,8 @@ func TestToolsMenuAndTextSearchUI(t *testing.T) {
 	if app.textSearchRes.Items[0].Text != "AD" || app.textSearchRes.Items[1].Text != "ABCD" {
 		t.Fatalf("模糊检索 AD 匹配度排序异常: [0]=%q [1]=%q", app.textSearchRes.Items[0].Text, app.textSearchRes.Items[1].Text)
 	}
-	if !tt.HasText("模糊匹配") {
-		t.Fatalf("界面应显示「模糊匹配」模式标签: %v", tt.Texts())
+	if tt.HasText("模糊匹配") {
+		t.Fatalf("搜索框右侧不应再显示「模糊匹配」标签: %v", tt.Texts())
 	}
 
 	// 翻到第 2 页
@@ -138,8 +138,8 @@ func TestToolsMenuAndTextSearchUI(t *testing.T) {
 	if app.textSearchRes.Mode != gamedata.TextMatchExact || app.textSearchRes.Total != 1 || app.textSearchRes.Items[0].Text != "AD" {
 		t.Fatalf("精确检索 \"AD\" 结果异常: mode=%v total=%d items=%+v", app.textSearchRes.Mode, app.textSearchRes.Total, app.textSearchRes.Items)
 	}
-	if !tt.HasText("精确匹配") {
-		t.Fatalf("英文双引号检索应显示「精确匹配」标签: %v", tt.Texts())
+	if tt.HasText("精确匹配") {
+		t.Fatalf("搜索框右侧不应再显示匹配模式标签: %v", tt.Texts())
 	}
 
 	// 5. 英文双引号精确检索 "AB"：应命中 ABCD 与长剧情里的 ABCD，且支持跳转到物品与任务详情
@@ -159,7 +159,7 @@ func TestToolsMenuAndTextSearchUI(t *testing.T) {
 
 	// 验证最小窗口 1024×640 下渲染稳定不崩溃
 	ttMin := ui.NewTester(app.View, 1024, 640)
-	if !ttMin.HasText("精确匹配") || !ttMin.HasText("Item") {
+	if ttMin.HasText("精确匹配") || !ttMin.HasText("Item") {
 		t.Fatalf("最小视口 1024×640 下文本检索页面渲染异常: %v", ttMin.Texts())
 	}
 

@@ -20,9 +20,10 @@ import (
 type ActionExportFormat string
 
 const (
-	ActionExportImage ActionExportFormat = "image"
-	ActionExportExcel ActionExportFormat = "xlsx"
-	ActionExportBoth  ActionExportFormat = "both"
+	ActionExportImage        ActionExportFormat = "image"
+	ActionExportCompactImage ActionExportFormat = "compact_image"
+	ActionExportExcel        ActionExportFormat = "xlsx"
+	ActionExportBoth         ActionExportFormat = "both"
 )
 
 // ActionExportMode 定义导出 PvE 或 PvP 技能表。
@@ -54,19 +55,20 @@ type ActionExportOptions struct {
 
 // ActionExportProgress 汇报职业技能表导出任务的实时进度与结果摘要。
 type ActionExportProgress struct {
-	IsRunning      bool
-	IsCompleted    bool
-	IsCancelled    bool
-	Percent        int
-	Stage          string
-	CurrentItem    string
-	OutputPath     string
-	TotalItems     int
-	FullImageBytes int
-	SliceCount     int
-	MaxSliceBytes  int
-	XLSXBytes      int
-	ErrorMessage   string
+	IsRunning         bool
+	IsCompleted       bool
+	IsCancelled       bool
+	Percent           int
+	Stage             string
+	CurrentItem       string
+	OutputPath        string
+	TotalItems        int
+	FullImageBytes    int
+	SliceCount        int
+	MaxSliceBytes     int
+	CompactImageBytes int
+	XLSXBytes         int
+	ErrorMessage      string
 }
 
 // ActionSheetRow 表示技能表（图像或 Excel）中的单个完整技能或特性条目。
@@ -186,6 +188,11 @@ func DefaultActionExportBaseName(job gamedata.JobSkillGroup, mode ActionExportMo
 // ActionFullImageFileName 返回完整长图的导出文件名。
 func ActionFullImageFileName(base string, lang i18n.Lang) string {
 	return fmt.Sprintf("%s_%s.png", base, SanitizeFileName(i18n.T(lang, "actions_export.file_suffix_full")))
+}
+
+// ActionCompactImageFileName 返回精简图标名称图的导出文件名。
+func ActionCompactImageFileName(base string, lang i18n.Lang) string {
+	return fmt.Sprintf("%s_%s.png", base, SanitizeFileName(i18n.T(lang, "actions_export.file_suffix_compact")))
 }
 
 // ActionSliceImageFileName 返回第 idx（从 1 开始）张切分图片的导出文件名。
@@ -628,8 +635,42 @@ func (s *ActionService) runExport(ctx context.Context, opts ActionExportOptions,
 		return
 	}
 
-	// 图片或图片+Excel：先生成完整长图与切分图片
-	bundle, imgErr := s.renderActionImagesWithProgress(ctx, doc, opts, onUpdate)
+	// 精简图标图导出直接写单张 PNG
+	if opts.Format == ActionExportCompactImage {
+		compactRes, cErr := s.renderActionCompactImageWithProgress(ctx, doc, nil, onUpdate)
+		if cErr != nil {
+			if errors.Is(cErr, context.Canceled) || ctx.Err() != nil {
+				s.cancelProgress(onUpdate)
+				return
+			}
+			s.failProgress(cErr, onUpdate)
+			return
+		}
+		if ctx.Err() != nil {
+			s.cancelProgress(onUpdate)
+			return
+		}
+		s.updateProgress(func(p *ActionExportProgress) {
+			p.Percent = 92
+			p.Stage = i18n.T(opts.Lang, "actions_export.stage_write")
+			p.CurrentItem = ActionCompactImageFileName(baseName, doc.Lang)
+		}, onUpdate)
+		if wErr := writeFileAtomic(opts.OutputPath, compactRes.PNG); wErr != nil {
+			s.failProgress(wErr, onUpdate)
+			return
+		}
+		s.updateProgress(func(p *ActionExportProgress) {
+			p.IsRunning = false
+			p.IsCompleted = true
+			p.Percent = 100
+			p.OutputPath = opts.OutputPath
+			p.CompactImageBytes = len(compactRes.PNG)
+		}, onUpdate)
+		return
+	}
+
+	// 详细图片或全部导出：先生成完整长图与切分图片
+	bundle, iconMap, imgErr := s.renderActionImagesWithProgress(ctx, doc, opts, onUpdate)
 	if imgErr != nil {
 		if errors.Is(imgErr, context.Canceled) || ctx.Err() != nil {
 			s.cancelProgress(onUpdate)
@@ -663,10 +704,27 @@ func (s *ActionService) runExport(ctx context.Context, opts ActionExportOptions,
 		})
 	}
 
+	compactSize := 0
 	xlsxSize := 0
 	if opts.Format == ActionExportBoth {
+		compactRes, cErr := s.renderActionCompactImageWithProgress(ctx, doc, iconMap, nil)
+		if cErr != nil {
+			if errors.Is(cErr, context.Canceled) || ctx.Err() != nil {
+				s.cancelProgress(onUpdate)
+				return
+			}
+			s.failProgress(cErr, onUpdate)
+			return
+		}
+		compactSize = len(compactRes.PNG)
+		artifacts = append(artifacts, outputArtifact{
+			name:     ActionCompactImageFileName(baseName, doc.Lang),
+			data:     compactRes.PNG,
+			compress: false,
+		})
+
 		s.updateProgress(func(p *ActionExportProgress) {
-			p.Percent = 88
+			p.Percent = 90
 			p.Stage = i18n.T(opts.Lang, "actions_export.stage_xlsx")
 			p.CurrentItem = ActionXLSXFileName(baseName, doc.Lang)
 		}, onUpdate)
@@ -780,6 +838,7 @@ func (s *ActionService) runExport(ctx context.Context, opts ActionExportOptions,
 		p.FullImageBytes = len(bundle.FullPNG)
 		p.SliceCount = len(bundle.Slices)
 		p.MaxSliceBytes = maxSliceBytes
+		p.CompactImageBytes = compactSize
 		p.XLSXBytes = xlsxSize
 	}, onUpdate)
 }

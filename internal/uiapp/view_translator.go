@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/InfSein/xiv-explorer/internal/ai"
+	"github.com/InfSein/xiv-explorer/internal/config"
 	"github.com/InfSein/xiv-explorer/internal/gamedata"
 	"github.com/egoist/mygo/ui"
 )
@@ -67,7 +68,208 @@ func (a *App) countSelectedGlossaryTerms() int {
 	return n
 }
 
-// MatchTranslatorGlossary 根据当前原文与源/目标语言匹配本地游戏数据术语表（默认全部勾选）。
+func (a *App) countUniqueGlossarySources() int {
+	if len(a.transTerms) == 0 {
+		return 0
+	}
+	seen := make(map[string]bool, len(a.transTerms))
+	for _, it := range a.transTerms {
+		seen[it.Term.Source] = true
+	}
+	return len(seen)
+}
+
+// applyTranslatorGlossarySelection 按同名原文最多保留 0~1 个选中的互斥规则应用上次记忆并生成勾选状态。
+func (a *App) applyTranslatorGlossarySelection(terms []gamedata.GlossaryTerm, srcLang, dstLang string) []translatorTermItem {
+	items := make([]translatorTermItem, len(terms))
+	grouped := make(map[string][]int)
+	var order []string
+	for i, term := range terms {
+		items[i] = translatorTermItem{Term: term}
+		if _, exists := grouped[term.Source]; !exists {
+			order = append(order, term.Source)
+		}
+		grouped[term.Source] = append(grouped[term.Source], i)
+	}
+	for _, src := range order {
+		idxs := grouped[src]
+		prefTarget, hasPref := a.aiHistory.GetTermPref(srcLang, dstLang, src)
+		if hasPref && prefTarget == "" {
+			continue
+		}
+		chosen := idxs[0]
+		if hasPref {
+			for _, idx := range idxs {
+				if terms[idx].Target == prefTarget {
+					chosen = idx
+					break
+				}
+			}
+		}
+		items[chosen].Selected = true
+	}
+	return items
+}
+
+// setGlossaryTermSelected 更新指定术语勾选状态；勾选同原文项时自动取消其余候选项（保持 0~1 互斥）。
+func (a *App) setGlossaryTermSelected(idx int, selected bool) {
+	if idx < 0 || idx >= len(a.transTerms) {
+		return
+	}
+	a.transTerms[idx].Selected = selected
+	if !selected {
+		return
+	}
+	src := a.transTerms[idx].Term.Source
+	for i := range a.transTerms {
+		if i != idx && a.transTerms[i].Term.Source == src {
+			a.transTerms[i].Selected = false
+		}
+	}
+}
+
+// selectAllGlossaryTerms 为当前尚未选中任何译名的原文分组自动勾选一个候选（优先采用上次记忆，否则取首项）。
+func (a *App) selectAllGlossaryTerms() {
+	hasSelected := make(map[string]bool, len(a.transTerms))
+	for _, it := range a.transTerms {
+		if it.Selected {
+			hasSelected[it.Term.Source] = true
+		}
+	}
+	firstBySrc := make(map[string]int, len(a.transTerms))
+	prefBySrc := make(map[string]int, len(a.transTerms))
+	for i, it := range a.transTerms {
+		src := it.Term.Source
+		if _, ok := firstBySrc[src]; !ok {
+			firstBySrc[src] = i
+		}
+		if _, ok := prefBySrc[src]; !ok {
+			if prefTarget, hasPref := a.aiHistory.GetTermPref(a.transSrcLang, a.transDstLang, src); hasPref && prefTarget != "" && it.Term.Target == prefTarget {
+				prefBySrc[src] = i
+			}
+		}
+	}
+	for src, firstIdx := range firstBySrc {
+		if hasSelected[src] {
+			continue
+		}
+		pick := firstIdx
+		if prefIdx, ok := prefBySrc[src]; ok {
+			pick = prefIdx
+		}
+		a.setGlossaryTermSelected(pick, true)
+	}
+}
+
+func (a *App) persistTranslatorTermPreferences() {
+	if len(a.transTerms) == 0 {
+		return
+	}
+	chosen := make(map[string]string, len(a.transTerms))
+	for _, it := range a.transTerms {
+		if _, exists := chosen[it.Term.Source]; !exists {
+			chosen[it.Term.Source] = ""
+		}
+		if it.Selected {
+			chosen[it.Term.Source] = it.Term.Target
+		}
+	}
+	for src, dst := range chosen {
+		a.aiHistory.SetTermPref(a.transSrcLang, a.transDstLang, src, dst)
+	}
+}
+
+func (a *App) saveTranslationHistoryRecord(srcLang, dstLang, sourceText string, terms []gamedata.GlossaryTerm, resultText string) {
+	if strings.TrimSpace(sourceText) == "" || strings.TrimSpace(resultText) == "" {
+		return
+	}
+	savedTerms := make([]config.SavedGlossaryTerm, len(terms))
+	for i, term := range terms {
+		savedTerms[i] = config.SavedGlossaryTerm{
+			Source:    term.Source,
+			Target:    term.Target,
+			Category:  term.Category,
+			SheetName: term.SheetName,
+		}
+	}
+	now := time.Now().UnixMilli()
+	rec := config.TranslationRecord{
+		ID:         config.NewAIHistoryID("tr"),
+		CreatedAt:  now,
+		SourceLang: srcLang,
+		TargetLang: dstLang,
+		Model:      a.cfg.AI.Model,
+		SourceText: sourceText,
+		Terms:      savedTerms,
+		ResultText: resultText,
+	}
+	a.aiHistory.AddTranslation(rec)
+	a.transActiveHistoryID = rec.ID
+	a.saveAIHistoryAsync()
+}
+
+func (a *App) loadTranslationRecord(id string) {
+	if a.transBusy {
+		return
+	}
+	for _, rec := range a.aiHistory.Translations {
+		if rec.ID != id {
+			continue
+		}
+		a.transSrcLang = rec.SourceLang
+		a.transDstLang = rec.TargetLang
+		a.transSourceText = rec.SourceText
+		a.transResultText = rec.ResultText
+		a.transError = ""
+		a.transActiveHistoryID = rec.ID
+		a.transMatchedOnce = true
+		a.transTermFilter = ""
+		terms := make([]translatorTermItem, len(rec.Terms))
+		for i, st := range rec.Terms {
+			terms[i] = translatorTermItem{
+				Term: gamedata.GlossaryTerm{
+					Source:    st.Source,
+					Target:    st.Target,
+					Category:  st.Category,
+					SheetName: st.SheetName,
+				},
+				Selected: true,
+			}
+		}
+		a.transTerms = terms
+		return
+	}
+}
+
+func (a *App) deleteTranslationRecord(id string) {
+	if a.aiHistory.DeleteTranslation(id) {
+		if a.transActiveHistoryID == id {
+			a.transActiveHistoryID = ""
+		}
+		a.saveAIHistoryAsync()
+	}
+}
+
+func (a *App) clearTranslatorHistory() {
+	if a.aiHistory.ClearTranslations() {
+		a.transActiveHistoryID = ""
+		a.saveAIHistoryAsync()
+	}
+}
+
+func collapseHistoryPreview(raw string, maxRunes int) string {
+	collapsed := strings.Join(strings.Fields(strings.TrimSpace(raw)), " ")
+	if collapsed == "" || maxRunes <= 0 {
+		return collapsed
+	}
+	runes := []rune(collapsed)
+	if len(runes) <= maxRunes {
+		return collapsed
+	}
+	return string(runes[:maxRunes]) + "..."
+}
+
+// MatchTranslatorGlossary 根据当前原文与源/目标语言匹配本地游戏数据术语表（同名原文互斥仅默认选首项或恢复上次记忆）。
 func (a *App) MatchTranslatorGlossary() {
 	src := strings.TrimSpace(a.transSourceText)
 	if src == "" {
@@ -107,11 +309,7 @@ func (a *App) MatchTranslatorGlossary() {
 		a.transTermFilter = ""
 		a.transGlossaryScroll.Y = 0
 
-		items := make([]translatorTermItem, len(res.Terms))
-		for i, term := range res.Terms {
-			items[i] = translatorTermItem{Term: term, Selected: true}
-		}
-		a.transTerms = items
+		a.transTerms = a.applyTranslatorGlossarySelection(res.Terms, srcLang, dstLang)
 	}
 
 	if a.win == nil {
@@ -150,6 +348,12 @@ func (a *App) StartTranslation() {
 	a.transResultText = ""
 	a.transStartedAt = time.Now()
 	a.transResultScroll.Y = 0
+	a.transActiveHistoryID = ""
+
+	a.persistTranslatorTermPreferences()
+	if len(a.transTerms) > 0 {
+		a.saveAIHistoryAsync()
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	a.transCancel = cancel
@@ -170,8 +374,13 @@ func (a *App) StartTranslation() {
 			a.transBusy = false
 			if err != nil && !errors.Is(err, context.Canceled) {
 				a.transError = a.tf("translator.err_failed", "err", err.Error())
-			} else if res != "" {
-				a.transResultText = res
+			} else {
+				if res != "" {
+					a.transResultText = res
+				}
+				if err == nil && strings.TrimSpace(a.transResultText) != "" {
+					a.saveTranslationHistoryRecord(req.SourceLang, req.TargetLang, req.SourceText, req.Terms, a.transResultText)
+				}
 			}
 		}
 		return
@@ -207,6 +416,9 @@ func (a *App) StartTranslation() {
 			if res != "" {
 				a.transResultText = res
 			}
+			if strings.TrimSpace(a.transResultText) != "" {
+				a.saveTranslationHistoryRecord(req.SourceLang, req.TargetLang, req.SourceText, req.Terms, a.transResultText)
+			}
 		})
 	}()
 }
@@ -221,31 +433,112 @@ func (a *App) StopTranslation() {
 }
 
 func (a *App) renderTranslatorView(c *ui.Context) {
-	t := themeOf(c)
 	kitPanel(c, a.panelRadius(c)).Fill().Children(func() {
-		// 1. 顶部工具栏：语言方向选择（默认 日 → 中）+ AI 状态与清空
+		// 1. 顶部工具栏：语言方向选择（默认 日 → 中）+ AI 状态与历史/清空
 		a.renderTranslatorHeader(c)
 
 		// 按需内联提示条（未配置 AI / 单服跨语提示 / 后台索引构建提示 / 错误）
 		a.renderTranslatorBanners(c)
 
-		// 2. 主工作区：上方左右双栏（原文输入 / 译文对照）+ 下方匹配术语表
-		ui.Column(c).Grow(1).Shrink(1).FillWidth().MinHeight(0).Children(func() {
-			// 上半区：原文与译文左右 50/50 并排
-			ui.Row(c).Grow(1.15).Shrink(1).FillWidth().MinHeight(200).AlignItems(ui.Stretch).Children(func() {
-				a.renderTranslatorSourcePane(c)
-				kitSeparator(c, true).FillHeight()
-				a.renderTranslatorResultPane(c)
+		// 2. 主工作区（左侧翻译区 + 可展开的右侧历史抽屉）
+		ui.Row(c).Grow(1).Shrink(1).FillWidth().MinHeight(0).AlignItems(ui.Stretch).Children(func() {
+			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).FillHeight().Children(func() {
+				// 上半区：原文与译文左右 50/50 并排
+				ui.Row(c).Grow(1.15).Shrink(1).FillWidth().MinHeight(200).AlignItems(ui.Stretch).Children(func() {
+					a.renderTranslatorSourcePane(c)
+					kitSeparator(c, true).FillHeight()
+					a.renderTranslatorResultPane(c)
+				})
+
+				kitSeparator(c, false)
+
+				// 下半区：匹配术语表（同名原文互斥 0~1 勾选并记忆选择）
+				a.renderTranslatorGlossaryPane(c)
 			})
 
-			kitSeparator(c, false)
-
-			// 下半区：匹配术语表（默认全选、可逐条取消勾选与筛选）
-			a.renderTranslatorGlossaryPane(c)
+			if a.transHistoryOpen {
+				kitSeparator(c, true).FillHeight()
+				a.renderTranslatorHistoryPane(c)
+			}
 		})
 	})
+}
 
-	_ = t
+func (a *App) renderTranslatorHistoryPane(c *ui.Context) {
+	t := themeOf(c)
+	recs := a.aiHistory.Translations
+	ui.Column(c.Key("trans-history-drawer")).Width(300).Shrink(0).FillHeight().Background(t.sidebar).Children(func() {
+		ui.Row(c).FillWidth().Padding(10, 12).Gap(6).Justify(ui.SpaceBetween).AlignItems(ui.Center).
+			BorderWidth(0, 0, hairline, 0).BorderColor(t.border).Children(func() {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Grow(1).Shrink(1).Children(func() {
+				ui.Text(c, a.t("translator.history_title")).FontSize(t.text.xs).FontWeight(600).TextColor(t.foreground).SingleLine()
+				if len(recs) > 0 {
+					numTextf(c, "(%d)", len(recs)).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+				}
+			})
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+				if len(recs) > 0 {
+					if kitButton(c, "trans-hist-clear", a.t("translator.history_clear_all"), btnOpts{variant: btnGhost, size: btnSizeXs, disabled: a.transBusy}) {
+						a.clearTranslatorHistory()
+					}
+				}
+				if kitIconButton(c, "trans-hist-close", icoClose, a.t("common.close"), btnOpts{variant: btnGhost, size: btnSizeXs}) {
+					a.transHistoryOpen = false
+				}
+			})
+		})
+
+		if len(recs) == 0 {
+			kitEmpty(c, icoClock, a.t("translator.history_empty"), "", nil)
+			return
+		}
+
+		ui.Scroll(c.Key("trans-history-scroll")).TrackScroll(&a.transHistoryScroll).Grow(1).FillWidth().Children(func() {
+			ui.Column(c).FillWidth().Padding(8).Gap(6).Children(func() {
+				for _, rec := range recs {
+					isCur := a.transActiveHistoryID == rec.ID
+					card := ui.Row(c.Key("trans-hist-card-"+rec.ID)).FillWidth().Padding(8, 10).Gap(6).Radius(t.radius.md).
+						Border(hairline, t.border).AlignItems(ui.Start)
+					if isCur {
+						card.Background(t.tint(1.75)).Border(hairline, t.primary)
+					} else {
+						card.Background(t.card)
+					}
+					card.Children(func() {
+						bodyBtn := ui.ButtonBase(c.Key("trans-hist-load-" + rec.ID)).Label(collapseHistoryPreview(rec.SourceText, 24)).
+							Grow(1).Shrink(1).MinWidth(0).AlignItems(ui.Start).Gap(4).Cursor(ui.CursorPointer)
+						bodyBtn.Children(func() {
+							ui.Column(c).FillWidth().Gap(4).Children(func() {
+								ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(4).Children(func() {
+									ui.Textf(c, "%s → %s", a.translatorLangLabel(rec.SourceLang), a.translatorLangLabel(rec.TargetLang)).
+										FontSize(t.text.micro).FontWeight(600).TextColor(t.primary).SingleLine()
+									numText(c, time.UnixMilli(rec.CreatedAt).Format("01-02 15:04")).
+										FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+								})
+								if prevSrc := collapseHistoryPreview(rec.SourceText, 36); prevSrc != "" {
+									ui.Text(c, prevSrc).FontSize(t.text.xs).FontWeight(500).TextColor(t.foreground).SingleLine().Shrink(1)
+								}
+								if prevDst := collapseHistoryPreview(rec.ResultText, 40); prevDst != "" {
+									ui.Text(c, prevDst).FontSize(t.text.micro).TextColor(t.muted).SingleLine().Shrink(1)
+								}
+								if len(rec.Terms) > 0 {
+									numText(c, a.tf("translator.history_terms_count", "count", strconv.Itoa(len(rec.Terms)))).
+										FontSize(t.text.micro).TextColor(t.subdued).SingleLine()
+								}
+							})
+						})
+						if bodyBtn.Clicked() {
+							a.loadTranslationRecord(rec.ID)
+						}
+
+						if kitIconButton(c, "trans-hist-del-"+rec.ID, icoTrash, a.t("translator.history_delete"), btnOpts{variant: btnGhost, size: btnSizeXs}) {
+							a.deleteTranslationRecord(rec.ID)
+						}
+					})
+				}
+			})
+		})
+	})
 }
 
 func (a *App) renderTranslatorHeader(c *ui.Context) {
@@ -291,6 +584,17 @@ func (a *App) renderTranslatorHeader(c *ui.Context) {
 					a.navigateTab(tabSettings)
 				}
 			}
+			histLbl := a.t("translator.history_btn")
+			if n := len(a.aiHistory.Translations); n > 0 {
+				histLbl += fmt.Sprintf(" (%d)", n)
+			}
+			histVar := btnOutline
+			if a.transHistoryOpen {
+				histVar = btnSecondary
+			}
+			if kitButton(c, "trans-history-toggle", histLbl, btnOpts{variant: histVar, size: btnSizeSm, icon: icoClock}) {
+				a.transHistoryOpen = !a.transHistoryOpen
+			}
 			hasContent := a.transSourceText != "" || a.transResultText != "" || len(a.transTerms) > 0
 			if kitButton(c, "trans-clear-all", a.t("common.clear"), btnOpts{variant: btnGhost, size: btnSizeSm, disabled: !hasContent || a.transBusy}) {
 				a.transSourceText = ""
@@ -299,6 +603,7 @@ func (a *App) renderTranslatorHeader(c *ui.Context) {
 				a.transMatchedOnce = false
 				a.transTermFilter = ""
 				a.transError = ""
+				a.transActiveHistoryID = ""
 			}
 		})
 	})
@@ -472,10 +777,9 @@ func (a *App) renderTranslatorGlossaryPane(c *ui.Context) {
 							clearable:   true,
 						})
 					})
-					if kitButton(c, "trans-sel-all", a.t("translator.glossary_select_all"), btnOpts{variant: btnGhost, size: btnSizeXs, disabled: selectedCnt == total}) {
-						for i := range a.transTerms {
-							a.transTerms[i].Selected = true
-						}
+					uniqueCnt := a.countUniqueGlossarySources()
+					if kitButton(c, "trans-sel-all", a.t("translator.glossary_select_all"), btnOpts{variant: btnGhost, size: btnSizeXs, disabled: selectedCnt >= uniqueCnt}) {
+						a.selectAllGlossaryTerms()
 					}
 					if kitButton(c, "trans-sel-none", a.t("translator.glossary_select_none"), btnOpts{variant: btnGhost, size: btnSizeXs, disabled: selectedCnt == 0}) {
 						for i := range a.transTerms {
@@ -530,7 +834,11 @@ func (a *App) renderGlossaryRow(c *ui.Context, idx int, item *translatorTermItem
 		row.Background(t.tint(0.8))
 	}
 	row.Children(func() {
+		prevSelected := item.Selected
 		kitCheckbox(c, fmt.Sprintf("trans-term-cb-%d", idx), &item.Selected, item.Term.Source)
+		if item.Selected != prevSelected {
+			a.setGlossaryTermSelected(idx, item.Selected)
+		}
 
 		srcCol := t.foreground
 		dstCol := t.primary

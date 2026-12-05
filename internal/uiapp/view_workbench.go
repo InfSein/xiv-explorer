@@ -629,16 +629,6 @@ func (a *App) renderBrandMenu(c *ui.Context) {
 			a.openSnapshotManager()
 		}
 		m.Separator()
-		if m.Item(a.t("menu.theme_light")).Checked(a.cfg.Theme == "light").Chosen() {
-			a.SetThemeMode("light")
-		}
-		if m.Item(a.t("menu.theme_dark")).Checked(a.cfg.Theme == "dark").Chosen() {
-			a.SetThemeMode("dark")
-		}
-		if m.Item(a.t("menu.theme_system")).Checked(a.cfg.Theme == "" || a.cfg.Theme == "system").Chosen() {
-			a.SetThemeMode("system")
-		}
-		m.Separator()
 		if m.Item(a.t("menu.settings")).Chosen() {
 			a.navigateTab(tabSettings)
 		}
@@ -1236,11 +1226,6 @@ func (a *App) renderSidebar(c *ui.Context) {
 					applyOverlaySurface(c, panel.AttachTo(footRow, ui.AnchorTopStart, ui.AnchorBottomStart).
 						Margin(0, 0, 6, 0).Width(236).Padding(12).Radius(t.radius.xl), shadowOverlay)
 					ui.Column(c).FillWidth().Gap(8).Children(func() {
-						ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, a.t("shell.client_status")).FontSize(t.text.xs).FontWeight(600).TextColor(t.foreground)
-							ui.Text(c, a.t("common.readonly_mode")).FontSize(t.text.micro).TextColor(t.successText)
-						})
-						kitSeparator(c, false)
 						if a.status != nil {
 							if a.status.HasCN {
 								ui.Row(c).FillWidth().Justify(ui.SpaceBetween).Children(func() {
@@ -1499,12 +1484,7 @@ func (a *App) renderItemListRow(c *ui.Context, key string, item gamedata.ItemSum
 			})
 			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Children(func() {
 				sub := nonEmptyStr(item.CategoryName, a.t("common.other"))
-				ui.Row(c).Gap(4).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-					if item.CategoryIconID > 0 {
-						a.drawInlineGameIcon(c, item.CategoryIconID, 14, t.radius.xs)
-					}
-					ui.Text(c, sub).FontSize(t.text.xs).TextColor(t.muted).SingleLine().Grow(1).Shrink(1)
-				})
+				ui.Text(c, sub).FontSize(t.text.xs).TextColor(t.muted).SingleLine().Grow(1).Shrink(1)
 
 				metaParts := buildItemRowMeta(item)
 				numText(c, metaParts).FontSize(t.text.micro).TextColor(t.muted).SingleLine().Shrink(0)

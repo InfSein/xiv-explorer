@@ -259,7 +259,7 @@ func (a *App) renderMountDetailWithOpts(c *ui.Context, opts mountDetailPaneOpts)
 		ui.Scroll(c.Key(opts.keyPrefix + "-scroll")).TrackScroll(scroll).Grow(1).Shrink(1).FillWidth().Children(func() {
 			ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(20, 24, 32, 24).Children(func() {
 				ui.Column(c).FillWidth().MaxWidth(880).Gap(18).Children(func() {
-					a.renderMountHero(c, m)
+					a.renderMountHero(c, opts.keyPrefix, m)
 					if spec := a.service.GetMountModelSpec(m.ID); spec != nil {
 						a.renderModelPreviewSection(c, opts.keyPrefix+"-m3d", fmt.Sprintf("mount:%d", m.ID), m.NameCn, spec)
 					}
@@ -274,7 +274,7 @@ func (a *App) renderMountDetailWithOpts(c *ui.Context, opts mountDetailPaneOpts)
 	})
 }
 
-func (a *App) renderMountHero(c *ui.Context, m *gamedata.MountEntry) {
+func (a *App) renderMountHero(c *ui.Context, keyPrefix string, m *gamedata.MountEntry) {
 	t := themeOf(c)
 	ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Start).Children(func() {
 		if m.PortraitIconID > 0 {
@@ -294,21 +294,15 @@ func (a *App) renderMountHero(c *ui.Context, m *gamedata.MountEntry) {
 		}
 
 		ui.Column(c).Gap(6).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Baseline).Wrap().Children(func() {
-				ui.Text(c, m.NameCn).FontSize(t.text.xl).FontWeight(600).LetterSpacing(-0.3).TextColor(t.foreground).Selectable()
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+				a.renderDetailPrimaryNameWithCopy(c, keyPrefix, m.ID, m.NameCn)
 				if a.isNewMount(m.ID) {
 					a.drawLatestBadge(c)
 				}
 				numTextf(c, "#%d", m.ID).FontSize(t.text.xs).TextColor(t.muted).Selectable()
 			})
 
-			if secLines := a.secondaryDataLines(m.NameCn, m.NameJa, m.NameEn); len(secLines) > 0 {
-				ui.Row(c).Gap(12).Wrap().Children(func() {
-					for _, sec := range secLines {
-						ui.Textf(c, "%s  %s", sec.badge, sec.text).FontSize(t.text.xs).TextColor(t.muted).Selectable()
-					}
-				})
-			}
+			a.renderDetailSecondaryNamesWithCopy(c, keyPrefix, m.ID, m.NameCn, m.NameJa, m.NameEn)
 
 			if m.IsImmobile || m.HideHeadgear {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {

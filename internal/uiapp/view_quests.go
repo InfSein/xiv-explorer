@@ -315,7 +315,7 @@ func (a *App) renderQuestDetailWithOpts(c *ui.Context, opts questDetailPaneOpts)
 			ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(20, 24, 32, 24).Children(func() {
 				ui.Column(c).FillWidth().MaxWidth(880).Gap(18).Children(func() {
 					// 1. 头部摘要（类型图标 + 中/日/英标题 + 元数据 + 任务专属徽章）
-					a.renderQuestDetailHero(c, q)
+					a.renderQuestDetailHero(c, opts.keyPrefix, q)
 
 					// 2. 任务详情图片（1128×360 横幅插图，参考网页排版紧随标题下方）
 					a.renderQuestBannerImage(c, q)
@@ -343,7 +343,7 @@ func (a *App) renderQuestDetailWithOpts(c *ui.Context, opts questDetailPaneOpts)
 	})
 }
 
-func (a *App) renderQuestDetailHero(c *ui.Context, q *gamedata.QuestEntry) {
+func (a *App) renderQuestDetailHero(c *ui.Context, keyPrefix string, q *gamedata.QuestEntry) {
 	t := themeOf(c)
 	title := gamedata.CleanQuestTitle(q.NameCn)
 	if title == "" {
@@ -354,20 +354,14 @@ func (a *App) renderQuestDetailHero(c *ui.Context, q *gamedata.QuestEntry) {
 		a.drawGameIcon(c, q.IconID, false, 52, t.radius.xl)
 
 		ui.Column(c).Gap(6).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Baseline).Wrap().Children(func() {
-				ui.Text(c, title).FontSize(t.text.xl).FontWeight(600).LetterSpacing(-0.3).TextColor(t.foreground).Selectable()
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+				a.renderDetailPrimaryNameWithCopy(c, keyPrefix, q.ID, title)
 				if a.isNewQuest(q.ID) {
 					a.drawLatestBadge(c)
 				}
 				numTextf(c, "#%d", q.ID).FontSize(t.text.xs).TextColor(t.muted).Selectable()
 			})
-			if secLines := a.secondaryDataLines(title, q.NameJa, q.NameEn); len(secLines) > 0 {
-				ui.Row(c).Gap(12).Wrap().Children(func() {
-					for _, sec := range secLines {
-						ui.Textf(c, "%s  %s", sec.badge, sec.text).FontSize(t.text.xs).TextColor(t.muted).Selectable()
-					}
-				})
-			}
+			a.renderDetailSecondaryNamesWithCopy(c, keyPrefix, q.ID, title, q.NameJa, q.NameEn)
 
 			var meta []string
 			if q.SectionName != "" {

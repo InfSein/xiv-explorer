@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/InfSein/xiv-explorer/internal/ai"
+	"github.com/InfSein/xiv-explorer/internal/config"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -91,16 +92,133 @@ func (a *App) assistantToolDisplayName(name string) string {
 	return lbl
 }
 
-// ClearAssistantChat 清空当前智能助手对话并中止正在运行的生成任务。
+func (a *App) persistCurrentAssistantSession() {
+	if len(a.assistMessages) == 0 {
+		return
+	}
+	title := ""
+	saved := make([]config.SavedAssistantMessage, 0, len(a.assistMessages))
+	for _, m := range a.assistMessages {
+		if m.Role == "user" && title == "" {
+			title = collapseHistoryPreview(m.Content, 28)
+		}
+		if m.Role == "assistant" && m.Streaming && strings.TrimSpace(m.Content) == "" && strings.TrimSpace(m.Error) == "" && len(m.Traces) == 0 {
+			continue
+		}
+		var traces []config.SavedToolTrace
+		if len(m.Traces) > 0 {
+			traces = make([]config.SavedToolTrace, len(m.Traces))
+			for i, tr := range m.Traces {
+				traces[i] = config.SavedToolTrace{
+					ID:         tr.ID,
+					Name:       tr.Name,
+					Args:       tr.Args,
+					Summary:    tr.Summary,
+					Done:       tr.Done,
+					Failed:     tr.Failed,
+					DurationMs: tr.DurationMs,
+				}
+			}
+		}
+		saved = append(saved, config.SavedAssistantMessage{
+			Role:       m.Role,
+			Content:    m.Content,
+			Error:      m.Error,
+			Model:      m.Model,
+			Traces:     traces,
+			DurationMs: m.DurationMs,
+		})
+	}
+	if len(saved) == 0 {
+		return
+	}
+	if title == "" {
+		title = a.t("assistant.title")
+	}
+	if a.assistSessionID == "" {
+		a.assistSessionID = config.NewAIHistoryID("chat")
+	}
+	now := time.Now().UnixMilli()
+	a.aiHistory.UpsertAssistantSession(config.AssistantSession{
+		ID:        a.assistSessionID,
+		Title:     title,
+		UpdatedAt: now,
+		Messages:  saved,
+	})
+	a.saveAIHistoryAsync()
+}
+
+func (a *App) loadAssistantSession(id string) {
+	if a.assistBusy {
+		return
+	}
+	for _, sess := range a.aiHistory.AssistantSessions {
+		if sess.ID != id {
+			continue
+		}
+		msgs := make([]assistantMessageItem, 0, len(sess.Messages))
+		for _, m := range sess.Messages {
+			var traces []ai.ToolTrace
+			if len(m.Traces) > 0 {
+				traces = make([]ai.ToolTrace, len(m.Traces))
+				for i, tr := range m.Traces {
+					traces[i] = ai.ToolTrace{
+						ID:         tr.ID,
+						Name:       tr.Name,
+						Args:       tr.Args,
+						Summary:    tr.Summary,
+						Done:       tr.Done,
+						Failed:     tr.Failed,
+						DurationMs: tr.DurationMs,
+					}
+				}
+			}
+			msgs = append(msgs, assistantMessageItem{
+				Role:       m.Role,
+				Content:    m.Content,
+				Error:      m.Error,
+				Model:      m.Model,
+				Traces:     traces,
+				DurationMs: m.DurationMs,
+			})
+		}
+		a.assistSessionID = sess.ID
+		a.assistMessages = msgs
+		a.assistDraft = ""
+		a.assistCopiedIdx = -1
+		a.assistScroll.Y = 0
+		return
+	}
+}
+
+func (a *App) deleteAssistantSession(id string) {
+	if a.aiHistory.DeleteAssistantSession(id) {
+		if a.assistSessionID == id {
+			a.assistSessionID = ""
+		}
+		a.saveAIHistoryAsync()
+	}
+}
+
+func (a *App) clearAssistantSessions() {
+	if a.aiHistory.ClearAssistantSessions() {
+		a.assistSessionID = ""
+		a.saveAIHistoryAsync()
+	}
+}
+
+// ClearAssistantChat 清空当前智能助手对话并开启新会话（保留已保存的历史对话）。
 func (a *App) ClearAssistantChat() {
 	a.StopAssistant()
 	a.assistMessages = nil
+	a.assistSessionID = ""
 	a.assistScroll.Y = 0
 	a.assistCopiedIdx = -1
 }
 
 // StopAssistant 中止当前正在生成的智能助手请求。
 func (a *App) StopAssistant() {
+	wasBusy := a.assistBusy
 	if a.assistCancel != nil {
 		a.assistCancel()
 		a.assistCancel = nil
@@ -108,6 +226,9 @@ func (a *App) StopAssistant() {
 	a.assistBusy = false
 	if n := len(a.assistMessages); n > 0 && a.assistMessages[n-1].Role == "assistant" {
 		a.assistMessages[n-1].Streaming = false
+	}
+	if wasBusy {
+		a.persistCurrentAssistantSession()
 	}
 }
 
@@ -124,6 +245,7 @@ func (a *App) SendAssistantPrompt(rawPrompt string) {
 			assistantMessageItem{Role: "assistant", Error: a.t("assistant.ai_unconfigured")},
 		)
 		a.assistScrollBottom = true
+		a.persistCurrentAssistantSession()
 		return
 	}
 
@@ -240,6 +362,7 @@ func (a *App) SendAssistantPrompt(rawPrompt string) {
 				return
 			}
 			msg.Error = a.tf("assistant.err_failed", "err", err.Error())
+			a.persistCurrentAssistantSession()
 			return
 		}
 		if res != nil {
@@ -252,6 +375,7 @@ func (a *App) SendAssistantPrompt(rawPrompt string) {
 			}
 		}
 		a.assistScrollBottom = true
+		a.persistCurrentAssistantSession()
 	}
 
 	cbs := ai.AssistantCallbacks{
@@ -282,31 +406,108 @@ func (a *App) renderAssistantView(c *ui.Context) {
 		// 1. 顶部精简标题栏
 		a.renderAssistantHeader(c)
 
-		// 2. 中部消息阅读流（或空状态示例引导）
-		ui.Scroll(c.Key("assist-chat-scroll")).TrackScroll(&a.assistScroll).Grow(1).Shrink(1).FillWidth().Children(func() {
-			ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(20, 24, 24, 24).Children(func() {
-				ui.Column(c).FillWidth().MaxWidth(840).Gap(18).Children(func() {
-					if len(a.assistMessages) == 0 {
-						a.renderAssistantEmptyState(c)
-					} else {
-						for i := range a.assistMessages {
-							a.renderAssistantMessage(c, i, &a.assistMessages[i])
-						}
-						// 底部滚动锚点
-						anchor := ui.Box(c.Key("assist-bottom-anchor")).Size(1, 1)
-						if a.assistScrollBottom {
-							anchor.ScrollIntoView()
-							a.assistScrollBottom = false
-						}
-					}
+		ui.Row(c).Grow(1).Shrink(1).FillWidth().MinHeight(0).AlignItems(ui.Stretch).Children(func() {
+			if a.assistHistoryOpen {
+				a.renderAssistantHistoryPane(c)
+				kitSeparator(c, true).FillHeight()
+			}
+
+			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).FillHeight().Children(func() {
+				// 2. 中部消息阅读流（或空状态示例引导）
+				ui.Scroll(c.Key("assist-chat-scroll")).TrackScroll(&a.assistScroll).Grow(1).Shrink(1).FillWidth().Children(func() {
+					ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(20, 24, 24, 24).Children(func() {
+						ui.Column(c).FillWidth().MaxWidth(840).Gap(18).Children(func() {
+							if len(a.assistMessages) == 0 {
+								a.renderAssistantEmptyState(c)
+							} else {
+								for i := range a.assistMessages {
+									a.renderAssistantMessage(c, i, &a.assistMessages[i])
+								}
+								// 底部滚动锚点
+								anchor := ui.Box(c.Key("assist-bottom-anchor")).Size(1, 1)
+								if a.assistScrollBottom {
+									anchor.ScrollIntoView()
+									a.assistScrollBottom = false
+								}
+							}
+						})
+					})
+				})
+
+				// 3. 底部固定提问输入区（居中 840px 保持一致视觉轴线）
+				ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(10, 24, 14, 24).
+					BorderWidth(hairline, 0, 0, 0).BorderColor(t.border).Background(t.background).Children(func() {
+					a.renderAssistantComposer(c)
 				})
 			})
 		})
+	})
+}
 
-		// 3. 底部固定提问输入区（居中 840px 保持一致视觉轴线）
-		ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(10, 24, 14, 24).
-			BorderWidth(hairline, 0, 0, 0).BorderColor(t.border).Background(t.background).Children(func() {
-			a.renderAssistantComposer(c)
+func (a *App) renderAssistantHistoryPane(c *ui.Context) {
+	t := themeOf(c)
+	sessions := a.aiHistory.AssistantSessions
+	ui.Column(c.Key("assist-history-drawer")).Width(260).Shrink(0).FillHeight().Background(t.sidebar).Children(func() {
+		ui.Row(c).FillWidth().Padding(10, 12).Gap(6).Justify(ui.SpaceBetween).AlignItems(ui.Center).
+			BorderWidth(0, 0, hairline, 0).BorderColor(t.border).Children(func() {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Grow(1).Shrink(1).Children(func() {
+				ui.Text(c, a.t("assistant.history_title")).FontSize(t.text.xs).FontWeight(600).TextColor(t.foreground).SingleLine()
+				if len(sessions) > 0 {
+					numTextf(c, "(%d)", len(sessions)).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+				}
+			})
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+				if len(sessions) > 0 {
+					if kitButton(c, "assist-hist-clear", a.t("assistant.history_clear_all"), btnOpts{variant: btnGhost, size: btnSizeXs, disabled: a.assistBusy}) {
+						a.clearAssistantSessions()
+					}
+				}
+				if kitIconButton(c, "assist-hist-close", icoClose, a.t("common.close"), btnOpts{variant: btnGhost, size: btnSizeXs}) {
+					a.assistHistoryOpen = false
+				}
+			})
+		})
+
+		if len(sessions) == 0 {
+			kitEmpty(c, icoClock, a.t("assistant.history_empty"), "", nil)
+			return
+		}
+
+		ui.Scroll(c.Key("assist-history-scroll")).TrackScroll(&a.assistHistoryScroll).Grow(1).FillWidth().Children(func() {
+			ui.Column(c).FillWidth().Padding(8).Gap(6).Children(func() {
+				for _, sess := range sessions {
+					isCur := a.assistSessionID == sess.ID
+					card := ui.Row(c.Key("assist-hist-card-"+sess.ID)).FillWidth().Padding(8, 10).Gap(6).Radius(t.radius.md).
+						Border(hairline, t.border).AlignItems(ui.Center)
+					if isCur {
+						card.Background(t.tint(1.75)).Border(hairline, t.primary)
+					} else {
+						card.Background(t.card)
+					}
+					card.Children(func() {
+						bodyBtn := ui.ButtonBase(c.Key("assist-hist-load-" + sess.ID)).Label(sess.Title).
+							Grow(1).Shrink(1).MinWidth(0).AlignItems(ui.Start).Cursor(ui.CursorPointer)
+						bodyBtn.Children(func() {
+							ui.Column(c).FillWidth().Gap(3).Children(func() {
+								ui.Text(c, nonEmptyStr(sess.Title, a.t("assistant.title"))).
+									FontSize(t.text.xs).FontWeight(500).TextColor(t.foreground).SingleLine().Shrink(1)
+								ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(6).Children(func() {
+									numText(c, a.tf("assistant.history_msg_count", "count", strconv.Itoa(len(sess.Messages)))).
+										FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+									numText(c, time.UnixMilli(sess.UpdatedAt).Format("01-02 15:04")).
+										FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+								})
+							})
+						})
+						if bodyBtn.Clicked() {
+							a.loadAssistantSession(sess.ID)
+						}
+						if kitIconButton(c, "assist-hist-del-"+sess.ID, icoTrash, a.t("assistant.history_delete"), btnOpts{variant: btnGhost, size: btnSizeXs, disabled: a.assistBusy}) {
+							a.deleteAssistantSession(sess.ID)
+						}
+					})
+				}
+			})
 		})
 	})
 }
@@ -326,6 +527,17 @@ func (a *App) renderAssistantHeader(c *ui.Context) {
 				if kitButton(c, "assist-go-settings", a.t("settings.ai_go_configure"), btnOpts{variant: btnOutline, size: btnSizeSm, icon: icoSettings}) {
 					a.navigateTab(tabSettings)
 				}
+			}
+			histLbl := a.t("assistant.history_btn")
+			if n := len(a.aiHistory.AssistantSessions); n > 0 {
+				histLbl += fmt.Sprintf(" (%d)", n)
+			}
+			histVar := btnOutline
+			if a.assistHistoryOpen {
+				histVar = btnSecondary
+			}
+			if kitButton(c, "assist-history-toggle", histLbl, btnOpts{variant: histVar, size: btnSizeSm, icon: icoClock}) {
+				a.assistHistoryOpen = !a.assistHistoryOpen
 			}
 			if kitButton(c, "assist-new-chat", a.t("assistant.new_chat"), btnOpts{
 				variant:  btnGhost,

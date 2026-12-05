@@ -491,8 +491,6 @@ func (a *App) renderIconsHeader(c *ui.Context) {
 					label string
 				}{
 					{id: "all", label: a.t("icons.filter_all")},
-					{id: "hr1", label: a.t("icons.filter_hr1")},
-					{id: "hq", label: a.t("icons.filter_hq")},
 					{id: "localized", label: a.t("icons.filter_localized")},
 				}
 				for _, flt := range filters {

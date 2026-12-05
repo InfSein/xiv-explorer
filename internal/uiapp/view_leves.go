@@ -252,7 +252,6 @@ func (a *App) renderLeveDetailWithOpts(c *ui.Context, opts leveDetailPaneOpts) {
 				if kitFavoriteToggleButton(c, opts.keyPrefix+"-fav-btn", a.t("favorites.add_btn"), a.t("favorites.added_btn"), fav) {
 					a.toggleFavorite(config.RecordKindLeve, lv.ID)
 				}
-				drawPill(c, lv.LeveKindLabel, leveKindPillKind(lv.LeveKind))
 			})
 		})
 
@@ -266,20 +265,14 @@ func (a *App) renderLeveDetailWithOpts(c *ui.Context, opts leveDetailPaneOpts) {
 					ui.Row(c).FillWidth().Gap(14).AlignItems(ui.Start).Children(func() {
 						a.drawGameIcon(c, iconID, false, 52, t.radius.xl)
 						ui.Column(c).Gap(6).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-							ui.Row(c).Gap(8).AlignItems(ui.Baseline).Wrap().Children(func() {
-								ui.Text(c, lv.NameCn).FontSize(t.text.xl).FontWeight(600).LetterSpacing(-0.3).TextColor(t.foreground).Selectable()
+							ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+								a.renderDetailPrimaryNameWithCopy(c, opts.keyPrefix, lv.ID, lv.NameCn)
 								if a.isNewLeve(lv.ID) {
 									a.drawLatestBadge(c)
 								}
 								numTextf(c, "#%d", lv.ID).FontSize(t.text.xs).TextColor(t.muted).Selectable()
 							})
-							if secLines := a.secondaryDataLines(lv.NameCn, lv.NameJa, lv.NameEn); len(secLines) > 0 {
-								ui.Row(c).Gap(12).Wrap().Children(func() {
-									for _, sec := range secLines {
-										ui.Textf(c, "%s  %s", sec.badge, sec.text).FontSize(t.text.xs).TextColor(t.muted).Selectable()
-									}
-								})
-							}
+							a.renderDetailSecondaryNamesWithCopy(c, opts.keyPrefix, lv.ID, lv.NameCn, lv.NameJa, lv.NameEn)
 							var meta []string
 							meta = append(meta, lv.AssignmentTypeName)
 							if lv.ClassJobLevel > 0 {
@@ -312,14 +305,22 @@ func (a *App) renderLeveDetailWithOpts(c *ui.Context, opts leveDetailPaneOpts) {
 					if lv.GilReward <= 0 {
 						gilStr = a.t("common.none")
 					}
-					limitStr := a.tf("leves.allowance", "count", fmt.Sprintf("%d", max(1, lv.AllowanceCost)))
-					if lv.TimeLimit > 0 {
-						limitStr += a.tf("leves.time_limit", "min", fmt.Sprintf("%d", lv.TimeLimit))
-					}
 					kitBlock(c, ui.Row(c).FillWidth().Clip(), toneCard).Children(func() {
 						drawMetricSplitCell(c, a.t("leves.base_exp"), expStr, false)
 						drawMetricSplitCell(c, a.t("leves.gil_reward"), gilStr, true)
-						drawMetricSplitCell(c, a.t("leves.cost_limit"), limitStr, true)
+						drawMetricSplitCell(c, a.t("leves.kind_label"), nonEmptyStr(lv.LeveKindLabel, emptyPlaceholder), true)
+					})
+
+					// 消耗与时限独立模块
+					drawDetailSection(c, a.t("leves.cost_limit"), "", nil, func() {
+						kitBlock(c, ui.Column(c).FillWidth().Padding(10, 14), toneCard).Children(func() {
+							var lines []string
+							if lv.TimeLimit > 0 {
+								lines = append(lines, a.tf("leves.time_limit_line", "min", fmt.Sprintf("%d", lv.TimeLimit)))
+							}
+							lines = append(lines, a.tf("leves.allowance_line", "count", fmt.Sprintf("%d", max(1, lv.AllowanceCost))))
+							numText(c, strings.Join(lines, "\n")).FontSize(t.text.sm).LineHeight(lineProse).TextColor(t.foreground).Selectable()
+						})
 					})
 
 					// 接取与执行地点

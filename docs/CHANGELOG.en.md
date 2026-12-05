@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-05
+
+### Added
+- **Compact Skill Icon Sheet**: Added a "Compact Icon Sheet (PNG)" option in Actions export showing icons and names in a 4-column grid (also included in "Export All").
+- **Translation Memory & History**: Duplicate glossary terms now keep at most one selection, remember your chosen or unchecked terms automatically, and save translation history to revisit, reload, or clear.
+- **AI Assistant Chat History**: Automatically saves multi-turn conversations and lookup traces so you can switch back to earlier chats, delete sessions, or clear all history.
+- **More Context Actions & Folder Shortcuts**: Added image copy and export to Actions and Icons context menus, playlist add and audio export to Music, and quick "Open" folder buttons in Settings.
+
+### Changed
+- **Item Details & In-Game Glyphs**: Switched to native HQ and Gil icons with click-to-toggle NQ quality stats, auto-collapsed sections over 10 entries, and added a "Show Crystal Materials" toggle (off by default) to recipes.
+- **Detail Copy Buttons & Layout**: Added inline name copy buttons across Quest, Levequest, Duty, Mount, Minion, Triple Triad, and Action details, and refined Achievement column widths, Levequest/Duty labels, and Verminion speed stars.
+- **Music & UI Cleanup**: Persisted Music player volume, switched Playlist play modes to icon-only controls with tooltips, and trimmed redundant labels and tags across lists, Settings, and popovers.
+
 ## [3.0.4] - 2026-12-04
 
 ### Added

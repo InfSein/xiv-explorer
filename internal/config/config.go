@@ -55,6 +55,7 @@ type AppConfig struct {
 	ActionExportOutputDir string                 `json:"actionExportOutputDir,omitempty"`
 	Theme                 string                 `json:"theme,omitempty"`    // "system" | "light" | "dark"，空值默认跟随系统
 	Language              string                 `json:"language,omitempty"` // "zh" | "ja" | "en"，空值表示自动跟随系统语言
+	MusicVolume           *int                   `json:"music_volume,omitempty"`
 	CharacterPreset       *CharacterPresetConfig `json:"characterPreset,omitempty"`
 	AI                    AIConfig               `json:"ai,omitempty"`
 }
@@ -121,6 +122,15 @@ func normalizeConfigFields(cfg *AppConfig) {
 		cfg.Language = string(lang)
 	} else {
 		cfg.Language = ""
+	}
+	if cfg.MusicVolume != nil {
+		v := *cfg.MusicVolume
+		if v < 0 {
+			v = 0
+		} else if v > 100 {
+			v = 100
+		}
+		cfg.MusicVolume = &v
 	}
 }
 

@@ -311,7 +311,7 @@ func (a *App) renderDutyDetailWithOpts(c *ui.Context, opts dutyDetailPaneOpts) {
 			ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(20, 24, 32, 24).Children(func() {
 				ui.Column(c).FillWidth().MaxWidth(880).Gap(18).Children(func() {
 					// 1. 头部摘要（图标 + 名称 + 副语言 + 分类/特性徽章）
-					a.renderDutyDetailHero(c, d)
+					a.renderDutyDetailHero(c, opts.keyPrefix, d)
 
 					// 2. 副本横幅插图（1128×360 / 376×120）
 					a.renderDutyBannerImage(c, d)
@@ -339,7 +339,7 @@ func (a *App) renderDutyDetailWithOpts(c *ui.Context, opts dutyDetailPaneOpts) {
 	})
 }
 
-func (a *App) renderDutyDetailHero(c *ui.Context, d *gamedata.DutyEntry) {
+func (a *App) renderDutyDetailHero(c *ui.Context, keyPrefix string, d *gamedata.DutyEntry) {
 	t := themeOf(c)
 	ui.Row(c).FillWidth().Gap(14).AlignItems(ui.Start).Children(func() {
 		if d.IconID > 0 {
@@ -351,21 +351,15 @@ func (a *App) renderDutyDetailHero(c *ui.Context, d *gamedata.DutyEntry) {
 		}
 
 		ui.Column(c).Gap(6).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Baseline).Wrap().Children(func() {
-				ui.Text(c, d.NameCn).FontSize(t.text.xl).FontWeight(600).LetterSpacing(-0.3).TextColor(t.foreground).Selectable()
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+				a.renderDetailPrimaryNameWithCopy(c, keyPrefix, d.ID, d.NameCn)
 				if a.isNewDuty(d.ID) {
 					a.drawLatestBadge(c)
 				}
 				numTextf(c, "#%d", d.ID).FontSize(t.text.xs).TextColor(t.muted).Selectable()
 			})
 
-			if secLines := a.secondaryDataLines(d.NameCn, d.NameJa, d.NameEn); len(secLines) > 0 {
-				ui.Row(c).Gap(12).Wrap().Children(func() {
-					for _, sec := range secLines {
-						ui.Textf(c, "%s  %s", sec.badge, sec.text).FontSize(t.text.xs).TextColor(t.muted).Selectable()
-					}
-				})
-			}
+			a.renderDetailSecondaryNamesWithCopy(c, keyPrefix, d.ID, d.NameCn, d.NameJa, d.NameEn)
 
 			var meta []string
 			if d.ContentTypeName != "" {
@@ -453,27 +447,6 @@ func (a *App) formatDutyPartyComposition(d *gamedata.DutyEntry) (string, string)
 			"total", formatInt(d.TotalPlayers),
 		)
 	}
-	// 优先以实际的防护/治疗/进攻槽位为准：标准 4 人/8 人副本的 RoleIndependent 标记为满编可自由职能，
-	// 匹配时仍有明确职能构成，不能被提前覆盖成“不限职能”。
-	dps := d.MeleesPerParty + d.RangedPerParty
-	if d.TanksPerParty > 0 || d.HealersPerParty > 0 || dps > 0 {
-		if d.SeparatedDpsRoles && (d.MeleesPerParty > 0 || d.RangedPerParty > 0) {
-			return mainStr, a.tf("duties.role_breakdown_sep",
-				"t", fmt.Sprintf("%d", d.TanksPerParty),
-				"h", fmt.Sprintf("%d", d.HealersPerParty),
-				"m", fmt.Sprintf("%d", d.MeleesPerParty),
-				"r", fmt.Sprintf("%d", d.RangedPerParty),
-			)
-		}
-		return mainStr, a.tf("duties.role_breakdown",
-			"t", fmt.Sprintf("%d", d.TanksPerParty),
-			"h", fmt.Sprintf("%d", d.HealersPerParty),
-			"d", fmt.Sprintf("%d", dps),
-		)
-	}
-	if d.RoleIndependent || d.TotalPlayers > 1 {
-		return mainStr, a.t("duties.role_independent")
-	}
 	return mainStr, ""
 }
 
@@ -535,30 +508,33 @@ func (a *App) renderDutyRequirementsSection(c *ui.Context, keyPrefix string, d *
 				drawMetricSplitCell(c, a.t("duties.kpi_time"), timeStr, true)
 			})
 
-			var rulePills []string
+			type ruleBadge struct {
+				label string
+				kind  pillKind
+			}
+			var rulePills []ruleBadge
 			if d.AllowUndersized {
-				rulePills = append(rulePills, a.t("duties.rule_undersized"))
+				rulePills = append(rulePills, ruleBadge{a.t("duties.rule_undersized"), pillOutline})
+			} else {
+				rulePills = append(rulePills, ruleBadge{a.t("duties.rule_no_undersized"), pillNeutral})
 			}
 			if d.AllowMinimumIL {
-				rulePills = append(rulePills, a.t("duties.rule_min_il"))
+				rulePills = append(rulePills, ruleBadge{a.t("duties.rule_min_il"), pillOutline})
 			}
 			if d.AllowExplorerMode {
-				rulePills = append(rulePills, a.t("duties.rule_explorer"))
+				rulePills = append(rulePills, ruleBadge{a.t("duties.rule_explorer"), pillOutline})
 			}
 			if d.AllowReplacement {
-				rulePills = append(rulePills, a.t("duties.rule_replacement"))
+				rulePills = append(rulePills, ruleBadge{a.t("duties.rule_replacement"), pillOutline})
 			}
 			if d.AllowPhoenixDown {
-				rulePills = append(rulePills, a.t("duties.rule_phoenix"))
+				rulePills = append(rulePills, ruleBadge{a.t("duties.rule_phoenix"), pillOutline})
 			}
 			if d.DutyRecorderAllowed {
-				rulePills = append(rulePills, a.t("duties.rule_recorder"))
-			}
-			if d.AllowLimitedJobs {
-				rulePills = append(rulePills, a.t("duties.rule_limited_jobs"))
+				rulePills = append(rulePills, ruleBadge{a.t("duties.rule_recorder"), pillOutline})
 			}
 			if d.AllowAllianceReg {
-				rulePills = append(rulePills, a.t("duties.rule_alliance_reg"))
+				rulePills = append(rulePills, ruleBadge{a.t("duties.rule_alliance_reg"), pillOutline})
 			}
 
 			if d.AcceptClassJobCategory != "" || len(rulePills) > 0 {
@@ -567,8 +543,8 @@ func (a *App) renderDutyRequirementsSection(c *ui.Context, keyPrefix string, d *
 						ui.Text(c, a.tf("duties.accept_jobs", "jobs", d.AcceptClassJobCategory)).
 							FontSize(t.text.xs).FontWeight(500).TextColor(t.subdued)
 					}
-					for _, lbl := range rulePills {
-						drawPill(c, lbl, pillOutline)
+					for _, rb := range rulePills {
+						drawPill(c, rb.label, rb.kind)
 					}
 				})
 			}

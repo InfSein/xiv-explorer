@@ -318,7 +318,7 @@ func (a *App) renderTripleTriadDetailWithOpts(c *ui.Context, opts tripleTriadDet
 		ui.Scroll(c.Key(opts.keyPrefix + "-scroll")).TrackScroll(scroll).Grow(1).Shrink(1).FillWidth().Children(func() {
 			ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(20, 24, 32, 24).Children(func() {
 				ui.Column(c).FillWidth().MaxWidth(880).Gap(18).Children(func() {
-					a.renderTripleTriadHero(c, card)
+					a.renderTripleTriadHero(c, opts.keyPrefix, card)
 					a.renderTripleTriadLoreSection(c, card)
 					a.renderTripleTriadItemSection(c, opts.keyPrefix, card, onJumpItem)
 					a.renderTripleTriadAcquisitionSection(c, opts.keyPrefix, card, onJumpItem, onJumpQuest, onJumpDuty, onJumpAch)
@@ -329,7 +329,7 @@ func (a *App) renderTripleTriadDetailWithOpts(c *ui.Context, opts tripleTriadDet
 	})
 }
 
-func (a *App) renderTripleTriadHero(c *ui.Context, card *gamedata.TripleTriadCardEntry) {
+func (a *App) renderTripleTriadHero(c *ui.Context, keyPrefix string, card *gamedata.TripleTriadCardEntry) {
 	t := themeOf(c)
 	ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Start).Children(func() {
 		if card.PortraitIconID > 0 {
@@ -349,21 +349,15 @@ func (a *App) renderTripleTriadHero(c *ui.Context, card *gamedata.TripleTriadCar
 		}
 
 		ui.Column(c).Gap(8).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Baseline).Wrap().Children(func() {
-				ui.Text(c, card.NameCn).FontSize(t.text.xl).FontWeight(600).LetterSpacing(-0.3).TextColor(t.foreground).Selectable()
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+				a.renderDetailPrimaryNameWithCopy(c, keyPrefix, card.ID, card.NameCn)
 				if a.isNewTripleTriadCard(card.ID) {
 					a.drawLatestBadge(c)
 				}
 				numTextf(c, "#%d", card.ID).FontSize(t.text.xs).TextColor(t.muted).Selectable()
 			})
 
-			if secLines := a.secondaryDataLines(card.NameCn, card.NameJa, card.NameEn); len(secLines) > 0 {
-				ui.Row(c).Gap(12).Wrap().Children(func() {
-					for _, sec := range secLines {
-						ui.Textf(c, "%s  %s", sec.badge, sec.text).FontSize(t.text.xs).TextColor(t.muted).Selectable()
-					}
-				})
-			}
+			a.renderDetailSecondaryNamesWithCopy(c, keyPrefix, card.ID, card.NameCn, card.NameJa, card.NameEn)
 
 			// 纯文本元信息与稀缺标记，避免和下方属性条重复堆叠多枚胶囊
 			var metaParts []string

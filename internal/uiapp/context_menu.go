@@ -3,6 +3,7 @@ package uiapp
 import (
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,7 +32,7 @@ type externalSiteLink struct {
 	group    extLinkGroup
 }
 
-// entityContextMenuSpec 汇总单个列表项右键菜单所需的复制、收藏与外部链接信息。
+// entityContextMenuSpec 汇总单个列表项右键菜单所需的复制、收藏、扩展动作与外部链接信息。
 type entityContextMenuSpec struct {
 	primaryName       string
 	nameZh            string
@@ -45,16 +46,26 @@ type entityContextMenuSpec struct {
 	extraCopyValue    string
 	favoriteKind      config.RecordKind
 	favoriteID        int
+	canCopyImage      bool
+	copyImageIconID   int
+	copyImageVariant  string
+	copyImageHR1      bool
+	copyImageLabelKey string
+	canExportIcon     bool
+	musicEntry        *gamedata.MusicEntry
 	links             []externalSiteLink
 }
 
 var (
-	ctxMenuIconsOnce sync.Once
-	ctxMenuIcoCopy   *mygo.MenuIcon
-	ctxMenuIcoOpen   *mygo.MenuIcon
-	ctxMenuIcoGlobe  *mygo.MenuIcon
-	ctxMenuIcoStar   *mygo.MenuIcon
-	ctxMenuIcoStarOn *mygo.MenuIcon
+	ctxMenuIconsOnce   sync.Once
+	ctxMenuIcoCopy     *mygo.MenuIcon
+	ctxMenuIcoOpen     *mygo.MenuIcon
+	ctxMenuIcoGlobe    *mygo.MenuIcon
+	ctxMenuIcoStar     *mygo.MenuIcon
+	ctxMenuIcoStarOn   *mygo.MenuIcon
+	ctxMenuIcoImage    *mygo.MenuIcon
+	ctxMenuIcoDownload *mygo.MenuIcon
+	ctxMenuIcoPlaylist *mygo.MenuIcon
 )
 
 func ensureContextMenuIcons() {
@@ -64,6 +75,9 @@ func ensureContextMenuIcons() {
 		ctxMenuIcoGlobe, _ = mygo.NewMenuIconSVG(icoGlobe, true)
 		ctxMenuIcoStar, _ = mygo.NewMenuIconSVG(icoStar, true)
 		ctxMenuIcoStarOn, _ = mygo.NewMenuIconSVG(icoStarFill, true)
+		ctxMenuIcoImage, _ = mygo.NewMenuIconSVG(icoImage, true)
+		ctxMenuIcoDownload, _ = mygo.NewMenuIconSVG(icoDownload, true)
+		ctxMenuIcoPlaylist, _ = mygo.NewMenuIconSVG(icoPlaylistAdd, true)
 	})
 }
 
@@ -564,7 +578,30 @@ func (a *App) attachEntityContextMenu(c *ui.Context, target ui.Element, buildSpe
 			hasSection = true
 		}
 
-		// 2. 收藏切换
+		// 1b. 复制图片到剪贴板（技能/图标）
+		if spec.canCopyImage && spec.copyImageIconID >= 0 {
+			lblKey := spec.copyImageLabelKey
+			if lblKey == "" {
+				lblKey = "ctxmenu.copy_icon_image"
+			}
+			if m.Item(a.t(lblKey)).Icon(ctxMenuIcoImage).Chosen() {
+				a.copyIconImageToClipboard(spec.copyImageIconID, spec.copyImageVariant, spec.copyImageHR1)
+			}
+			hasSection = true
+		}
+
+		// 1c. 导出文件（图标或音乐）
+		if spec.canExportIcon && spec.copyImageIconID >= 0 {
+			if hasSection {
+				m.Separator()
+			}
+			if m.Item(a.t("ctxmenu.export_file")).Icon(ctxMenuIcoDownload).Chosen() {
+				a.exportSingleIconPNG(spec.copyImageIconID, spec.copyImageVariant, spec.copyImageHR1)
+			}
+			hasSection = true
+		}
+
+		// 2. 收藏与播放列表操作
 		if spec.favoriteKind != "" && spec.favoriteID > 0 {
 			if hasSection {
 				m.Separator()
@@ -579,6 +616,41 @@ func (a *App) attachEntityContextMenu(c *ui.Context, target ui.Element, buildSpe
 			if m.Item(favLabel).Icon(favIcon).Chosen() {
 				a.toggleFavorite(spec.favoriteKind, spec.favoriteID)
 			}
+			hasSection = true
+		}
+
+		if spec.musicEntry != nil && spec.musicEntry.ID > 0 {
+			me := *spec.musicEntry
+			recKind := config.MusicRecordKind(me.Kind)
+			if hasSection {
+				m.Separator()
+			}
+			m.Submenu(a.t("ctxmenu.add_to_playlist"), func(sub *ui.Menu) {
+				targetRef := config.RecordRef{Kind: recKind, ID: me.ID}
+				for _, pl := range a.records.Playlists {
+					inPl := slices.Contains(pl.Tracks, targetRef)
+					if sub.Item(pl.Name).Checked(inPl).Chosen() {
+						a.toggleTrackInPlaylist(pl.ID, recKind, me.ID)
+					}
+				}
+				if len(a.records.Playlists) > 0 {
+					sub.Separator()
+				}
+				if sub.Item(a.t("ctxmenu.new_playlist_and_add")).Chosen() {
+					if created := a.createPlaylist(a.defaultNewPlaylistName()); created != nil {
+						a.toggleTrackInPlaylist(created.ID, recKind, me.ID)
+					}
+				}
+			}).Icon(ctxMenuIcoPlaylist)
+
+			m.Submenu(a.t("ctxmenu.export_file"), func(sub *ui.Menu) {
+				if sub.Item(a.t("music.export_ogg")).Chosen() {
+					a.exportMusicEntryAudio(me, true)
+				}
+				if sub.Item(a.t("music.export_scd")).Chosen() {
+					a.exportMusicEntryAudio(me, false)
+				}
+			}).Icon(ctxMenuIcoDownload)
 			hasSection = true
 		}
 
@@ -813,14 +885,18 @@ func (a *App) buildActionContextSpec(act gamedata.JobActionEntry) *entityContext
 	act.NameZh = a.resolveZhName(act.NameZh, act.NameCn)
 	disp := preferredDisplayName(lang, act.NameCn, act.NameZh, act.NameJa, act.NameEn)
 	return &entityContextMenuSpec{
-		primaryName:  disp,
-		nameZh:       act.NameZh,
-		nameJa:       act.NameJa,
-		nameEn:       act.NameEn,
-		id:           act.ID,
-		favoriteKind: config.RecordKindAction,
-		favoriteID:   act.ID,
-		links:        buildActionExternalLinks(act, lang),
+		primaryName:       disp,
+		nameZh:            act.NameZh,
+		nameJa:            act.NameJa,
+		nameEn:            act.NameEn,
+		id:                act.ID,
+		favoriteKind:      config.RecordKindAction,
+		favoriteID:        act.ID,
+		canCopyImage:      act.IconID > 0,
+		copyImageIconID:   act.IconID,
+		copyImageHR1:      true,
+		copyImageLabelKey: "ctxmenu.copy_action_icon",
+		links:             buildActionExternalLinks(act, lang),
 	}
 }
 
@@ -835,12 +911,16 @@ func (a *App) buildTraitContextSpec(tr gamedata.JobTraitEntry) *entityContextMen
 	tr.NameZh = a.resolveZhName(tr.NameZh, tr.NameCn)
 	disp := preferredDisplayName(lang, tr.NameCn, tr.NameZh, tr.NameJa, tr.NameEn)
 	return &entityContextMenuSpec{
-		primaryName: disp,
-		nameZh:      tr.NameZh,
-		nameJa:      tr.NameJa,
-		nameEn:      tr.NameEn,
-		id:          tr.ID,
-		links:       buildTraitExternalLinks(tr, lang),
+		primaryName:       disp,
+		nameZh:            tr.NameZh,
+		nameJa:            tr.NameJa,
+		nameEn:            tr.NameEn,
+		id:                tr.ID,
+		canCopyImage:      tr.IconID > 0,
+		copyImageIconID:   tr.IconID,
+		copyImageHR1:      true,
+		copyImageLabelKey: "ctxmenu.copy_action_icon",
+		links:             buildTraitExternalLinks(tr, lang),
 	}
 }
 
@@ -865,6 +945,7 @@ func (a *App) buildMusicContextSpec(m gamedata.MusicEntry) *entityContextMenuSpe
 	if m.Kind == gamedata.MusicKindOrchestrion {
 		favKind = config.RecordKindOrchestrion
 	}
+	mCopy := m
 	return &entityContextMenuSpec{
 		primaryName:       disp,
 		nameZh:            m.NameZh,
@@ -875,6 +956,7 @@ func (a *App) buildMusicContextSpec(m gamedata.MusicEntry) *entityContextMenuSpe
 		extraCopyValue:    m.File,
 		favoriteKind:      favKind,
 		favoriteID:        m.ID,
+		musicEntry:        &mCopy,
 		links:             buildMusicExternalLinks(m, item, lang),
 	}
 }
@@ -894,6 +976,12 @@ func (a *App) attachIconContextMenu(c *ui.Context, target ui.Element, ic gamedat
 			copyPrimaryKey:    "ctxmenu.copy_icon_code",
 			extraCopyLabelKey: "ctxmenu.copy_icon_path",
 			extraCopyValue:    path,
+			canCopyImage:      true,
+			copyImageIconID:   ic.ID,
+			copyImageVariant:  ic.DefaultVariant,
+			copyImageHR1:      ic.DefaultHR1,
+			copyImageLabelKey: "ctxmenu.copy_icon_image",
+			canExportIcon:     true,
 		}
 	})
 }
