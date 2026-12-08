@@ -236,7 +236,7 @@ func TestItemRecipeCrystalsCollapseGilAndNoSourcePolish(t *testing.T) {
 	if tt.HasText("折叠测试成品01") {
 		t.Fatalf("超过 10 项的「用于制作」默认应折叠")
 	}
-	tt.Scroll(650, 400, 0, 260)
+	tt.Scroll(ui.Point{X: 650, Y: 400}, 0, 260)
 	if err := tt.Click(app.t("detail.used_in")); err != nil {
 		t.Fatalf("点击展开「用于制作」失败: %v", err)
 	}
@@ -245,7 +245,7 @@ func TestItemRecipeCrystalsCollapseGilAndNoSourcePolish(t *testing.T) {
 	}
 
 	// 5. HQ/NQ 切换只显示当前品质数值（先滚回顶部以确保 HQ 切换按钮在视口内）
-	tt.Scroll(650, 400, 0, -260)
+	tt.Scroll(ui.Point{X: 650, Y: 400}, 0, -260)
 	if !tt.HasText("555") || tt.HasText("500") || !tt.HasText("+95") || tt.HasText("+80") {
 		t.Fatalf("HQ 模式下应隐藏 NQ 数值: %v", tt.Texts())
 	}
@@ -259,6 +259,7 @@ func TestItemRecipeCrystalsCollapseGilAndNoSourcePolish(t *testing.T) {
 	// 6. 无来源提示新文案
 	app.selectedItemID = 41099
 	app.selectedDetail = detailNoSrc
+	app.SyncUI()
 	tt.Frame()
 	wantNoSrc := "未解析到该物品的获取途径，可能出自副本，活动或商城，或是尚未正式实装。"
 	if !tt.HasText(wantNoSrc) {
@@ -360,6 +361,7 @@ func TestDetailPagesCopyLevesDutiesCompanionsAndActionsPolish(t *testing.T) {
 	for _, cc := range copyChecks {
 		app.tab = cc.tab
 		cc.setup()
+		app.SyncUI()
 		tt.Frame()
 		if err := tt.Click(app.t("detail.copy_name")); err != nil {
 			t.Fatalf("tab=%v 点击主名称复制按钮失败: %v", cc.tab, err)
@@ -384,6 +386,7 @@ func TestDetailPagesCopyLevesDutiesCompanionsAndActionsPolish(t *testing.T) {
 	// 理符详情：顶栏无类型胶囊、三栏条显示理符类型、下方独立模块显示消耗与时限
 	app.tab = tabLeves
 	app.selectLeve(501)
+	app.SyncUI()
 	tt.Frame()
 	if !tt.HasText("理符类型") || !tt.HasText("消耗与时限") {
 		t.Fatalf("理符详情缺少理符类型或独立消耗与时限模块: %v", tt.Texts())
@@ -400,6 +403,7 @@ func TestDetailPagesCopyLevesDutiesCompanionsAndActionsPolish(t *testing.T) {
 	// 副本详情：装备品级要求、无职能规模、常驻显示不允许解除限制、无限定职业、不死鸟之尾/中途参战
 	app.tab = tabDuties
 	app.selectDuty(801)
+	app.SyncUI()
 	tt.Frame()
 	for _, want := range []string{"装备品级要求", "8 人", "不允许解除限制", "允许使用不死鸟之尾", "允许中途参战"} {
 		if !tt.HasText(want) {
@@ -415,6 +419,7 @@ func TestDetailPagesCopyLevesDutiesCompanionsAndActionsPolish(t *testing.T) {
 	// 宠物详情：速度与特效新文案
 	app.tab = tabCompanions
 	app.selectCompanion(201)
+	app.SyncUI()
 	tt.Frame()
 	if !tt.HasText("★★★★") || !tt.HasText(`对"搜索眼"能够造成更高的伤害`) {
 		t.Fatalf("宠物速度或特效格式未更新: %v", tt.Texts())
@@ -429,6 +434,7 @@ func TestDetailPagesCopyLevesDutiesCompanionsAndActionsPolish(t *testing.T) {
 	app.actionMode = "pve"
 	app.actionPvESubTab = "job"
 	app.selectAction(20, false)
+	app.SyncUI()
 	tt.Frame()
 	if !tt.HasText("2级") || !tt.HasText("-") || tt.HasText("30秒") {
 		t.Fatalf("技能列表卡片未移除 CD 或未显示 '-': %v", tt.Texts())
@@ -441,6 +447,7 @@ func TestDetailPagesCopyLevesDutiesCompanionsAndActionsPolish(t *testing.T) {
 	}
 	app.actionPvESubTab = "trait"
 	app.selectActionTrait(tr1)
+	app.SyncUI()
 	tt.Frame()
 	if err := tt.Click(app.t("detail.copy_name")); err != nil {
 		t.Fatalf("特性详情复制主名称失败: %v", err)
@@ -522,6 +529,7 @@ func TestMusicVolumePersistPlaylistIconsSettingsAndPopovers(t *testing.T) {
 
 	// 1. 音乐详情顶栏不再显示右侧「BGM」类型标签，且关联任务尾行对齐
 	app.tab = tabMusic
+	app.SyncUI()
 	tt.Frame()
 	bgmPillCount := 0
 	for _, txt := range tt.Texts() {
@@ -619,6 +627,7 @@ func TestMusicVolumePersistPlaylistIconsSettingsAndPopovers(t *testing.T) {
 
 	// 6. 设置页精简与打开目录按钮、ET 弹窗移除客户端状态、品牌菜单移除外观切换
 	app2.tab = tabSettings
+	app2.SyncUI()
 	tt2.Frame()
 	for _, want := range []string{"数据来源", "数据加载耗时", "42 ms", "打开"} {
 		if !tt2.HasText(want) {
@@ -643,7 +652,7 @@ func TestMusicVolumePersistPlaylistIconsSettingsAndPopovers(t *testing.T) {
 	app2.openPathHook = func(path string, isFile bool) {
 		openedPaths = append(openedPaths, fmt.Sprintf("%t:%s", isFile, path))
 	}
-	tt2.Scroll(680, 400, 0, 800)
+	tt2.Scroll(ui.Point{X: 680, Y: 400}, 0, 800)
 	if err := tt2.Click("打开"); err != nil {
 		t.Fatalf("点击设置页「打开」按钮失败: %v", err)
 	}
@@ -807,6 +816,7 @@ func TestTranslatorChoiceMemoryAndHistoryAndAssistantHistory(t *testing.T) {
 	}
 
 	app2.tab = tabAssistant
+	app2.SyncUI()
 	tt.Frame()
 	if err := tt.Click(app2.t("assistant.history_btn") + " (2)"); err != nil {
 		t.Fatalf("打开智能助手历史抽屉失败: %v", err)

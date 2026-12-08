@@ -10,6 +10,7 @@ import (
 
 	"github.com/InfSein/xiv-explorer/internal/ai"
 	"github.com/InfSein/xiv-explorer/internal/config"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -210,57 +211,59 @@ func (a *App) TestAIConnection() {
 }
 
 // renderAISettingsSection 在设置页中渲染「AI 服务配置」分组（API 地址、密钥显隐、模型手填/拉取选择与连通性测试）。
-func (a *App) renderAISettingsSection(c *ui.Context) {
-	t := themeOf(c)
+func (a *App) renderAISettingsSection() {
+	t := themeOf()
 	aiDirty := strings.TrimSpace(a.draftAIBaseURL) != strings.TrimSpace(a.cfg.AI.BaseURL) ||
 		strings.TrimSpace(a.draftAIAPIKey) != strings.TrimSpace(a.cfg.AI.APIKey) ||
 		strings.TrimSpace(a.draftAIModel) != strings.TrimSpace(a.cfg.AI.Model)
 
-	drawSettingsSection(c, a.t("settings.section_ai"), a.t("settings.ai_footnote"),
+	drawSettingsSection(a.t("settings.section_ai"), a.t("settings.ai_footnote"),
 		// 行 1：API 地址
 		func() {
-			ui.Column(c).FillWidth().Padding(14, 16).Gap(8).Children(func() {
-				ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Children(func() {
-					ui.Column(c).Gap(1).Grow(1).Shrink(1).Children(func() {
-						ui.Text(c, a.t("settings.ai_base_url_label")).FontSize(t.text.sm).FontWeight(500).TextColor(t.foreground)
-						ui.Text(c, a.t("settings.ai_base_url_hint")).FontSize(t.text.xs).TextColor(t.muted)
+			ui.Column().Style(s.Width(s.Fill), s.Padding(14, 16), s.Gap(8)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(8)).Children(func() {
+					ui.Column().Style(s.Gap(1), s.Grow(1), s.Shrink(1)).Children(func() {
+						ui.Text(a.t("settings.ai_base_url_label")).Style(s.FontSize(t.text.sm), s.FontWeight(500), s.TextColor(t.foreground))
+						ui.Text(a.t("settings.ai_base_url_hint")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted))
 					})
 					if a.isAIConfigured() {
-						drawPill(c, a.t("settings.ai_pill_ready"), pillPositive)
+						drawPill(a.t("settings.ai_pill_ready"), pillPositive)
 					} else {
-						drawPill(c, a.t("settings.ai_pill_empty"), pillOutline)
+						drawPill(a.t("settings.ai_pill_empty"), pillOutline)
 					}
 				})
-				if kitInput(c, "settings-ai-base-url", &a.draftAIBaseURL, kitInputOpts{
+				kitInput("settings-ai-base-url", &a.draftAIBaseURL, kitInputOpts{
 					placeholder: a.t("settings.ai_base_url_placeholder"),
 					label:       a.t("settings.ai_base_url_label"),
 					size:        btnSizeMd,
 					clearable:   true,
-				}).Changed() {
+					sig:         a.strSig(&a.draftAIBaseURL),
+				}).OnChange(func() {
 					a.aiConfigError = ""
 					a.aiConfigNotice = ""
-				}
+				})
 			})
 		},
 		// 行 2：API Key（支持密文掩码与明文切换）
 		func() {
-			ui.Column(c).FillWidth().Padding(14, 16).Gap(8).Children(func() {
-				ui.Column(c).Gap(1).FillWidth().Children(func() {
-					ui.Text(c, a.t("settings.ai_api_key_label")).FontSize(t.text.sm).FontWeight(500).TextColor(t.foreground)
-					ui.Text(c, a.t("settings.ai_api_key_hint")).FontSize(t.text.xs).TextColor(t.muted)
+			ui.Column().Style(s.Width(s.Fill), s.Padding(14, 16), s.Gap(8)).Children(func() {
+				ui.Column().Style(s.Gap(1), s.Width(s.Fill)).Children(func() {
+					ui.Text(a.t("settings.ai_api_key_label")).Style(s.FontSize(t.text.sm), s.FontWeight(500), s.TextColor(t.foreground))
+					ui.Text(a.t("settings.ai_api_key_hint")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted))
 				})
-				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Grow(1).Shrink(1).Children(func() {
-						if kitInput(c, "settings-ai-api-key", &a.draftAIAPIKey, kitInputOpts{
+				ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+					ui.Box().Style(s.Grow(1), s.Shrink(1)).Children(func() {
+						kitInput("settings-ai-api-key", &a.draftAIAPIKey, kitInputOpts{
 							placeholder: a.t("settings.ai_api_key_placeholder"),
 							label:       a.t("settings.ai_api_key_label"),
 							size:        btnSizeMd,
 							password:    !a.aiKeyVisible,
 							clearable:   true,
-						}).Changed() {
+							sig:         a.strSig(&a.draftAIAPIKey),
+						}).OnChange(func() {
 							a.aiConfigError = ""
 							a.aiConfigNotice = ""
-						}
+						})
 					})
 					eyeIco := icoEye
 					eyeTip := a.t("settings.ai_key_show")
@@ -268,171 +271,172 @@ func (a *App) renderAISettingsSection(c *ui.Context) {
 						eyeIco = icoEyeOff
 						eyeTip = a.t("settings.ai_key_hide")
 					}
-					if kitIconButton(c, "settings-ai-key-vis", eyeIco, eyeTip, btnOpts{variant: btnOutline, size: btnSizeMd}) {
+					kitIconButton("settings-ai-key-vis", eyeIco, eyeTip, btnOpts{variant: btnOutline, size: btnSizeMd}).OnClick(func() {
 						a.aiKeyVisible = !a.aiKeyVisible
-					}
+						a.markDirty()
+					})
 				})
 			})
 		},
 		// 行 3：模型（支持手动输入 + 获取列表后搜索点选）
 		func() {
-			ui.Column(c).FillWidth().Padding(14, 16).Gap(8).Children(func() {
-				ui.Column(c).Gap(1).FillWidth().Children(func() {
-					ui.Text(c, a.t("settings.ai_model_label")).FontSize(t.text.sm).FontWeight(500).TextColor(t.foreground)
-					ui.Text(c, a.t("settings.ai_model_hint")).FontSize(t.text.xs).TextColor(t.muted)
+			ui.Column().Style(s.Width(s.Fill), s.Padding(14, 16), s.Gap(8)).Children(func() {
+				ui.Column().Style(s.Gap(1), s.Width(s.Fill)).Children(func() {
+					ui.Text(a.t("settings.ai_model_label")).Style(s.FontSize(t.text.sm), s.FontWeight(500), s.TextColor(t.foreground))
+					ui.Text(a.t("settings.ai_model_hint")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted))
 				})
-				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Grow(1).Shrink(1).Children(func() {
-						if kitInput(c, "settings-ai-model", &a.draftAIModel, kitInputOpts{
+				ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+					ui.Box().Style(s.Grow(1), s.Shrink(1)).Children(func() {
+						kitInput("settings-ai-model", &a.draftAIModel, kitInputOpts{
 							placeholder: a.t("settings.ai_model_placeholder"),
 							label:       a.t("settings.ai_model_label"),
 							size:        btnSizeMd,
 							clearable:   true,
-						}).Changed() {
+							sig:         a.strSig(&a.draftAIModel),
+						}).OnChange(func() {
 							a.aiConfigError = ""
 							a.aiConfigNotice = ""
-						}
+						})
 					})
 					fetchLbl := a.t("settings.ai_fetch_models")
 					if a.aiModelsBusy {
 						fetchLbl = a.t("settings.ai_fetching_models")
 					}
-					if kitButton(c, "settings-ai-fetch-models", fetchLbl, btnOpts{
+					kitButton("settings-ai-fetch-models", fetchLbl, btnOpts{
 						variant:  btnOutline,
 						size:     btnSizeMd,
 						icon:     icoRefresh,
 						disabled: a.aiModelsBusy || strings.TrimSpace(a.draftAIBaseURL) == "",
-					}) {
+					}).OnClick(func() {
 						a.FetchAIModels()
-					}
+						a.markDirty()
+					})
 				})
 
 				// 拉取到模型列表后，提供带筛选的快捷下拉面板（同时保留上方自由手填能力）
 				if len(a.aiFetchedModels) > 0 {
-					a.renderAIModelPickerRow(c)
+					a.renderAIModelPickerRow()
 				}
 			})
 		},
 		// 行 4：反馈提示与测试/保存操作栏
 		func() {
-			ui.Column(c).FillWidth().Padding(12, 16).Gap(10).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(12, 16), s.Gap(10)).Children(func() {
 				if a.aiConfigError != "" {
-					kitInlineNotice(c, toneDanger, a.aiConfigError)
+					kitInlineNotice(toneDanger, a.aiConfigError)
 				}
 				if a.aiConfigNotice != "" {
-					kitInlineNotice(c, toneSuccess, a.aiConfigNotice)
+					kitInlineNotice(toneSuccess, a.aiConfigNotice)
 				}
-				ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Children(func() {
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						if kitButton(c, "settings-ai-revert", a.t("settings.revert"), btnOpts{
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(8)).Children(func() {
+					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+						kitButton("settings-ai-revert", a.t("settings.revert"), btnOpts{
 							variant:  btnGhost,
 							size:     btnSizeSm,
 							disabled: !aiDirty,
-						}) {
+						}).OnClick(func() {
 							a.draftAIBaseURL = a.cfg.AI.BaseURL
 							a.draftAIAPIKey = a.cfg.AI.APIKey
 							a.draftAIModel = a.cfg.AI.Model
 							a.aiConfigError = ""
 							a.aiConfigNotice = a.t("settings.ai_reverted")
-						}
+							a.markDirty()
+						})
 						testLbl := a.t("settings.ai_test_btn")
 						if a.aiTestBusy {
 							testLbl = a.t("settings.ai_testing")
 						}
-						if kitButton(c, "settings-ai-test", testLbl, btnOpts{
+						kitButton("settings-ai-test", testLbl, btnOpts{
 							variant:  btnOutline,
 							size:     btnSizeSm,
 							disabled: a.aiTestBusy || strings.TrimSpace(a.draftAIBaseURL) == "",
-						}) {
+						}).OnClick(func() {
 							a.TestAIConnection()
-						}
+							a.markDirty()
+						})
 					})
 
-					if kitButton(c, "settings-ai-save", a.t("settings.ai_save_btn"), btnOpts{
+					kitButton("settings-ai-save", a.t("settings.ai_save_btn"), btnOpts{
 						variant:  btnDefault,
 						size:     btnSizeSm,
 						disabled: !aiDirty,
-					}) {
+					}).OnClick(func() {
 						a.SaveAIConfig(a.draftAIBaseURL, a.draftAIAPIKey, a.draftAIModel)
-					}
+						a.markDirty()
+					})
 				})
 			})
 		},
 	)
 }
 
-func (a *App) renderAIModelPickerRow(c *ui.Context) {
-	t := themeOf(c)
+func (a *App) renderAIModelPickerRow() {
+	t := themeOf()
 	trigLbl := a.tf("settings.ai_model_select_label", "count", strconv.Itoa(len(a.aiFetchedModels)))
 
-	trig := ui.ButtonBase(c.Key("settings-ai-model-picker-trig")).Label(trigLbl).
-		FillWidth().Height(28).Padding(0, 10).Radius(t.radius.md).
-		Background(t.background).Border(strokeWidth, t.input).
-		Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).
-		Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
-	if trig.Hovered() {
-		trig.Background(t.hover)
-	}
+	trig := ui.ButtonBase().Key("settings-ai-model-picker-trig").Label(trigLbl).
+		Style(s.Width(s.Fill), s.Height(28), s.Padding(0, 10), s.Radius(t.radius.md), s.Background(t.background), s.Hover(s.Background(t.hover)), s.BorderWidth(strokeWidth), s.BorderColor(t.input), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(8), s.Cursor(s.CursorPointer), colorTransition(motionFast))
 	trig.Children(func() {
-		ui.Text(c, trigLbl).FontSize(t.text.xs).TextColor(t.subdued).FontFeatures("tnum").SingleLine().Grow(1).Shrink(1)
-		ui.Icon(c, icoChevronDown).Size(iconSm, iconSm).Shrink(0).TextColor(t.muted)
+		ui.Text(trigLbl).Style(s.FontSize(t.text.xs), s.TextColor(t.subdued), s.FontFeatures("tnum"), s.SingleLine(true), s.Grow(1), s.Shrink(1))
+		ui.Icon(icoChevronDown).Style(s.Width(iconSm), s.Height(iconSm), s.NoShrink(true), s.TextColor(t.muted))
 	})
-	if trig.Clicked() {
+	trig.OnClick(func() {
 		a.aiModelPopoverOpen = !a.aiModelPopoverOpen
-	}
+		a.markDirty()
+	})
 
-	ui.PopoverBase(c.Key("settings-ai-model-popover"), trig, &a.aiModelPopoverOpen, func(panel ui.Element) {
+	a.kitPopoverBase(trig, &a.aiModelPopoverOpen, ui.Placement{Side: ui.SideBottom, Align: s.Start, Offset: 4}, nil, func(panel ui.Element) {
 		panel.KeepFocus()
-		applyOverlaySurface(c, panel.AttachTo(trig, ui.AnchorBottomStart, ui.AnchorTopStart).
-			Margin(4, 0, 0, 0).Width(420).MaxHeight(320).Padding(6).Radius(t.radius.xl), shadowOverlay)
-		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			kitInput(c, "settings-ai-model-filter", &a.aiModelFilter, kitInputOpts{
+		applyOverlaySurface(panel.Style(s.Width(420), s.MaxHeight(320), s.Padding(6), s.Radius(t.radius.xl)), shadowOverlay)
+		filterSig := a.strSig(&a.aiModelFilter)
+		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+			kitInput("settings-ai-model-filter", &a.aiModelFilter, kitInputOpts{
 				placeholder: a.t("settings.ai_model_filter_placeholder"),
 				label:       a.t("settings.ai_model_filter_placeholder"),
 				size:        btnSizeSm,
 				tintBg:      true,
 				leading:     icoSearch,
 				clearable:   true,
+				sig:         filterSig,
 			})
-			kw := strings.ToLower(strings.TrimSpace(a.aiModelFilter))
-			ui.Scroll(c.Key("settings-ai-model-list-scroll")).MaxHeight(248).FillWidth().Children(func() {
-				ui.Column(c).FillWidth().Gap(2).Children(func() {
-					shown := 0
-					for i, m := range a.aiFetchedModels {
-						if kw != "" && !strings.Contains(strings.ToLower(m), kw) {
-							continue
-						}
-						shown++
-						isCur := strings.TrimSpace(a.draftAIModel) == m
-						row := ui.ButtonBase(c.Key(fmt.Sprintf("settings-ai-m-%d", i))).Label(m).
-							FillWidth().Height(28).Padding(0, 8).Radius(t.radius.md).
-							Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(6).
-							Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
-						if row.Hovered() {
-							row.Background(t.tint(1.25))
-						}
-						row.Children(func() {
-							fw := 400
-							if isCur {
-								fw = 600
+			ui.DynamicOn(filterSig.Get, func(rawFilter string) {
+				kw := strings.ToLower(strings.TrimSpace(rawFilter))
+				ui.ScrollView().Key("settings-ai-model-list-scroll").Style(s.MaxHeight(248), s.Width(s.Fill)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+						shown := 0
+						for i, m := range a.aiFetchedModels {
+							if kw != "" && !strings.Contains(strings.ToLower(m), kw) {
+								continue
 							}
-							ui.Text(c, m).FontSize(t.text.xs).FontWeight(fw).TextColor(t.foreground).SingleLine().Grow(1).Shrink(1)
-							if isCur {
-								ui.Icon(c, icoCheck).Size(iconXs, iconXs).Shrink(0).TextColor(t.primary)
-							}
-						})
-						if row.Clicked() {
-							a.draftAIModel = m
-							a.aiModelPopoverOpen = false
-							a.aiConfigError = ""
-							a.aiConfigNotice = ""
+							shown++
+							isCur := strings.TrimSpace(a.draftAIModel) == m
+							row := ui.ButtonBase().Key(fmt.Sprintf("settings-ai-m-%d", i)).Label(m).
+								Style(s.Width(s.Fill), s.Height(28), s.Padding(0, 8), s.Radius(t.radius.md), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(6), s.Cursor(s.CursorPointer), s.Hover(s.Background(t.tint(1.25))), colorTransition(motionFast))
+							row.Children(func() {
+								fw := 400
+								if isCur {
+									fw = 600
+								}
+								ui.Text(m).Style(s.FontSize(t.text.xs), s.FontWeight(s.Weight(fw)), s.TextColor(t.foreground), s.SingleLine(true), s.Grow(1), s.Shrink(1))
+								if isCur {
+									ui.Icon(icoCheck).Style(s.Width(iconXs), s.Height(iconXs), s.NoShrink(true), s.TextColor(t.primary))
+								}
+							})
+							row.OnClick(func() {
+								a.draftAIModel = m
+								a.aiModelPopoverOpen = false
+								a.aiConfigError = ""
+								a.aiConfigNotice = ""
+								a.markDirty()
+							})
 						}
-					}
-					if shown == 0 {
-						ui.Text(c, a.t("common.none")).FontSize(t.text.xs).TextColor(t.muted).Padding(12, 8).TextAlign(ui.Center).FillWidth()
-					}
+						if shown == 0 {
+							ui.Text(a.t("common.none")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.Padding(12, 8), s.TextAlign(s.Center), s.Width(s.Fill))
+						}
+					})
 				})
 			})
 		})
 	})
+
 }

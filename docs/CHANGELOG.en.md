@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [3.1.1] - 2026-12-08
+
+### Added
+- **Version Diff Excel Export**: Added "Excel Table (XLSX)" export across Version Diff categories (keeping CSV), with readable localized headers, display values, and auto-fitted column widths.
+- **Version Diff NGA BBCode Export**: Added "NGA BBCode (TXT)" export generating ready-to-post forum text with summary tables and auto-collapsed long lists.
+
+### Changed
+- **Auto-Reveal Exported Files**: Exporting files or folders now automatically reveals the output in your file manager and reuses an already open window for the same folder; toggleable under **Settings → Data Tools**.
+- **Windows Installer Improvements**: The installer and uninstaller now match your system language automatically; fresh installs default to `D:\Program Files\FFXIV Explorer` (falling back to `C:\Program Files\FFXIV Explorer`), while existing installs update in place.
+- **Smoother UI & Search Input**: Improved page responsiveness and partial redraws so typing in search boxes never interrupts IME input or loses focus.
+
 ## [3.1.0] - 2026-12-05
 
 ### Added

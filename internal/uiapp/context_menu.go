@@ -14,6 +14,7 @@ import (
 	"github.com/InfSein/xiv-explorer/internal/i18n"
 	"github.com/InfSein/xiv-explorer/internal/sqpack"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -81,17 +82,11 @@ func ensureContextMenuIcons() {
 	})
 }
 
-// contextMenuOpts 统一配置右键弹出菜单样式（无阴影、遵循 framed-sheet 边框与配色规范）。
-func contextMenuOpts(c *ui.Context) ui.PopoverMenuOptions {
-	t := themeOf(c)
-	return ui.PopoverMenuOptions{
-		Panel: func(panel ui.Element) {
-			panel.NoShadow().Background(t.raised).Border(hairline, t.border).Radius(t.radius.lg).Padding(4)
-		},
-		Item: func(item ui.Element) {
-			item.Padding(5, 10).Radius(t.radius.md)
-		},
-	}
+// applyContextMenuStyle 统一配置右键弹出菜单样式（无阴影、遵循 framed-sheet 边框与配色规范）。
+func applyContextMenuStyle(m *ui.Menu) {
+	t := themeOf()
+	m.Style(style.Shadow(style.BoxShadow{}), style.Background(t.raised), style.BorderWidth(hairline), style.BorderColor(t.border), style.Radius(t.radius.lg), style.Padding(4))
+	m.ItemStyle(style.Padding(5, 10), style.Radius(t.radius.md))
 }
 
 func garlandDomain(lang i18n.Lang) string {
@@ -511,9 +506,11 @@ func (a *App) lookupItemSummaryPtr(itemID int) *gamedata.ItemSummary {
 }
 
 // attachEntityContextMenu 将统一的列表项右键菜单绑定到指定 UI 元素上。
-func (a *App) attachEntityContextMenu(c *ui.Context, target ui.Element, buildSpec func() *entityContextMenuSpec) {
+func (a *App) attachEntityContextMenu(target ui.Element, buildSpec func() *entityContextMenuSpec) {
+	c := ui.Current()
 	ensureContextMenuIcons()
 	target.PopoverMenu(func(m *ui.Menu) {
+		applyContextMenuStyle(m)
 		spec := buildSpec()
 		if spec == nil {
 			return
@@ -528,9 +525,9 @@ func (a *App) attachEntityContextMenu(c *ui.Context, target ui.Element, buildSpe
 			copyPrimaryLbl = "ctxmenu.copy_name"
 		}
 		if primaryCopy != "" {
-			if m.Item(a.t(copyPrimaryLbl)).Icon(ctxMenuIcoCopy).Chosen() {
+			m.Item(a.t(copyPrimaryLbl)).Icon(ctxMenuIcoCopy).OnClick(func() {
 				c.WriteClipboard(primaryCopy)
-			}
+			})
 			hasSection = true
 		}
 
@@ -563,16 +560,16 @@ func (a *App) attachEntityContextMenu(c *ui.Context, target ui.Element, buildSpe
 			subCopies = append(subCopies, copyOpt{a.t(spec.extraCopyLabelKey), strings.TrimSpace(spec.extraCopyValue)})
 		}
 		if len(subCopies) == 1 && primaryCopy == "" {
-			if m.Item(subCopies[0].label).Icon(ctxMenuIcoCopy).Chosen() {
+			m.Item(subCopies[0].label).Icon(ctxMenuIcoCopy).OnClick(func() {
 				c.WriteClipboard(subCopies[0].value)
-			}
+			})
 			hasSection = true
 		} else if len(subCopies) > 0 {
 			m.Submenu(a.t("ctxmenu.copy_more"), func(sub *ui.Menu) {
 				for _, opt := range subCopies {
-					if sub.Item(opt.label).Chosen() {
+					sub.Item(opt.label).OnClick(func() {
 						c.WriteClipboard(opt.value)
-					}
+					})
 				}
 			})
 			hasSection = true
@@ -584,9 +581,9 @@ func (a *App) attachEntityContextMenu(c *ui.Context, target ui.Element, buildSpe
 			if lblKey == "" {
 				lblKey = "ctxmenu.copy_icon_image"
 			}
-			if m.Item(a.t(lblKey)).Icon(ctxMenuIcoImage).Chosen() {
+			m.Item(a.t(lblKey)).Icon(ctxMenuIcoImage).OnClick(func() {
 				a.copyIconImageToClipboard(spec.copyImageIconID, spec.copyImageVariant, spec.copyImageHR1)
-			}
+			})
 			hasSection = true
 		}
 
@@ -595,9 +592,9 @@ func (a *App) attachEntityContextMenu(c *ui.Context, target ui.Element, buildSpe
 			if hasSection {
 				m.Separator()
 			}
-			if m.Item(a.t("ctxmenu.export_file")).Icon(ctxMenuIcoDownload).Chosen() {
+			m.Item(a.t("ctxmenu.export_file")).Icon(ctxMenuIcoDownload).OnClick(func() {
 				a.exportSingleIconPNG(spec.copyImageIconID, spec.copyImageVariant, spec.copyImageHR1)
-			}
+			})
 			hasSection = true
 		}
 
@@ -613,9 +610,9 @@ func (a *App) attachEntityContextMenu(c *ui.Context, target ui.Element, buildSpe
 				favLabel = a.t("ctxmenu.favorite_remove")
 				favIcon = ctxMenuIcoStarOn
 			}
-			if m.Item(favLabel).Icon(favIcon).Chosen() {
+			m.Item(favLabel).Icon(favIcon).OnClick(func() {
 				a.toggleFavorite(spec.favoriteKind, spec.favoriteID)
-			}
+			})
 			hasSection = true
 		}
 
@@ -629,27 +626,27 @@ func (a *App) attachEntityContextMenu(c *ui.Context, target ui.Element, buildSpe
 				targetRef := config.RecordRef{Kind: recKind, ID: me.ID}
 				for _, pl := range a.records.Playlists {
 					inPl := slices.Contains(pl.Tracks, targetRef)
-					if sub.Item(pl.Name).Checked(inPl).Chosen() {
+					sub.Item(pl.Name).Checked(inPl).OnClick(func() {
 						a.toggleTrackInPlaylist(pl.ID, recKind, me.ID)
-					}
+					})
 				}
 				if len(a.records.Playlists) > 0 {
 					sub.Separator()
 				}
-				if sub.Item(a.t("ctxmenu.new_playlist_and_add")).Chosen() {
+				sub.Item(a.t("ctxmenu.new_playlist_and_add")).OnClick(func() {
 					if created := a.createPlaylist(a.defaultNewPlaylistName()); created != nil {
 						a.toggleTrackInPlaylist(created.ID, recKind, me.ID)
 					}
-				}
+				})
 			}).Icon(ctxMenuIcoPlaylist)
 
 			m.Submenu(a.t("ctxmenu.export_file"), func(sub *ui.Menu) {
-				if sub.Item(a.t("music.export_ogg")).Chosen() {
+				sub.Item(a.t("music.export_ogg")).OnClick(func() {
 					a.exportMusicEntryAudio(me, true)
-				}
-				if sub.Item(a.t("music.export_scd")).Chosen() {
+				})
+				sub.Item(a.t("music.export_scd")).OnClick(func() {
 					a.exportMusicEntryAudio(me, false)
-				}
+				})
 			}).Icon(ctxMenuIcoDownload)
 			hasSection = true
 		}
@@ -660,14 +657,14 @@ func (a *App) attachEntityContextMenu(c *ui.Context, target ui.Element, buildSpe
 				m.Separator()
 			}
 			first := spec.links[0]
-			if m.Item(a.t(first.labelKey)).Icon(ctxMenuIcoOpen).Chosen() {
-				a.openExternalURL(c, first.url)
-			}
+			m.Item(a.t(first.labelKey)).Icon(ctxMenuIcoOpen).OnClick(func() {
+				a.openExternalURL(first.url)
+			})
 			rest := spec.links[1:]
 			if len(rest) == 1 {
-				if m.Item(a.t(rest[0].labelKey)).Icon(ctxMenuIcoGlobe).Chosen() {
-					a.openExternalURL(c, rest[0].url)
-				}
+				m.Item(a.t(rest[0].labelKey)).Icon(ctxMenuIcoGlobe).OnClick(func() {
+					a.openExternalURL(rest[0].url)
+				})
 			} else if len(rest) > 1 {
 				m.Submenu(a.t("ctxmenu.open_in_more"), func(sub *ui.Menu) {
 					prevGroup := rest[0].group
@@ -676,14 +673,14 @@ func (a *App) attachEntityContextMenu(c *ui.Context, target ui.Element, buildSpe
 							sub.Separator()
 						}
 						prevGroup = lk.group
-						if sub.Item(a.t(lk.labelKey)).Chosen() {
-							a.openExternalURL(c, lk.url)
-						}
+						sub.Item(a.t(lk.labelKey)).OnClick(func() {
+							a.openExternalURL(lk.url)
+						})
 					}
 				}).Icon(ctxMenuIcoGlobe)
 			}
 		}
-	}, contextMenuOpts(c))
+	})
 }
 
 func (a *App) buildItemContextSpec(item gamedata.ItemSummary) *entityContextMenuSpec {
@@ -710,8 +707,8 @@ func (a *App) buildItemContextSpec(item gamedata.ItemSummary) *entityContextMenu
 	}
 }
 
-func (a *App) attachItemContextMenu(c *ui.Context, target ui.Element, item gamedata.ItemSummary) {
-	a.attachEntityContextMenu(c, target, func() *entityContextMenuSpec {
+func (a *App) attachItemContextMenu(target ui.Element, item gamedata.ItemSummary) {
+	a.attachEntityContextMenu(target, func() *entityContextMenuSpec {
 		return a.buildItemContextSpec(item)
 	})
 }
@@ -736,8 +733,8 @@ func (a *App) buildQuestContextSpec(q gamedata.QuestEntry) *entityContextMenuSpe
 	}
 }
 
-func (a *App) attachQuestContextMenu(c *ui.Context, target ui.Element, q gamedata.QuestEntry) {
-	a.attachEntityContextMenu(c, target, func() *entityContextMenuSpec {
+func (a *App) attachQuestContextMenu(target ui.Element, q gamedata.QuestEntry) {
+	a.attachEntityContextMenu(target, func() *entityContextMenuSpec {
 		return a.buildQuestContextSpec(q)
 	})
 }
@@ -758,8 +755,8 @@ func (a *App) buildLeveContextSpec(lv gamedata.LeveEntry) *entityContextMenuSpec
 	}
 }
 
-func (a *App) attachLeveContextMenu(c *ui.Context, target ui.Element, lv gamedata.LeveEntry) {
-	a.attachEntityContextMenu(c, target, func() *entityContextMenuSpec {
+func (a *App) attachLeveContextMenu(target ui.Element, lv gamedata.LeveEntry) {
+	a.attachEntityContextMenu(target, func() *entityContextMenuSpec {
 		return a.buildLeveContextSpec(lv)
 	})
 }
@@ -783,8 +780,8 @@ func (a *App) buildAchievementContextSpec(ach gamedata.AchievementEntry, allowFa
 	return spec
 }
 
-func (a *App) attachAchievementContextMenu(c *ui.Context, target ui.Element, ach gamedata.AchievementEntry, allowFavorite bool) {
-	a.attachEntityContextMenu(c, target, func() *entityContextMenuSpec {
+func (a *App) attachAchievementContextMenu(target ui.Element, ach gamedata.AchievementEntry, allowFavorite bool) {
+	a.attachEntityContextMenu(target, func() *entityContextMenuSpec {
 		return a.buildAchievementContextSpec(ach, allowFavorite)
 	})
 }
@@ -805,8 +802,8 @@ func (a *App) buildDutyContextSpec(d gamedata.DutyEntry) *entityContextMenuSpec 
 	}
 }
 
-func (a *App) attachDutyContextMenu(c *ui.Context, target ui.Element, d gamedata.DutyEntry) {
-	a.attachEntityContextMenu(c, target, func() *entityContextMenuSpec {
+func (a *App) attachDutyContextMenu(target ui.Element, d gamedata.DutyEntry) {
+	a.attachEntityContextMenu(target, func() *entityContextMenuSpec {
 		return a.buildDutyContextSpec(d)
 	})
 }
@@ -828,8 +825,8 @@ func (a *App) buildMountContextSpec(m gamedata.MountEntry) *entityContextMenuSpe
 	}
 }
 
-func (a *App) attachMountContextMenu(c *ui.Context, target ui.Element, m gamedata.MountEntry) {
-	a.attachEntityContextMenu(c, target, func() *entityContextMenuSpec {
+func (a *App) attachMountContextMenu(target ui.Element, m gamedata.MountEntry) {
+	a.attachEntityContextMenu(target, func() *entityContextMenuSpec {
 		return a.buildMountContextSpec(m)
 	})
 }
@@ -851,8 +848,8 @@ func (a *App) buildCompanionContextSpec(comp gamedata.CompanionEntry) *entityCon
 	}
 }
 
-func (a *App) attachCompanionContextMenu(c *ui.Context, target ui.Element, comp gamedata.CompanionEntry) {
-	a.attachEntityContextMenu(c, target, func() *entityContextMenuSpec {
+func (a *App) attachCompanionContextMenu(target ui.Element, comp gamedata.CompanionEntry) {
+	a.attachEntityContextMenu(target, func() *entityContextMenuSpec {
 		return a.buildCompanionContextSpec(comp)
 	})
 }
@@ -874,8 +871,8 @@ func (a *App) buildTripleTriadContextSpec(card gamedata.TripleTriadCardEntry) *e
 	}
 }
 
-func (a *App) attachTripleTriadContextMenu(c *ui.Context, target ui.Element, card gamedata.TripleTriadCardEntry) {
-	a.attachEntityContextMenu(c, target, func() *entityContextMenuSpec {
+func (a *App) attachTripleTriadContextMenu(target ui.Element, card gamedata.TripleTriadCardEntry) {
+	a.attachEntityContextMenu(target, func() *entityContextMenuSpec {
 		return a.buildTripleTriadContextSpec(card)
 	})
 }
@@ -900,8 +897,8 @@ func (a *App) buildActionContextSpec(act gamedata.JobActionEntry) *entityContext
 	}
 }
 
-func (a *App) attachActionContextMenu(c *ui.Context, target ui.Element, act gamedata.JobActionEntry) {
-	a.attachEntityContextMenu(c, target, func() *entityContextMenuSpec {
+func (a *App) attachActionContextMenu(target ui.Element, act gamedata.JobActionEntry) {
+	a.attachEntityContextMenu(target, func() *entityContextMenuSpec {
 		return a.buildActionContextSpec(act)
 	})
 }
@@ -924,8 +921,8 @@ func (a *App) buildTraitContextSpec(tr gamedata.JobTraitEntry) *entityContextMen
 	}
 }
 
-func (a *App) attachTraitContextMenu(c *ui.Context, target ui.Element, tr gamedata.JobTraitEntry) {
-	a.attachEntityContextMenu(c, target, func() *entityContextMenuSpec {
+func (a *App) attachTraitContextMenu(target ui.Element, tr gamedata.JobTraitEntry) {
+	a.attachEntityContextMenu(target, func() *entityContextMenuSpec {
 		return a.buildTraitContextSpec(tr)
 	})
 }
@@ -961,14 +958,14 @@ func (a *App) buildMusicContextSpec(m gamedata.MusicEntry) *entityContextMenuSpe
 	}
 }
 
-func (a *App) attachMusicContextMenu(c *ui.Context, target ui.Element, m gamedata.MusicEntry) {
-	a.attachEntityContextMenu(c, target, func() *entityContextMenuSpec {
+func (a *App) attachMusicContextMenu(target ui.Element, m gamedata.MusicEntry) {
+	a.attachEntityContextMenu(target, func() *entityContextMenuSpec {
 		return a.buildMusicContextSpec(m)
 	})
 }
 
-func (a *App) attachIconContextMenu(c *ui.Context, target ui.Element, ic gamedata.IconEntry) {
-	a.attachEntityContextMenu(c, target, func() *entityContextMenuSpec {
+func (a *App) attachIconContextMenu(target ui.Element, ic gamedata.IconEntry) {
+	a.attachEntityContextMenu(target, func() *entityContextMenuSpec {
 		path := sqpack.IconResourcePath(ic.ID, ic.DefaultVariant, ic.DefaultHR1)
 		return &entityContextMenuSpec{
 			primaryName:       ic.Code,
@@ -1040,8 +1037,8 @@ func (a *App) buildRecordContextSpec(kind config.RecordKind, id int) *entityCont
 	return nil
 }
 
-func (a *App) attachRecordContextMenu(c *ui.Context, target ui.Element, kind config.RecordKind, id int) {
-	a.attachEntityContextMenu(c, target, func() *entityContextMenuSpec {
+func (a *App) attachRecordContextMenu(target ui.Element, kind config.RecordKind, id int) {
+	a.attachEntityContextMenu(target, func() *entityContextMenuSpec {
 		return a.buildRecordContextSpec(kind, id)
 	})
 }
@@ -1077,8 +1074,8 @@ func globalHitToRecordKind(hit gamedata.GlobalSearchHit) config.RecordKind {
 }
 
 // attachDiffEntryContextMenu 为版本对比列表行绑定右键菜单（优先从当前客户端反查完整多语言信息，已移除条目则基于对比快照构建）。
-func (a *App) attachDiffEntryContextMenu(c *ui.Context, target ui.Element, entry backup.DiffItemEntry) {
-	a.attachEntityContextMenu(c, target, func() *entityContextMenuSpec {
+func (a *App) attachDiffEntryContextMenu(target ui.Element, entry backup.DiffItemEntry) {
+	a.attachEntityContextMenu(target, func() *entityContextMenuSpec {
 		allowFav := entry.ChangeType != "removed"
 		if allowFav {
 			kind := diffEntityToRecordKind(entry)

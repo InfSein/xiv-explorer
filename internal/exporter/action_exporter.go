@@ -51,6 +51,9 @@ type ActionExportOptions struct {
 	OutputPath          string
 	MaxSliceBytes       int
 	TargetPageHeightDIP int
+	// RunOnUI 可选回调：将依赖 MyGo 单线程反应式引擎的无头光栅化步骤同步投递到 UI 主线程执行，
+	// 避免后台导出协程与主窗口渲染并发访问全局反应式状态。返回 false 表示任务已取消。
+	RunOnUI func(ctx context.Context, fn func()) bool
 }
 
 // ActionExportProgress 汇报职业技能表导出任务的实时进度与结果摘要。
@@ -637,7 +640,7 @@ func (s *ActionService) runExport(ctx context.Context, opts ActionExportOptions,
 
 	// 精简图标图导出直接写单张 PNG
 	if opts.Format == ActionExportCompactImage {
-		compactRes, cErr := s.renderActionCompactImageWithProgress(ctx, doc, nil, onUpdate)
+		compactRes, cErr := s.renderActionCompactImageWithProgress(ctx, doc, nil, opts.RunOnUI, onUpdate)
 		if cErr != nil {
 			if errors.Is(cErr, context.Canceled) || ctx.Err() != nil {
 				s.cancelProgress(onUpdate)
@@ -707,7 +710,7 @@ func (s *ActionService) runExport(ctx context.Context, opts ActionExportOptions,
 	compactSize := 0
 	xlsxSize := 0
 	if opts.Format == ActionExportBoth {
-		compactRes, cErr := s.renderActionCompactImageWithProgress(ctx, doc, iconMap, nil)
+		compactRes, cErr := s.renderActionCompactImageWithProgress(ctx, doc, iconMap, opts.RunOnUI, nil)
 		if cErr != nil {
 			if errors.Is(cErr, context.Canceled) || ctx.Err() != nil {
 				s.cancelProgress(onUpdate)

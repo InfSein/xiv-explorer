@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/InfSein/xiv-explorer/internal/gamedata"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -235,6 +236,7 @@ func (a *App) ensureTextSearchReady() {
 				TotalPages: 1,
 				IndexStats: a.service.CombinedTextIndexStats(),
 			}
+			a.markContentDirty()
 		}
 		return
 	}
@@ -250,6 +252,9 @@ func (a *App) ensureTextSearchReady() {
 // 新关键词检索在有窗口时后台执行并自动取消陈旧查询，保障连续打字零掉帧。
 func (a *App) runTextSearch(pagingOnly bool) {
 	if a.service == nil || a.textSearchIdxBusy {
+		if a.textSearchIdxBusy {
+			a.markTickDirty()
+		}
 		return
 	}
 	stats := a.service.CombinedTextIndexStats()
@@ -273,7 +278,7 @@ func (a *App) runTextSearch(pagingOnly bool) {
 		a.textSearchBusy = false
 		a.textSearchPage = 1
 		a.textSearchPageStr = "1"
-		a.textSearchScroll.Y = 0
+		resetScroll(a.textSearchScroll)
 		clear(a.textSearchExpanded)
 		a.textSearchRes = gamedata.TextSearchResponse{
 			LangCode:   lang,
@@ -284,6 +289,7 @@ func (a *App) runTextSearch(pagingOnly bool) {
 			TotalPages: 1,
 			IndexStats: stats,
 		}
+		a.markContentDirty()
 		return
 	}
 
@@ -312,8 +318,9 @@ func (a *App) runTextSearch(pagingOnly bool) {
 			a.textSearchRes = res
 			a.textSearchPage = res.Page
 			a.textSearchPageStr = strconv.Itoa(res.Page)
-			a.textSearchScroll.Y = 0
+			resetScroll(a.textSearchScroll)
 		}
+		a.markContentDirty()
 		return
 	}
 
@@ -323,7 +330,7 @@ func (a *App) runTextSearch(pagingOnly bool) {
 
 	go func() {
 		res, err := svc.SearchTexts(ctx, query)
-		a.win.Update(func() {
+		a.dispatchUI(func() {
 			cancel()
 			if a.textSearchRunSeq != seq {
 				return
@@ -336,7 +343,7 @@ func (a *App) runTextSearch(pagingOnly bool) {
 			a.textSearchRes = res
 			a.textSearchPage = res.Page
 			a.textSearchPageStr = strconv.Itoa(res.Page)
-			a.textSearchScroll.Y = 0
+			resetScroll(a.textSearchScroll)
 		})
 	}()
 }
@@ -414,8 +421,8 @@ func (a *App) textSearchJumpTooltip(kind string) string {
 	}
 }
 
-func (a *App) renderTextSearchView(c *ui.Context) {
-	t := themeOf(c)
+func (a *App) renderTextSearchView() {
+	t := themeOf()
 	pending := a.isTextIndexPending()
 	var idxStats gamedata.TextIndexStats
 	if a.service != nil && !pending {
@@ -423,29 +430,29 @@ func (a *App) renderTextSearchView(c *ui.Context) {
 	}
 	parsed := gamedata.ParseTextSearchQuery(a.textSearchQ)
 
-	kitPanel(c, a.panelRadius(c)).Fill().Children(func() {
+	kitPanel(a.panelRadius()).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		// 1. 页头、主搜索框、匹配模式指示与范围/表筛选控制区
-		ui.Column(c).FillWidth().Padding(12, 16, 10, 16).Gap(8).
-			BorderWidth(0, 0, hairline, 0).BorderColor(t.border).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Padding(12, 16, 10, 16), s.Gap(8), s.BorderColor(t.border), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
 			// 第一行：标题 + 索引概览 + 右侧重置/每页条数
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Wrap().Gap(8).Children(func() {
-				ui.Row(c).Gap(10).AlignItems(ui.Baseline).Children(func() {
-					ui.Text(c, a.t("text_search.title")).FontSize(t.text.base).FontWeight(600).TextColor(t.foreground).SingleLine()
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Wrap(true), s.Gap(8)).Children(func() {
+				ui.Row().Style(s.Gap(10), s.Align(s.Baseline)).Children(func() {
+					ui.Text(a.t("text_search.title")).Style(s.FontSize(t.text.base), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true))
 					if pending {
-						ui.Text(c, a.t("text_search.loading_badge")).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
+						ui.Text(a.t("text_search.loading_badge")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
 					} else if idxStats.TotalTexts > 0 {
-						numText(c, a.tf("text_search.summary_ready",
+						numText(a.tf("text_search.summary_ready",
 							"texts", formatInt(idxStats.TotalTexts),
 							"sheets", formatInt(idxStats.TotalSheets),
-						)).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
+						)).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
 					}
 				})
 
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+				ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
 					if a.hasTextSearchFilter() {
-						if kitButton(c, "ts-reset", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}) {
+						kitButton("ts-reset", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
 							a.resetTextSearchFilters()
-						}
+							a.markDirty()
+						})
 					}
 
 					psOpts := make([]selectOption[int], 0, len(textSearchPageSizeChoices))
@@ -455,19 +462,20 @@ func (a *App) renderTextSearchView(c *ui.Context) {
 							label: a.tf("text_search.page_size_opt", "size", strconv.Itoa(sz)),
 						})
 					}
-					if kitSelect(c, "ts-pagesize-select", &a.textSearchPageSize, psOpts, 102, 118, true) {
+					kitSelect("ts-pagesize-select", &a.textSearchPageSize, psOpts, 102, 118, true, func() {
 						a.textSearchPage = 1
 						a.textSearchPageStr = "1"
 						a.runTextSearch(true)
-					}
+						a.markDirty()
+					})
 				})
 			})
 
 			// 第二行：宽敞检索输入框 + 实时匹配模式胶囊（模糊 / 精确）+ 耗时与命中数
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Wrap().Gap(8).Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(260).Children(func() {
-					ui.Box(c).Grow(1).Shrink(1).MinWidth(220).MaxWidth(560).Children(func() {
-						inp := kitInput(c, "ts-page-search", &a.textSearchQ, kitInputOpts{
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Wrap(true), s.Gap(8)).Children(func() {
+				ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Grow(1), s.Shrink(1), s.MinWidth(260)).Children(func() {
+					ui.Box().Style(s.Grow(1), s.Shrink(1), s.MinWidth(220), s.MaxWidth(560)).Children(func() {
+						inp := kitInput("ts-page-search", &a.textSearchQ, kitInputOpts{
 							placeholder: a.t("text_search.placeholder"),
 							label:       a.t("text_search.label"),
 							size:        btnSizeSm,
@@ -475,36 +483,40 @@ func (a *App) renderTextSearchView(c *ui.Context) {
 							leading:     icoSearch,
 							shortcut:    shortcutLabel("F"),
 							clearable:   true,
+							sig:         a.strSig(&a.textSearchQ),
 						})
+						a.rx.pageSearchInputEl = inp
 						if a.focusPageSearch {
-							inp.Focus()
+							inp.AutoFocus()
 							a.focusPageSearch = false
 						}
-						if inp.Changed() || inp.Submitted() {
+						triggerSearch := func() {
 							a.textSearchPage = 1
 							a.textSearchPageStr = "1"
 							clear(a.textSearchExpanded)
 							a.runTextSearch(false)
+							a.markContentDirty()
 						}
+						inp.OnChange(triggerSearch).OnSubmit(triggerSearch)
 					})
 				})
 
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 					if a.textSearchBusy {
-						ui.Spinner(c).FontSize(iconSm).TextColor(t.primary)
+						ui.Spinner().Style(s.FontSize(iconSm), s.TextColor(t.primary))
 					}
 					if !parsed.Empty && idxStats.TotalTexts > 0 && !pending {
 						msStr := formatElapsedMs(a.textSearchRes.ElapsedMs)
-						numText(c, a.tf("text_search.result_stats",
+						numText(a.tf("text_search.result_stats",
 							"count", formatInt(a.textSearchRes.Total),
 							"ms", msStr,
-						)).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
+						)).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
 					}
 				})
 			})
 
 			// 第三行：数据范围分段切换 + 动态数据表下钻筛选
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Wrap().Gap(8).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Wrap(true), s.Gap(8)).Children(func() {
 				curScopeIdx := 0
 				for i, sc := range textSearchScopeModes {
 					if sc == a.textSearchScope {
@@ -512,24 +524,26 @@ func (a *App) renderTextSearchView(c *ui.Context) {
 						break
 					}
 				}
-				if nextIdx, chg := kitSegmentedTabs(c, "ts-scope", curScopeIdx, a.textSearchScopeLabels()); chg {
+				kitSegmentedTabs("ts-scope", curScopeIdx, a.textSearchScopeLabels(), func(nextIdx int) {
 					a.textSearchScope = textSearchScopeModes[nextIdx]
 					a.textSearchSheet = ""
 					a.textSearchPage = 1
 					a.textSearchPageStr = "1"
 					clear(a.textSearchExpanded)
 					a.runTextSearch(false)
-				}
+					a.markDirty()
+				})
 
 				// 若有结果表分布或已锁定某张表，提供快捷下拉按表过滤
 				if len(a.textSearchRes.TopSheets) > 0 || a.textSearchSheet != "" {
 					sheetOpts := a.buildTextSearchSheetOptions()
-					if kitSelect(c, "ts-sheet-select", &a.textSearchSheet, sheetOpts, 200, 280, true) {
+					kitSelect("ts-sheet-select", &a.textSearchSheet, sheetOpts, 200, 280, true, func() {
 						a.textSearchPage = 1
 						a.textSearchPageStr = "1"
 						clear(a.textSearchExpanded)
 						a.runTextSearch(false)
-					}
+						a.markDirty()
+					})
 				}
 			})
 		})
@@ -537,29 +551,33 @@ func (a *App) renderTextSearchView(c *ui.Context) {
 		// 2. 主内容区：索引构建态 / 失败态 / 引导态 / 空结果 / 匹配列表
 		switch {
 		case pending:
-			a.renderTextSearchIndexingState(c)
+			ui.DynamicOn(a.rx.tickRev.Get, func(uint64) {
+				a.renderTextSearchIndexingState()
+			})
 		case a.textSearchIdxErr != "":
-			kitEmpty(c, icoAlertCircle, a.t("text_search.title"), a.textSearchIdxErr, func() {
-				if kitButton(c, "ts-idx-retry", a.t("text_search.retry"), btnOpts{variant: btnOutline, size: btnSizeSm, icon: icoRefresh}) {
+			kitEmpty(icoAlertCircle, a.t("text_search.title"), a.textSearchIdxErr, func() {
+				kitButton("ts-idx-retry", a.t("text_search.retry"), btnOpts{variant: btnOutline, size: btnSizeSm, icon: icoRefresh}).OnClick(func() {
 					a.textSearchIdxErr = ""
 					a.ensureTextSearchReady()
-				}
+					a.markDirty()
+				})
 			})
 		case parsed.Empty:
-			kitEmpty(c, icoTextSearch, a.t("text_search.empty_prompt_title"), a.t("text_search.empty_prompt_desc"), nil)
+			kitEmpty(icoTextSearch, a.t("text_search.empty_prompt_title"), a.t("text_search.empty_prompt_desc"), nil)
 		case len(a.textSearchRes.Items) == 0 && !a.textSearchBusy:
-			kitEmpty(c, icoSearch, a.t("text_search.empty_no_result_title"), a.t("text_search.empty_no_result_desc"), func() {
-				if kitButton(c, "ts-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
+			kitEmpty(icoSearch, a.t("text_search.empty_no_result_title"), a.t("text_search.empty_no_result_desc"), func() {
+				kitButton("ts-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
 					a.resetTextSearchFilters()
-				}
+					a.markDirty()
+				})
 			})
 		default:
 			showCompare := hasAnyHitTranslation(a.textSearchRes.Items)
 			showActions := hasAnyHitJump(a.textSearchRes.Items)
-			a.renderTextSearchTableHeader(c, showCompare, showActions)
-			a.renderTextSearchRows(c, showCompare, showActions)
+			a.renderTextSearchTableHeader(showCompare, showActions)
+			a.renderTextSearchRows(showCompare, showActions)
 			a.renderWidePaginationBar(
-				c,
+
 				"ts-pg",
 				a.textSearchRes.Page,
 				a.textSearchRes.TotalPages,
@@ -597,8 +615,8 @@ func (a *App) buildTextSearchSheetOptions() []selectOption[string] {
 	return opts
 }
 
-func (a *App) renderTextSearchIndexingState(c *ui.Context) {
-	t := themeOf(c)
+func (a *App) renderTextSearchIndexingState() {
+	t := themeOf()
 	prog := a.currentTextSearchProgress()
 	langFrac := 0.0
 	msg := ""
@@ -631,16 +649,16 @@ func (a *App) renderTextSearchIndexingState(c *ui.Context) {
 		pct = 1
 	}
 
-	ui.Column(c).Grow(1).FillWidth().Center().Padding(32, 24).Gap(12).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Spinner(c).FontSize(iconMd).TextColor(t.primary)
-			ui.Text(c, a.t("text_search.indexing_title")).FontSize(t.text.sm).FontWeight(600).TextColor(t.foreground)
+	ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Padding(32, 24), s.Gap(12)).Children(func() {
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Spinner().Style(s.FontSize(iconMd), s.TextColor(t.primary))
+			ui.Text(a.t("text_search.indexing_title")).Style(s.FontSize(t.text.sm), s.FontWeight(600), s.TextColor(t.foreground))
 		})
-		ui.Box(c).Width(360).Children(func() {
-			kitProgressBar(c, float32(pct*100))
+		ui.Box().Style(s.Width(360)).Children(func() {
+			kitProgressBar(float32(pct * 100))
 		})
-		numText(c, msg).FontSize(t.text.xs).TextColor(t.subdued).TextAlign(ui.Center)
-		ui.Text(c, a.t("text_search.indexing_hint")).FontSize(t.text.xs).TextColor(t.muted).TextAlign(ui.Center).MaxWidth(440)
+		numText(msg).Style(s.FontSize(t.text.xs), s.TextColor(t.subdued), s.TextAlign(s.Center))
+		ui.Text(a.t("text_search.indexing_hint")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.TextAlign(s.Center), s.MaxWidth(440))
 	})
 }
 
@@ -662,61 +680,52 @@ func hasAnyHitJump(items []gamedata.TextSearchHit) bool {
 	return false
 }
 
-func (a *App) renderTextSearchTableHeader(c *ui.Context, showCompare, showActions bool) {
-	t := themeOf(c)
-	ui.Row(c).FillWidth().Padding(8, 16).Background(t.card).
-		BorderWidth(0, 0, hairline, 0).BorderColor(t.border).Gap(12).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, a.t("text_search.col_source")).FontSize(t.text.xs).FontWeight(500).TextColor(t.muted).Width(textColSourceW).Shrink(0)
-		ui.Text(c, a.t("text_search.col_content")).FontSize(t.text.xs).FontWeight(500).TextColor(t.muted).Grow(1.15).Shrink(1).MinWidth(textColContentMn)
+func (a *App) renderTextSearchTableHeader(showCompare, showActions bool) {
+	t := themeOf()
+	ui.Row().Style(s.Width(s.Fill), s.Padding(8, 16), s.Background(t.card), s.BorderColor(t.border), s.Gap(12), s.Align(s.Center), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
+		ui.Text(a.t("text_search.col_source")).Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(t.muted), s.Width(textColSourceW), s.NoShrink(true))
+		ui.Text(a.t("text_search.col_content")).Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(t.muted), s.Grow(1.15), s.Shrink(1), s.MinWidth(textColContentMn))
 		if showCompare {
-			ui.Text(c, a.t("text_search.col_compare")).FontSize(t.text.xs).FontWeight(500).TextColor(t.muted).Grow(1).Shrink(1).MinWidth(textColCompareMn)
+			ui.Text(a.t("text_search.col_compare")).Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(t.muted), s.Grow(1), s.Shrink(1), s.MinWidth(textColCompareMn))
 		}
 		if showActions {
-			ui.Text(c, a.t("text_search.col_actions")).FontSize(t.text.xs).FontWeight(500).TextColor(t.muted).Width(textColActionsW).Shrink(0).TextAlign(ui.End)
+			ui.Text(a.t("text_search.col_actions")).Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(t.muted), s.Width(textColActionsW), s.NoShrink(true), s.TextAlign(s.End))
 		}
 	})
 }
 
-func (a *App) renderTextSearchRows(c *ui.Context, showCompare, showActions bool) {
-	t := themeOf(c)
+func (a *App) renderTextSearchRows(showCompare, showActions bool) {
+	t := themeOf()
 	primaryLang := a.textSearchRes.LangCode
-	ui.Scroll(c.Key("ts-table-scroll")).TrackScroll(&a.textSearchScroll).Grow(1).Shrink(1).Children(func() {
-		ui.Column(c).FillWidth().Selectable().Children(func() {
+	ui.ScrollView().Key("ts-table-scroll").TrackScroll(a.textSearchScroll).Style(s.Grow(1), s.Shrink(1)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill)).Selectable().Children(func() {
 			for i, hit := range a.textSearchRes.Items {
 				if i > 0 {
-					kitSeparator(c, false).Margin(0, 16)
+					kitSeparator(false).Style(s.Margin(0, 16))
 				}
-				row := ui.Row(c.Key(fmt.Sprintf("ts-row-%d", hit.DocID))).FillWidth().Padding(10, 16).Gap(12).
-					AlignItems(ui.Start).Transition(colorTransition(motionFast))
-				if row.Hovered() {
-					row.Background(t.tint(0.85))
-				}
+				row := ui.Row().Key(fmt.Sprintf("ts-row-%d", hit.DocID)).Style(s.Width(s.Fill), s.Padding(10, 16), s.Gap(12), s.Align(s.Start), s.Hover(s.Background(t.tint(0.85))), colorTransition(motionFast))
 				row.Children(func() {
 					// 1. 来源表 / 行号 / 列名（点击表名可快速按该表过滤）
-					ui.Column(c).Width(textColSourceW).Shrink(0).Gap(3).Children(func() {
-						shBtn := ui.ButtonBase(c.Key(fmt.Sprintf("ts-sh-%d", hit.DocID))).
-							Label(a.tf("text_search.filter_by_sheet_tip", "sheet", hit.SheetName)).
-							FillWidth().Padding(0).Justify(ui.Start).AlignItems(ui.Center).
-							Cursor(ui.CursorPointer)
-						kitTooltip(c, shBtn, a.tf("text_search.filter_by_sheet_tip", "sheet", hit.SheetName))
+					ui.Column().Style(s.Width(textColSourceW), s.NoShrink(true), s.Gap(3)).Children(func() {
+						shBtn := ui.ButtonBase().Key(fmt.Sprintf("ts-sh-%d", hit.DocID)).
+							Label(a.tf("text_search.filter_by_sheet_tip", "sheet", hit.SheetName)).Group().
+							Style(s.Width(s.Fill), s.Padding(0), s.Justify(s.Start), s.Align(s.Center), s.Cursor(s.CursorPointer))
+						kitTooltip(shBtn, a.tf("text_search.filter_by_sheet_tip", "sheet", hit.SheetName))
 						shBtn.Children(func() {
-							col := t.foreground
-							if shBtn.Hovered() {
-								col = t.primary
-							}
-							ui.Text(c, hit.SheetName).FontSize(t.text.xs).FontWeight(600).TextColor(col).SingleLine().Grow(1).Shrink(1)
+							ui.Text(hit.SheetName).Style(s.FontSize(t.text.xs), s.FontWeight(600), s.TextColor(t.foreground), s.GroupHover(s.TextColor(t.primary)), s.SingleLine(true), s.Grow(1), s.Shrink(1))
 						})
-						if shBtn.Clicked() {
+						shBtn.OnClick(func() {
 							a.textSearchSheet = hit.SheetName
 							a.textSearchPage = 1
 							a.textSearchPageStr = "1"
 							a.runTextSearch(false)
-						}
+							a.markDirty()
+						})
 
-						ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
-							numText(c, gamedata.FormatTextRowKey(hit.RowID, hit.SubRowID)).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+						ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
+							numText(gamedata.FormatTextRowKey(hit.RowID, hit.SubRowID)).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true))
 							if hit.ColName != "" {
-								drawPill(c, hit.ColName, pillOutline)
+								drawPill(hit.ColName, pillOutline)
 							}
 						})
 					})
@@ -732,49 +741,50 @@ func (a *App) renderTextSearchRows(c *ui.Context, showCompare, showActions bool)
 							}
 						}
 					}
-					ui.Column(c).Grow(1.15).Shrink(1).MinWidth(textColContentMn).Gap(4).Children(func() {
+					ui.Column().Style(s.Grow(1.15), s.Shrink(1), s.MinWidth(textColContentMn), s.Gap(4)).Children(func() {
 						dispText, dispSpans, truncated := sliceTextSnippet(hit.Text, hit.MatchSpans, textSnippetLimit, expanded)
 						if hit.LangCode != "" && primaryLang != "" && hit.LangCode != primaryLang {
 							// 主语言无该条目时，标注当前展示的回退语言徽章
-							ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Start).Children(func() {
-								ui.Box(c).Padding(2, 0, 0, 0).Shrink(0).Children(func() {
-									drawPill(c, gamedata.TextLangBadge(hit.LangCode), pillNeutral)
+							ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Start)).Children(func() {
+								ui.Box().Style(s.Padding(2, 0, 0, 0), s.NoShrink(true)).Children(func() {
+									drawPill(gamedata.TextLangBadge(hit.LangCode), pillNeutral)
 								})
-								ui.Box(c).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-									renderHighlightedSearchText(c, dispText, dispSpans, t)
+								ui.Box().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
+									renderHighlightedSearchText(dispText, dispSpans, t)
 								})
 							})
 						} else {
-							renderHighlightedSearchText(c, dispText, dispSpans, t)
+							renderHighlightedSearchText(dispText, dispSpans, t)
 						}
 						if truncated || anyTransTrunc || expanded {
 							lbl := a.t("text_search.expand_text")
 							if expanded {
 								lbl = a.t("text_search.collapse_text")
 							}
-							ui.Row(c).Justify(ui.Start).Children(func() {
-								if kitButton(c, fmt.Sprintf("ts-exp-%d", hit.DocID), lbl, btnOpts{variant: btnGhost, size: btnSizeXs}) {
+							ui.Row().Style(s.Justify(s.Start)).Children(func() {
+								kitButton(fmt.Sprintf("ts-exp-%d", hit.DocID), lbl, btnOpts{variant: btnGhost, size: btnSizeXs}).OnClick(func() {
 									a.textSearchExpanded[hit.DocID] = !expanded
-								}
+									a.markDirty()
+								})
 							})
 						}
 					})
 
 					// 3. 多语言对照列（仅在当前页存在对照数据时展示，清晰并排呈现 JA / EN / ZH 译文并高亮命中词）
 					if showCompare {
-						ui.Column(c).Grow(1).Shrink(1).MinWidth(textColCompareMn).Gap(5).Children(func() {
+						ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(textColCompareMn), s.Gap(5)).Children(func() {
 							if len(hit.Translations) == 0 {
-								ui.Text(c, emptyPlaceholder).FontSize(t.text.xs).TextColor(t.idle)
+								ui.Text(emptyPlaceholder).Style(s.FontSize(t.text.xs), s.TextColor(t.idle))
 								return
 							}
 							for _, tr := range hit.Translations {
 								dispTr, dispTrSpans, _ := sliceTextSnippet(tr.Text, tr.MatchSpans, textTransSnipLim, expanded)
-								ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Start).Children(func() {
-									ui.Box(c).Padding(1, 0, 0, 0).Shrink(0).Children(func() {
-										drawPill(c, tr.Badge, pillNeutral)
+								ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Start)).Children(func() {
+									ui.Box().Style(s.Padding(1, 0, 0, 0), s.NoShrink(true)).Children(func() {
+										drawPill(tr.Badge, pillNeutral)
 									})
-									ui.Box(c).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-										renderHighlightedTranslationText(c, dispTr, dispTrSpans, t)
+									ui.Box().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
+										renderHighlightedTranslationText(dispTr, dispTrSpans, t)
 									})
 								})
 							}
@@ -783,12 +793,13 @@ func (a *App) renderTextSearchRows(c *ui.Context, showCompare, showActions bool)
 
 					// 4. 操作列：若关联内置实体则显示直跳详情按钮
 					if showActions {
-						ui.Row(c).Width(textColActionsW).Shrink(0).Justify(ui.End).AlignItems(ui.Center).Gap(4).Children(func() {
+						ui.Row().Style(s.Width(textColActionsW), s.NoShrink(true), s.Justify(s.End), s.Align(s.Center), s.Gap(4)).Children(func() {
 							if hit.JumpKind != "" && hit.JumpID > 0 {
 								jumpTip := a.textSearchJumpTooltip(hit.JumpKind)
-								if kitIconButton(c, fmt.Sprintf("ts-jump-%d", hit.DocID), icoExternalLink, jumpTip, btnOpts{variant: btnGhost, size: btnSizeSm}) {
+								kitIconButton(fmt.Sprintf("ts-jump-%d", hit.DocID), icoExternalLink, jumpTip, btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
 									a.inspectTextSearchHit(hit)
-								}
+									a.markDirty()
+								})
 							}
 						})
 					}
@@ -861,18 +872,18 @@ func sliceTextSnippet(text string, spans []gamedata.TextMatchSpan, maxRunes int,
 }
 
 // renderHighlightedSearchText 将命中的字符区间以语义高亮样式渲染为可框选富文本。
-func renderHighlightedSearchText(c *ui.Context, text string, spans []gamedata.TextMatchSpan, t uiTokens) {
-	renderHighlightedTextStyled(c, text, spans, t.text.sm, t.foreground, t)
+func renderHighlightedSearchText(text string, spans []gamedata.TextMatchSpan, t uiTokens) {
+	renderHighlightedTextStyled(text, spans, t.text.sm, t.foreground, t)
 }
 
 // renderHighlightedTranslationText 渲染多语言对照列译文，若该语言译文直接命中搜索词则同步高亮。
-func renderHighlightedTranslationText(c *ui.Context, text string, spans []gamedata.TextMatchSpan, t uiTokens) {
-	renderHighlightedTextStyled(c, text, spans, t.text.xs, t.subdued, t)
+func renderHighlightedTranslationText(text string, spans []gamedata.TextMatchSpan, t uiTokens) {
+	renderHighlightedTextStyled(text, spans, t.text.xs, t.subdued, t)
 }
 
-func renderHighlightedTextStyled(c *ui.Context, text string, spans []gamedata.TextMatchSpan, fontSize float32, baseColor ui.Color, t uiTokens) {
+func renderHighlightedTextStyled(text string, spans []gamedata.TextMatchSpan, fontSize float32, baseColor s.Color, t uiTokens) {
 	if len(spans) == 0 {
-		ui.Text(c, text).FontSize(fontSize).LineHeight(lineProse).TextColor(baseColor).Selectable().FillWidth()
+		ui.Text(text).Style(s.FontSize(fontSize), s.LineHeight(lineProse), s.TextColor(baseColor), s.Width(s.Fill)).Selectable()
 		return
 	}
 
@@ -886,11 +897,11 @@ func renderHighlightedTextStyled(c *ui.Context, text string, spans []gamedata.Te
 			uiSpans = append(uiSpans, ui.Span{Text: text[cursor:sp.Start]})
 		}
 		uiSpans = append(uiSpans, ui.Span{
-			Text:       text[sp.Start:sp.End],
-			Weight:     600,
-			Color:      t.infoText,
-			Background: t.accentSoft,
-			Radius:     t.radius.xs,
+			Text: text[sp.Start:sp.End],
+			Style: s.Of(s.FontWeight(600),
+				s.TextColor(t.infoText),
+				s.Background(t.accentSoft),
+				s.Radius(t.radius.xs)),
 		})
 		cursor = sp.End
 	}
@@ -898,11 +909,10 @@ func renderHighlightedTextStyled(c *ui.Context, text string, spans []gamedata.Te
 		uiSpans = append(uiSpans, ui.Span{Text: text[cursor:]})
 	}
 	if len(uiSpans) == 0 {
-		ui.Text(c, text).FontSize(fontSize).LineHeight(lineProse).TextColor(baseColor).Selectable().FillWidth()
+		ui.Text(text).Style(s.FontSize(fontSize), s.LineHeight(lineProse), s.TextColor(baseColor), s.Width(s.Fill)).Selectable()
 		return
 	}
-	ui.RichText(c, uiSpans...).FontSize(fontSize).FontWeight(400).TextColor(baseColor).
-		LineHeight(lineProse).Selectable().FillWidth()
+	ui.Spans(uiSpans).Style(s.FontSize(fontSize), s.FontWeight(400), s.TextColor(baseColor), s.LineHeight(lineProse), s.Width(s.Fill)).Selectable()
 }
 
 func formatElapsedMs(ms float64) string {

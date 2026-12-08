@@ -10,13 +10,14 @@ import (
 	"time"
 
 	"github.com/InfSein/xiv-explorer/internal/i18n"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // oklchColor 对应 OKLCH 感知均匀色彩空间，用于构建微冷石板中性色与语义色阶。
 type oklchColor struct{ l, c, h float32 }
 
-func (o oklchColor) color() ui.Color { return ui.Oklch(o.l, o.c, o.h) }
+func (o oklchColor) color() style.Color { return style.Oklch(o.l, o.c, o.h) }
 
 func midOKLCH(a, b oklchColor) oklchColor {
 	h := (a.h + b.h) / 2
@@ -151,57 +152,57 @@ type uiTokens struct {
 	lang i18n.Lang
 	font string
 
-	window       ui.Color // 窗口底层/外框色
-	sidebar      ui.Color // 侧栏与弹窗底部条底色
-	background   ui.Color // 主内容面板画布底色
-	card         ui.Color // 面板内柔和次级区块底色
-	raised       ui.Color // 弹窗与下拉浮层底色
-	foreground   ui.Color // 主文字色
-	subdued      ui.Color // 次级正文色
-	muted        ui.Color // 辅助信息色（确保 WCAG AA ≥ 4.5:1）
-	idle         ui.Color // 禁用文字与弱占位符色
-	border       ui.Color // 1px 细分割线与面板边框
-	input        ui.Color // 控件边界色
-	ring         ui.Color // 焦点环颜色
-	primary      ui.Color // 主操作色（以太靛蓝）
-	primaryText  ui.Color // 主操作前景色
-	accentSoft   ui.Color // 主色极浅底色（用于轻量激活态）
-	accentBorder ui.Color // 主色柔和描边
-	hover        ui.Color // 实底悬停色
-	hoverTint    ui.Color // 半透明叠加悬停基色
-	segTrack     ui.Color // 分段控件 recessed 轨道底色
-	segActive    ui.Color // 分段控件激活滑块底色（浅色白底、深色抬升石板底）
-	scrim        ui.Color // 模态遮罩底色
+	window       style.Color // 窗口底层/外框色
+	sidebar      style.Color // 侧栏与弹窗底部条底色
+	background   style.Color // 主内容面板画布底色
+	card         style.Color // 面板内柔和次级区块底色
+	raised       style.Color // 弹窗与下拉浮层底色
+	foreground   style.Color // 主文字色
+	subdued      style.Color // 次级正文色
+	muted        style.Color // 辅助信息色（确保 WCAG AA ≥ 4.5:1）
+	idle         style.Color // 禁用文字与弱占位符色
+	border       style.Color // 1px 细分割线与面板边框
+	input        style.Color // 控件边界色
+	ring         style.Color // 焦点环颜色
+	primary      style.Color // 主操作色（以太靛蓝）
+	primaryText  style.Color // 主操作前景色
+	accentSoft   style.Color // 主色极浅底色（用于轻量激活态）
+	accentBorder style.Color // 主色柔和描边
+	hover        style.Color // 实底悬停色
+	hoverTint    style.Color // 半透明叠加悬停基色
+	segTrack     style.Color // 分段控件 recessed 轨道底色
+	segActive    style.Color // 分段控件激活滑块底色（浅色白底、深色抬升石板底）
+	scrim        style.Color // 模态遮罩底色
 
-	success       ui.Color
-	successBg     ui.Color
-	successBorder ui.Color
-	successText   ui.Color
+	success       style.Color
+	successBg     style.Color
+	successBorder style.Color
+	successText   style.Color
 
-	infoBg     ui.Color
-	infoBorder ui.Color
-	infoText   ui.Color
+	infoBg     style.Color
+	infoBorder style.Color
+	infoText   style.Color
 
-	warningBg     ui.Color
-	warningBorder ui.Color
-	warningText   ui.Color
-	attention     ui.Color
+	warningBg     style.Color
+	warningBorder style.Color
+	warningText   style.Color
+	attention     style.Color
 
-	danger       ui.Color
-	dangerBg     ui.Color
-	dangerBorder ui.Color
-	dangerText   ui.Color
+	danger       style.Color
+	dangerBg     style.Color
+	dangerBorder style.Color
+	dangerText   style.Color
 
-	insBg   ui.Color
-	insText ui.Color
-	delBg   ui.Color
-	delText ui.Color
+	insBg   style.Color
+	insText style.Color
+	delBg   style.Color
+	delText style.Color
 
 	radius radiusScale
 	text   textScale
 }
 
-func (t uiTokens) shadowInk() ui.Color {
+func (t uiTokens) shadowInk() style.Color {
 	if t.dark {
 		return pBlack.color()
 	}
@@ -209,7 +210,7 @@ func (t uiTokens) shadowInk() ui.Color {
 }
 
 // tint 返回与表面融合的 n 级微冷灰叠加色（1=悬停，1.75=选中，2.25=选中悬停）。
-func (t uiTokens) tint(n float32) ui.Color {
+func (t uiTokens) tint(n float32) style.Color {
 	return t.hoverTint.Alpha(n)
 }
 
@@ -348,15 +349,15 @@ func fontStackForLang(lang i18n.Lang) string {
 }
 
 // applyAppTheme 根据用户配置与系统深浅色状态，为当前帧注入默认中文界面主题令牌。
-func applyAppTheme(c *ui.Context, mode string) uiTokens {
-	return applyAppThemeWithLang(c, mode, i18n.LangZH)
+func applyAppTheme(mode string) uiTokens {
+	return applyAppThemeWithLang(mode, i18n.LangZH)
 }
 
-// applyAppThemeWithLang 根据深浅色模式与当前界面语言为当前帧注入主题令牌与字体栈。
-func applyAppThemeWithLang(c *ui.Context, mode string, lang i18n.Lang) uiTokens {
+// buildAppThemeWithLang 根据用户主题模式、系统暗色状态与界面语言构造（并缓存）配套的 MyGo 主题与色彩令牌。
+func buildAppThemeWithLang(systemDark bool, mode string, lang i18n.Lang) (*ui.Theme, uiTokens) {
 	ensureDefaultFonts()
 	lang = i18n.NormalizeLang(string(lang))
-	dark := c.Theme().Dark
+	dark := systemDark
 	switch mode {
 	case "light":
 		dark = false
@@ -409,13 +410,19 @@ func applyAppThemeWithLang(c *ui.Context, mode string, lang i18n.Lang) uiTokens 
 	}
 	themeMu.Unlock()
 
-	c.SetTheme(th)
-	c.Root().LineHeight(lineUI)
+	return th, t
+}
+
+// applyAppThemeWithLang 兼容辅助函数：读取当前上下文系统主题并返回对应色彩令牌。
+func applyAppThemeWithLang(mode string, lang i18n.Lang) uiTokens {
+	c := ui.Current()
+	dark := ui.Untrack(func() bool { return c.Theme().Dark })
+	_, t := buildAppThemeWithLang(dark, mode, lang)
 	return t
 }
 
 // studioColors 返回 3D 模型影棚画布与悬浮标签的明暗色彩令牌。
-func studioColors(dark bool) (bg, pillBg, pillFg ui.Color) {
+func studioColors(dark bool) (bg, pillBg, pillFg style.Color) {
 	if dark {
 		return pSlate900.color(), pSlate950.color().Alpha(0.78), pSlate200.color()
 	}
@@ -423,16 +430,17 @@ func studioColors(dark bool) (bg, pillBg, pillFg ui.Color) {
 }
 
 // themePreviewColors 返回设置页主题预览缩略图的色彩组合。
-func themePreviewColors(dark bool) (winBg, panelBg, lineCol, lineSub ui.Color) {
+func themePreviewColors(dark bool) (winBg, panelBg, lineCol, lineSub style.Color) {
 	if dark {
 		return pSlate800.color(), pSlate950.color(), pSlate700.color(), pSlate800.color()
 	}
 	return pSlate100.color(), pWhite.color(), pSlate300.color(), pSlate200.color()
 }
 
-// themeOf 获取当前帧生效的语义色彩令牌。
-func themeOf(c *ui.Context) uiTokens {
-	th := c.Theme()
+// themeOf 获取当前生效的语义色彩令牌（通过 ui.Untrack 避免在视图构建期触发未追踪信号警告）。
+func themeOf() uiTokens {
+	c := ui.Current()
+	th := ui.Untrack(func() *ui.Theme { return c.Theme() })
 	themeMu.Lock()
 	t, ok := tokByTheme[th]
 	themeMu.Unlock()
@@ -457,22 +465,29 @@ var (
 	shadowDialog  = elevation{{18, 40, -10, 0.20}, {4, 12, -4, 0.08}}
 )
 
-func applyOverlaySurface(c *ui.Context, e ui.Element, s elevation) ui.Element {
-	t := themeOf(c)
-	e.Background(t.raised)
+func applyOverlaySurface(e ui.Element, elev elevation) ui.Element {
+	t := themeOf()
 	if t.dark {
-		e.Border(hairline, t.border)
-		return e
+		return e.Style(style.Background(t.raised), style.BorderWidth(hairline), style.BorderColor(t.border))
 	}
 	ink := t.shadowInk()
-	for _, l := range s {
-		e.Shadow(0, l.y, l.blur, l.spread, ink.Alpha(l.alpha))
+	shadows := make([]style.BoxShadow, 0, len(elev))
+	for _, l := range elev {
+		shadows = append(shadows, style.BoxShadow{
+			Y:      l.y,
+			Blur:   l.blur,
+			Spread: l.spread,
+			Color:  ink.Alpha(l.alpha),
+		})
 	}
-	return e
+	return e.Style(style.Background(t.raised), style.Shadow(shadows))
 }
 
-func colorTransition(d time.Duration) ui.ElementTransition {
-	return ui.ElementTransition{Colors: true, Duration: d}
+func colorTransition(d time.Duration) style.Attr {
+	return ui.Animate(&ui.Transition{
+		Animation: ui.Animation{Duration: d, Ease: ui.EaseOut},
+		Colors:    true,
+	})
 }
 
 // shortcutLabel 返回匹配当前操作系统的快捷键文案（macOS 显示 ⌘，其他平台显示 Ctrl+）。
@@ -488,13 +503,13 @@ func shortcutLabel(key string) string {
 // ---------------------------------------------------------------------------
 
 // numText 绘制强制启用等宽数字（tnum）的文本节点。
-func numText(c *ui.Context, s string) ui.Element {
-	return ui.Text(c, s).FontFeatures("tnum")
+func numText(s string) ui.Element {
+	return ui.Text(s).Style(style.FontFeatures("tnum"))
 }
 
 // numTextf 绘制带格式化的等宽数字文本节点。
-func numTextf(c *ui.Context, format string, args ...any) ui.Element {
-	return ui.Textf(c, format, args...).FontFeatures("tnum")
+func numTextf(format string, args ...any) ui.Element {
+	return ui.Textf(format, args...).Style(style.FontFeatures("tnum"))
 }
 
 // formatInt 将整数格式化为带千位分隔符的字符串（如 51,225）。
@@ -570,9 +585,9 @@ func formatQuotedQuery(lang i18n.Lang, q string) string {
 // ---------------------------------------------------------------------------
 
 // kitPanel 绘制主工作台画布面板（仅以清晰 1px hairline 界定边界，无多余卡片阴影）。
-func kitPanel(c *ui.Context, radius float32) ui.Element {
-	t := themeOf(c)
-	return ui.Column(c).Radius(radius).Clip().Background(t.background).Border(hairline, t.border)
+func kitPanel(radius float32) ui.Element {
+	t := themeOf()
+	return ui.Column().Style(style.Radius(radius), style.Overflow(style.Clip), style.Background(t.background), style.BorderWidth(hairline), style.BorderColor(t.border))
 }
 
 type surfaceTone uint8
@@ -591,46 +606,57 @@ const (
 func applyTone(e ui.Element, t uiTokens, tone surfaceTone, edged bool) ui.Element {
 	switch tone {
 	case toneCard:
-		e.Background(t.card)
 		if edged {
-			e.Border(hairline, t.border)
+			return e.Style(style.Background(t.card), style.BorderWidth(hairline), style.BorderColor(t.border))
 		}
+		return e.Style(style.Background(t.card))
 	case toneTint:
-		e.Background(t.tint(1))
+		return e.Style(style.Background(t.tint(1)))
 	case toneOutline:
-		e.Background(t.background).Border(hairline, t.border)
+		return e.Style(style.Background(t.background), style.BorderWidth(hairline), style.BorderColor(t.border))
 	case toneRaised:
-		e.Background(t.background)
+		return e.Style(style.Background(t.background))
 	case toneSuccess:
-		e.Background(t.successBg).Border(hairline, t.successBorder).TextColor(t.successText)
+		return e.Style(style.Background(t.successBg), style.BorderWidth(hairline), style.BorderColor(t.successBorder), style.TextColor(t.successText))
 	case toneInfo:
-		e.Background(t.infoBg).Border(hairline, t.infoBorder).TextColor(t.infoText)
+		return e.Style(style.Background(t.infoBg), style.BorderWidth(hairline), style.BorderColor(t.infoBorder), style.TextColor(t.infoText))
 	case toneWarning:
-		e.Background(t.warningBg).Border(hairline, t.warningBorder).TextColor(t.warningText)
+		return e.Style(style.Background(t.warningBg), style.BorderWidth(hairline), style.BorderColor(t.warningBorder), style.TextColor(t.warningText))
 	case toneDanger:
-		e.Background(t.dangerBg).Border(hairline, t.dangerBorder).TextColor(t.dangerText)
+		return e.Style(style.Background(t.dangerBg), style.BorderWidth(hairline), style.BorderColor(t.dangerBorder), style.TextColor(t.dangerText))
 	}
 	return e
 }
 
-func kitCard(c *ui.Context, e ui.Element, tone surfaceTone) ui.Element {
-	t := themeOf(c)
-	return applyTone(e.Radius(t.radius.xl), t, tone, true)
+func kitCard(e ui.Element, tone surfaceTone) ui.Element {
+	t := themeOf()
+	return applyTone(e.Style(style.Radius(t.radius.xl)), t, tone, true)
 }
 
-func kitBlock(c *ui.Context, e ui.Element, tone surfaceTone) ui.Element {
-	t := themeOf(c)
-	return applyTone(e.Radius(t.radius.lg), t, tone, false)
+func kitBlock(e ui.Element, tone surfaceTone) ui.Element {
+	t := themeOf()
+	return applyTone(e.Style(style.Radius(t.radius.lg)), t, tone, false)
 }
 
 // kitSeparator 绘制 1 物理像素水平或垂直细分割线。
-func kitSeparator(c *ui.Context, vertical bool) ui.Element {
-	t := themeOf(c)
-	b := ui.Box(c).BorderColor(t.border)
+func kitSeparator(vertical bool) ui.Element {
+	t := themeOf()
 	if vertical {
-		return b.Size(strokeWidth, 16).Shrink(0).BorderWidth(0, 0, 0, hairline)
+		return ui.Box().Style(
+			style.BorderColor(t.border),
+			style.Width(strokeWidth),
+			style.Height(16),
+			style.NoShrink(true),
+			style.BorderWidth(0, 0, 0, hairline),
+		)
 	}
-	return b.Height(strokeWidth).Shrink(0).AlignSelf(ui.Stretch).BorderWidth(hairline, 0, 0, 0)
+	return ui.Box().Style(
+		style.BorderColor(t.border),
+		style.Height(strokeWidth),
+		style.NoShrink(true),
+		style.AlignSelf(style.Stretch),
+		style.BorderWidth(hairline, 0, 0, 0),
+	)
 }
 
 type pillKind uint8
@@ -645,51 +671,50 @@ const (
 )
 
 // drawPill 绘制克制紧凑的语义状态徽章（仅用于需要视觉突出的状态或稀有限制标记）。
-func drawPill(c *ui.Context, text string, kind pillKind) {
-	t := themeOf(c)
-	row := ui.Row(c).Height(19).Padding(0, 6).Radius(t.radius.sm).AlignItems(ui.Center)
+func drawPill(text string, kind pillKind) {
+	t := themeOf()
+	row := ui.Row().Style(style.Height(19), style.Padding(0, 6), style.Radius(t.radius.sm), style.Align(style.Center))
 	fg := t.subdued
 	switch kind {
 	case pillOutline:
-		row.Border(hairline, t.border)
+		row.Style(style.BorderWidth(hairline), style.BorderColor(t.border))
 		fg = t.muted
 	case pillPositive:
-		row.Background(t.successBg)
+		row.Style(style.Background(t.successBg))
 		fg = t.successText
 	case pillAccent:
-		row.Background(t.infoBg)
+		row.Style(style.Background(t.infoBg))
 		fg = t.infoText
 	case pillWarning:
-		row.Background(t.warningBg)
+		row.Style(style.Background(t.warningBg))
 		fg = t.warningText
 	case pillNegative:
-		row.Background(t.dangerBg)
+		row.Style(style.Background(t.dangerBg))
 		fg = t.dangerText
 	default:
-		row.Background(t.tint(1))
+		row.Style(style.Background(t.tint(1)))
 		fg = t.subdued
 	}
 	row.Children(func() {
-		ui.Text(c, text).FontSize(t.text.micro).FontWeight(500).LineHeight(lineTight).TextColor(fg).FontFeatures("tnum").SingleLine()
+		ui.Text(text).Style(style.FontSize(t.text.micro), style.FontWeight(500), style.LineHeight(lineTight), style.TextColor(fg), style.FontFeatures("tnum"), style.SingleLine(true))
 	})
 }
 
 // drawStatusDot 绘制 6×6 状态圆点。
-func drawStatusDot(c *ui.Context, col ui.Color) {
-	t := themeOf(c)
-	ui.Box(c).Size(6, 6).Shrink(0).Radius(t.radius.full).Background(col)
+func drawStatusDot(col style.Color) {
+	t := themeOf()
+	ui.Box().Style(style.Width(6), style.Height(6), style.NoShrink(true), style.Radius(t.radius.full), style.Background(col))
 }
 
 // drawDetailSection 绘制详情页无套娃扁平分节（顶部分割线 + 清晰节标题 + 直接铺展的内容区）。
-func drawDetailSection(c *ui.Context, title string, meta string, trailing func(), body func()) {
-	t := themeOf(c)
-	ui.Column(c).FillWidth().Padding(18, 0, 0, 0).Gap(10).
-		BorderWidth(hairline, 0, 0, 0).BorderColor(t.border).Children(func() {
-		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Baseline).Gap(10).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Baseline).Grow(1).Shrink(1).Children(func() {
-				ui.Text(c, title).FontSize(t.text.base).FontWeight(600).TextColor(t.foreground).SingleLine()
+func drawDetailSection(title string, meta string, trailing func(), body func()) {
+	t := themeOf()
+	ui.Column().Style(style.Width(style.Fill), style.Padding(18, 0, 0, 0), style.Gap(10), style.BorderColor(t.border), style.BorderWidth(hairline, 0, 0, 0)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween), style.Align(style.Baseline), style.Gap(10)).Children(func() {
+			ui.Row().Style(style.Gap(8), style.Align(style.Baseline), style.Grow(1), style.Shrink(1)).Children(func() {
+				ui.Text(title).Style(style.FontSize(t.text.base), style.FontWeight(600), style.TextColor(t.foreground), style.SingleLine(true))
 				if meta != "" {
-					numText(c, meta).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
+					numText(meta).Style(style.FontSize(t.text.xs), style.TextColor(t.muted), style.SingleLine(true))
 				}
 			})
 			if trailing != nil {
@@ -702,39 +727,42 @@ func drawDetailSection(c *ui.Context, title string, meta string, trailing func()
 
 // drawCollapsibleDetailSection 绘制带点击展开/收起标题栏的详情页分节。
 func drawCollapsibleDetailSection(
-	c *ui.Context,
 	key any,
 	title string,
 	meta string,
 	open *bool,
 	collapsedHint string,
 	expandedHint string,
+	onToggle func(),
 	body func(),
 ) {
-	t := themeOf(c)
-	ui.Column(c).FillWidth().Padding(14, 0, 0, 0).Gap(10).
-		BorderWidth(hairline, 0, 0, 0).BorderColor(t.border).Children(func() {
-		trig := ui.ButtonBase(c.Key(key)).Label(title).
-			FillWidth().Padding(6, 10).Radius(t.radius.lg).
-			Justify(ui.SpaceBetween).AlignItems(ui.Center).
-			Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
+	t := themeOf()
+	ui.Column().Style(style.Width(style.Fill), style.Padding(14, 0, 0, 0), style.Gap(10), style.BorderColor(t.border), style.BorderWidth(hairline, 0, 0, 0)).Children(func() {
+		bgAttr := style.Of(style.Background(t.tint(0.6)), style.Hover(style.Background(t.tint(1.25))))
 		if *open {
-			trig.Background(t.card)
-		} else if trig.Hovered() {
-			trig.Background(t.tint(1.25))
-		} else {
-			trig.Background(t.tint(0.6))
+			bgAttr = style.Background(t.card)
 		}
+		trig := ui.ButtonBase().Key(key).Label(title).
+			Style(
+				style.Width(style.Fill),
+				style.Padding(6, 10),
+				style.Radius(t.radius.lg),
+				style.Justify(style.SpaceBetween),
+				style.Align(style.Center),
+				style.Cursor(style.CursorPointer),
+				bgAttr,
+				colorTransition(motionFast),
+			)
 		trig.Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Grow(1).Shrink(1).Children(func() {
+			ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Grow(1), style.Shrink(1)).Children(func() {
 				ico := icoChevronRight
 				if *open {
 					ico = icoChevronDown
 				}
-				ui.Icon(c, ico).Size(iconSm, iconSm).Shrink(0).TextColor(t.muted)
-				ui.Text(c, title).FontSize(t.text.base).FontWeight(600).TextColor(t.foreground).SingleLine()
+				ui.Icon(ico).Style(style.Width(iconSm), style.Height(iconSm), style.NoShrink(true), style.TextColor(t.muted))
+				ui.Text(title).Style(style.FontSize(t.text.base), style.FontWeight(600), style.TextColor(t.foreground), style.SingleLine(true))
 				if meta != "" {
-					numText(c, meta).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
+					numText(meta).Style(style.FontSize(t.text.xs), style.TextColor(t.muted), style.SingleLine(true))
 				}
 			})
 			hint := collapsedHint
@@ -742,12 +770,15 @@ func drawCollapsibleDetailSection(
 				hint = expandedHint
 			}
 			if hint != "" {
-				ui.Text(c, hint).FontSize(t.text.micro).TextColor(t.muted).SingleLine().Shrink(0)
+				ui.Text(hint).Style(style.FontSize(t.text.micro), style.TextColor(t.muted), style.SingleLine(true), style.NoShrink(true))
 			}
 		})
-		if trig.Clicked() {
+		trig.OnClick(func() {
 			*open = !*open
-		}
+			if onToggle != nil {
+				onToggle()
+			}
+		})
 
 		if *open && body != nil {
 			body()
@@ -783,8 +814,8 @@ type btnOpts struct {
 	trailingIcon *ui.SVG
 }
 
-func kitButton(c *ui.Context, key any, label string, o btnOpts) bool {
-	t := themeOf(c)
+func kitButton(key any, label string, o btnOpts) ui.Element {
+	t := themeOf()
 	var h, padX, fs, icoSize float32
 	switch o.size {
 	case btnSizeXs:
@@ -799,102 +830,107 @@ func kitButton(c *ui.Context, key any, label string, o btnOpts) bool {
 		rad = t.radius.md
 	}
 
-	b := ui.ButtonBase(c.Key(key)).Label(label).Height(h).PaddingX(padX).Radius(rad).
-		Gap(6).Justify(ui.Center).AlignItems(ui.Center).
-		FontSize(fs).FontWeight(500).
-		Disabled(o.disabled).DimDisabled(false).
-		Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
+	b := ui.ButtonBase().Key(key).Label(label).Disabled(o.disabled).DimDisabled(false).Group().Style(
+		style.Height(h),
+		style.Padding(0, padX, 0, padX),
+		style.Radius(rad),
+		style.Gap(6),
+		style.Justify(style.Center),
+		style.Align(style.Center),
+		style.FontSize(fs),
+		style.FontWeight(500),
+		style.Cursor(style.CursorPointer),
+		colorTransition(motionFast),
+	)
 	if o.fillWidth {
-		b.FillWidth()
+		b.Style(style.Width(style.Fill))
 	}
 
-	hover := b.Hovered() && !o.disabled
-	pressed := hover && b.Pressed()
-
-	fg := t.foreground
+	var variantAttr style.Attr
 	switch o.variant {
 	case btnDefault:
-		bg := t.primary
-		fg = t.primaryText
-		if pressed {
-			bg = t.primary.Mix(t.foreground, 0.16)
-		} else if hover {
-			bg = t.primary.Mix(t.foreground, 0.08)
-		}
 		if o.disabled {
-			bg = t.primary.Alpha(0.40)
-			fg = t.primaryText.Alpha(0.75)
+			variantAttr = style.Of(style.Background(t.primary.Alpha(0.40)), style.TextColor(t.primaryText.Alpha(0.75)))
+		} else {
+			variantAttr = style.Of(
+				style.Background(t.primary),
+				style.TextColor(t.primaryText),
+				style.Hover(style.Background(t.primary.Mix(t.foreground, 0.08))),
+				style.Pressed(style.Background(t.primary.Mix(t.foreground, 0.16))),
+			)
 		}
-		b.Background(bg).TextColor(fg)
 	case btnSecondary:
-		bg := t.accentSoft
-		fg = t.infoText
-		if pressed {
-			bg = t.accentSoft.Mix(t.primary, 0.14)
-		} else if hover {
-			bg = t.accentSoft.Mix(t.primary, 0.08)
-		}
 		if o.disabled {
-			bg = t.tint(1)
-			fg = t.idle
+			variantAttr = style.Of(style.Background(t.tint(1)), style.BorderWidth(hairline), style.BorderColor(t.accentBorder), style.TextColor(t.idle))
+		} else {
+			variantAttr = style.Of(
+				style.Background(t.accentSoft),
+				style.BorderWidth(hairline),
+				style.BorderColor(t.accentBorder),
+				style.TextColor(t.infoText),
+				style.Hover(style.Background(t.accentSoft.Mix(t.primary, 0.08))),
+				style.Pressed(style.Background(t.accentSoft.Mix(t.primary, 0.14))),
+			)
 		}
-		b.Background(bg).Border(hairline, t.accentBorder).TextColor(fg)
 	case btnOutline:
-		bg := t.background
-		if pressed {
-			bg = t.hover.Mix(t.foreground, 0.05)
-		} else if hover {
-			bg = t.hover
-		}
 		if o.disabled {
-			fg = t.idle
+			variantAttr = style.Of(style.Background(t.background), style.BorderWidth(strokeWidth), style.BorderColor(t.input), style.TextColor(t.idle))
+		} else {
+			variantAttr = style.Of(
+				style.Background(t.background),
+				style.BorderWidth(strokeWidth),
+				style.BorderColor(t.input),
+				style.TextColor(t.foreground),
+				style.Hover(style.Background(t.hover)),
+				style.Pressed(style.Background(t.hover.Mix(t.foreground, 0.05))),
+			)
 		}
-		b.Background(bg).Border(strokeWidth, t.input).TextColor(fg)
 	case btnGhost:
-		fg = t.subdued
-		if pressed {
-			b.Background(t.tint(2))
-			fg = t.foreground
-		} else if hover {
-			b.Background(t.tint(1))
-			fg = t.foreground
-		}
 		if o.disabled {
-			fg = t.idle
+			variantAttr = style.TextColor(t.idle)
+		} else {
+			variantAttr = style.Of(
+				style.TextColor(t.subdued),
+				style.Hover(style.Background(t.tint(1)), style.TextColor(t.foreground)),
+				style.Pressed(style.Background(t.tint(2)), style.TextColor(t.foreground)),
+			)
 		}
-		b.TextColor(fg)
 	case btnDanger:
-		bg := t.dangerBg
-		fg = t.dangerText
-		border := t.dangerBorder
-		if pressed {
-			bg = t.dangerBg.Mix(t.danger, 0.22)
-		} else if hover {
-			bg = t.dangerBg.Mix(t.danger, 0.12)
-		}
 		if o.disabled {
-			bg = t.dangerBg.Alpha(0.50)
-			fg = t.dangerText.Alpha(0.45)
-			border = t.dangerBorder.Alpha(0.50)
+			variantAttr = style.Of(
+				style.Background(t.dangerBg.Alpha(0.50)),
+				style.BorderWidth(hairline),
+				style.BorderColor(t.dangerBorder.Alpha(0.50)),
+				style.TextColor(t.dangerText.Alpha(0.45)),
+			)
+		} else {
+			variantAttr = style.Of(
+				style.Background(t.dangerBg),
+				style.BorderWidth(hairline),
+				style.BorderColor(t.dangerBorder),
+				style.TextColor(t.dangerText),
+				style.Hover(style.Background(t.dangerBg.Mix(t.danger, 0.12))),
+				style.Pressed(style.Background(t.dangerBg.Mix(t.danger, 0.22))),
+			)
 		}
-		b.Background(bg).Border(hairline, border).TextColor(fg)
 	}
+	b.Style(variantAttr)
 
 	b.Children(func() {
 		if o.icon != nil {
-			ui.Icon(c, o.icon).Size(icoSize, icoSize).TextColor(fg)
+			ui.Icon(o.icon).Style(style.Width(icoSize), style.Height(icoSize))
 		}
-		ui.Text(c, label).FontSize(fs).FontWeight(500).TextColor(fg).SingleLine()
+		ui.Text(label).Style(style.FontSize(fs), style.FontWeight(500), style.SingleLine(true))
 		if o.trailingIcon != nil {
-			ui.Icon(c, o.trailingIcon).Size(icoSize, icoSize).TextColor(fg)
+			ui.Icon(o.trailingIcon).Style(style.Width(icoSize), style.Height(icoSize))
 		}
 	})
-	return b.Clicked()
+	return b
 }
 
 // kitIconButton 绘制带 Tooltip 的正方形图标按钮。
-func kitIconButton(c *ui.Context, key any, ico *ui.SVG, tip string, o btnOpts) bool {
-	t := themeOf(c)
+func kitIconButton(key any, ico *ui.SVG, tip string, o btnOpts) ui.Element {
+	t := themeOf()
 	var h, icoSize float32
 	switch o.size {
 	case btnSizeXs:
@@ -909,80 +945,85 @@ func kitIconButton(c *ui.Context, key any, ico *ui.SVG, tip string, o btnOpts) b
 		rad = t.radius.md
 	}
 
-	b := ui.ButtonBase(c.Key(key)).Label(tip).Size(h, h).Radius(rad).
-		Center().Disabled(o.disabled).DimDisabled(false).
-		Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
+	b := ui.ButtonBase().Key(key).Label(tip).Disabled(o.disabled).DimDisabled(false).Group().Style(
+		style.Width(h),
+		style.Height(h),
+		style.Radius(rad),
+		style.Align(style.Center),
+		style.Justify(style.Center),
+		style.Cursor(style.CursorPointer),
+		colorTransition(motionFast),
+	)
 
-	hover := b.Hovered() && !o.disabled
-	pressed := hover && b.Pressed()
-	fg := t.muted
-
+	var variantAttr style.Attr
 	switch o.variant {
 	case btnDefault:
-		bg := t.primary
-		fg = t.primaryText
-		if pressed {
-			bg = t.primary.Mix(t.foreground, 0.16)
-		} else if hover {
-			bg = t.primary.Mix(t.foreground, 0.08)
-		}
 		if o.disabled {
-			bg = t.primary.Alpha(0.40)
-			fg = t.primaryText.Alpha(0.75)
+			variantAttr = style.Of(style.Background(t.primary.Alpha(0.40)), style.TextColor(t.primaryText.Alpha(0.75)))
+		} else {
+			variantAttr = style.Of(
+				style.Background(t.primary),
+				style.TextColor(t.primaryText),
+				style.Hover(style.Background(t.primary.Mix(t.foreground, 0.08))),
+				style.Pressed(style.Background(t.primary.Mix(t.foreground, 0.16))),
+			)
 		}
-		b.Background(bg)
 	case btnDanger:
-		bg := t.dangerBg
-		fg = t.dangerText
-		border := t.dangerBorder
-		if pressed {
-			bg = t.dangerBg.Mix(t.danger, 0.22)
-		} else if hover {
-			bg = t.dangerBg.Mix(t.danger, 0.12)
-		}
 		if o.disabled {
-			bg = t.dangerBg.Alpha(0.50)
-			fg = t.dangerText.Alpha(0.45)
-			border = t.dangerBorder.Alpha(0.50)
+			variantAttr = style.Of(
+				style.Background(t.dangerBg.Alpha(0.50)),
+				style.BorderWidth(hairline),
+				style.BorderColor(t.dangerBorder.Alpha(0.50)),
+				style.TextColor(t.dangerText.Alpha(0.45)),
+			)
+		} else {
+			variantAttr = style.Of(
+				style.Background(t.dangerBg),
+				style.BorderWidth(hairline),
+				style.BorderColor(t.dangerBorder),
+				style.TextColor(t.dangerText),
+				style.Hover(style.Background(t.dangerBg.Mix(t.danger, 0.12))),
+				style.Pressed(style.Background(t.dangerBg.Mix(t.danger, 0.22))),
+			)
 		}
-		b.Background(bg).Border(hairline, border)
 	case btnOutline:
-		fg = t.foreground
-		bg := t.background
-		if pressed {
-			bg = t.hover.Mix(t.foreground, 0.05)
-		} else if hover {
-			bg = t.hover
-		}
 		if o.disabled {
-			fg = t.idle
+			variantAttr = style.Of(style.Background(t.background), style.BorderWidth(strokeWidth), style.BorderColor(t.input), style.TextColor(t.idle))
+		} else {
+			variantAttr = style.Of(
+				style.Background(t.background),
+				style.BorderWidth(strokeWidth),
+				style.BorderColor(t.input),
+				style.TextColor(t.foreground),
+				style.Hover(style.Background(t.hover)),
+				style.Pressed(style.Background(t.hover.Mix(t.foreground, 0.05))),
+			)
 		}
-		b.Background(bg).Border(strokeWidth, t.input)
 	default:
-		if pressed {
-			b.Background(t.tint(2))
-			fg = t.foreground
-		} else if hover {
-			b.Background(t.tint(1))
-			fg = t.foreground
-		}
 		if o.disabled {
-			fg = t.idle
+			variantAttr = style.TextColor(t.idle)
+		} else {
+			variantAttr = style.Of(
+				style.TextColor(t.muted),
+				style.Hover(style.Background(t.tint(1)), style.TextColor(t.foreground)),
+				style.Pressed(style.Background(t.tint(2)), style.TextColor(t.foreground)),
+			)
 		}
 	}
+	b.Style(variantAttr)
 
 	if tip != "" {
-		kitTooltip(c, b, tip)
+		kitTooltip(b, tip)
 	}
 	b.Children(func() {
-		ui.Icon(c, ico).Size(icoSize, icoSize).TextColor(fg)
+		ui.Icon(ico).Style(style.Width(icoSize), style.Height(icoSize))
 	})
-	return b.Clicked()
+	return b
 }
 
 // kitFavoriteToggleButton 绘制详情顶栏的「加入收藏 / 已收藏」切换按钮。
-func kitFavoriteToggleButton(c *ui.Context, key any, addLabel, addedLabel string, favorited bool) bool {
-	t := themeOf(c)
+func kitFavoriteToggleButton(key any, addLabel, addedLabel string, favorited bool) ui.Element {
+	t := themeOf()
 	lbl := addLabel
 	ico := icoStar
 	if favorited {
@@ -990,242 +1031,367 @@ func kitFavoriteToggleButton(c *ui.Context, key any, addLabel, addedLabel string
 		ico = icoStarFill
 	}
 
-	b := ui.ButtonBase(c.Key(key)).Label(lbl).Height(28).PaddingX(10).Radius(t.radius.md).
-		Gap(5).Justify(ui.Center).AlignItems(ui.Center).
-		FontSize(t.text.xs).FontWeight(500).
-		Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
+	b := ui.ButtonBase().Key(key).Label(lbl).Group().Style(
+		style.Height(28),
+		style.Padding(0, 10, 0, 10),
+		style.Radius(t.radius.md),
+		style.Gap(5),
+		style.Justify(style.Center),
+		style.Align(style.Center),
+		style.FontSize(t.text.xs),
+		style.FontWeight(500),
+		style.Cursor(style.CursorPointer),
+		colorTransition(motionFast),
+	)
 
-	hover := b.Hovered()
-	pressed := hover && b.Pressed()
-	fg := t.foreground
-	icoCol := t.muted
-
+	var icoAttr style.Attr
 	if favorited {
-		bg := t.warningBg
-		fg = t.warningText
-		icoCol = t.attention
-		if pressed {
-			bg = bg.Mix(t.attention, 0.18)
-		} else if hover {
-			bg = bg.Mix(t.attention, 0.10)
-		}
-		b.Background(bg).Border(hairline, t.warningBorder).TextColor(fg)
+		b.Style(
+			style.Background(t.warningBg),
+			style.BorderWidth(hairline),
+			style.BorderColor(t.warningBorder),
+			style.TextColor(t.warningText),
+			style.Hover(style.Background(t.warningBg.Mix(t.attention, 0.10))),
+			style.Pressed(style.Background(t.warningBg.Mix(t.attention, 0.18))),
+		)
+		icoAttr = style.TextColor(t.attention)
 	} else {
-		bg := t.background
-		if pressed {
-			bg = t.hover.Mix(t.foreground, 0.05)
-			icoCol = t.attention
-		} else if hover {
-			bg = t.hover
-			icoCol = t.attention
-		}
-		b.Background(bg).Border(strokeWidth, t.input).TextColor(fg)
+		b.Style(
+			style.Background(t.background),
+			style.BorderWidth(strokeWidth),
+			style.BorderColor(t.input),
+			style.TextColor(t.foreground),
+			style.Hover(style.Background(t.hover)),
+			style.Pressed(style.Background(t.hover.Mix(t.foreground, 0.05))),
+		)
+		icoAttr = style.Of(style.TextColor(t.muted), style.GroupHover(style.TextColor(t.attention)))
 	}
 
 	b.Children(func() {
-		ui.Icon(c, ico).Size(iconSm, iconSm).Shrink(0).TextColor(icoCol)
-		ui.Text(c, lbl).FontSize(t.text.xs).FontWeight(500).TextColor(fg).SingleLine()
+		ui.Icon(ico).Style(style.Width(iconSm), style.Height(iconSm), style.NoShrink(true), icoAttr)
+		ui.Text(lbl).Style(style.FontSize(t.text.xs), style.FontWeight(500), style.SingleLine(true))
 	})
-	return b.Clicked()
+	return b
 }
 
 // kitFavoriteStarIconButton 绘制表格或列表行内的紧凑星标收藏切换按钮。
-func kitFavoriteStarIconButton(c *ui.Context, key any, tip string, favorited bool) bool {
-	t := themeOf(c)
-	b := ui.ButtonBase(c.Key(key)).Label(tip).Size(28, 28).Radius(t.radius.md).
-		Center().Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
+func kitFavoriteStarIconButton(key any, tip string, favorited bool) ui.Element {
+	t := themeOf()
+	b := ui.ButtonBase().Key(key).Label(tip).Group().Style(
+		style.Width(28),
+		style.Height(28),
+		style.Radius(t.radius.md),
+		style.Align(style.Center),
+		style.Justify(style.Center),
+		style.Cursor(style.CursorPointer),
+		colorTransition(motionFast),
+	)
 
-	hover := b.Hovered()
-	pressed := hover && b.Pressed()
 	ico := icoStar
-	fg := t.muted
 	if favorited {
 		ico = icoStarFill
-		fg = t.attention
-		if pressed {
-			b.Background(t.warningBg.Mix(t.attention, 0.18))
-		} else if hover {
-			b.Background(t.warningBg)
-		}
+		b.Style(
+			style.TextColor(t.attention),
+			style.Hover(style.Background(t.warningBg)),
+			style.Pressed(style.Background(t.warningBg.Mix(t.attention, 0.18))),
+		)
 	} else {
-		if pressed {
-			b.Background(t.tint(2))
-			fg = t.attention
-		} else if hover {
-			b.Background(t.tint(1))
-			fg = t.foreground
-		}
+		b.Style(
+			style.TextColor(t.muted),
+			style.Hover(style.Background(t.tint(1)), style.TextColor(t.foreground)),
+			style.Pressed(style.Background(t.tint(2)), style.TextColor(t.attention)),
+		)
 	}
 
 	if tip != "" {
-		kitTooltip(c, b, tip)
+		kitTooltip(b, tip)
 	}
 	b.Children(func() {
-		ui.Icon(c, ico).Size(iconMd, iconMd).TextColor(fg)
+		ui.Icon(ico).Style(style.Width(iconMd), style.Height(iconMd))
 	})
-	return b.Clicked()
+	return b
 }
 
-func kitTooltip(c *ui.Context, anchor ui.Element, text string) {
-	t := themeOf(c)
-	ui.TooltipBase(c, anchor, func(tip ui.Element) {
-		tip.Padding(5, 9).Radius(t.radius.md).Background(t.foreground).TextColor(t.background).FontSize(t.text.xs)
-		tip.Children(func() {
-			ui.Text(c, text).SingleLine()
+func kitTooltip(anchor ui.Element, text string) {
+	t := themeOf()
+	ui.TooltipBase(anchor, text, func(tip ui.Element) {
+		tip.Style(
+			style.Padding(5, 9),
+			style.Radius(t.radius.md),
+			style.Background(t.foreground),
+			style.TextColor(t.background),
+			style.FontSize(t.text.xs),
+		)
+		ui.Text(text).Style(style.SingleLine(true))
+	})
+}
+
+// kitSidebarItemReactive 绘制持久挂载的侧边栏导航行：选中态、计数徽标与运行圆点均通过响应式信号原地更新，不销毁重建节点，保持滚动位置与点击边界稳定。
+func kitSidebarItemReactive(key any, icoLine, icoFill *ui.SVG, label string, rightMeta func() string, selected func() bool, accentDot func() bool) ui.Element {
+	t := themeOf()
+	b := ui.ButtonBase().Key(key).Label(label).Group().Style(
+		style.Width(style.Fill),
+		style.Height(30),
+		style.Padding(0, 10),
+		style.Radius(t.radius.lg),
+		style.Justify(style.SpaceBetween),
+		style.Align(style.Center),
+		style.Cursor(style.CursorPointer),
+		colorTransition(motionFast),
+		style.Dynamic(func() style.Attr {
+			if selected() {
+				return style.Of(style.Background(t.tint(1.75)), style.Hover(style.Background(t.tint(2.25))))
+			}
+			return style.Hover(style.Background(t.tint(1)))
+		}),
+	)
+
+	b.Children(func() {
+		ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Grow(1), style.Shrink(1)).Children(func() {
+			if icoLine != nil || icoFill != nil {
+				ui.DynamicOn(selected, func(sel bool) {
+					ico := icoLine
+					var icoColAttr style.Attr
+					if sel {
+						if icoFill != nil {
+							ico = icoFill
+						}
+						icoColAttr = style.TextColor(t.primary)
+					} else {
+						icoColAttr = style.Of(style.TextColor(t.muted), style.GroupHover(style.TextColor(t.foreground)))
+					}
+					if ico != nil {
+						ui.Icon(ico).Style(style.Width(iconMd), style.Height(iconMd), style.NoShrink(true), icoColAttr)
+					}
+				})
+			}
+			ui.Text(label).Style(
+				style.FontSize(t.text.sm),
+				style.SingleLine(true),
+				style.Grow(1),
+				style.Shrink(1),
+				style.Dynamic(func() style.Attr {
+					if selected() {
+						return style.Of(style.FontWeight(500), style.TextColor(t.foreground))
+					}
+					return style.Of(style.FontWeight(400), style.TextColor(t.subdued), style.GroupHover(style.TextColor(t.foreground)))
+				}),
+			)
+		})
+		ui.Row().Style(style.Gap(6), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+			if accentDot != nil {
+				ui.Show(accentDot, func() {
+					drawStatusDot(t.success)
+				})
+			}
+			if rightMeta != nil {
+				ui.Show(func() bool { return rightMeta() != "" }, func() {
+					ui.Text(rightMeta).Style(style.FontFeatures("tnum"), style.FontSize(t.text.micro), style.TextColor(t.muted), style.SingleLine(true))
+				})
+			}
 		})
 	})
+	return b
 }
 
 // kitSidebarItem 绘制侧边栏导航行（30px 高、圆角 8px、半透明叠加选中态、线面图标切换）。
-func kitSidebarItem(c *ui.Context, key any, icoLine, icoFill *ui.SVG, label, rightMeta string, selected bool, accentDot bool) bool {
-	t := themeOf(c)
-	b := ui.ButtonBase(c.Key(key)).Label(label).FillWidth().Height(30).Padding(0, 10).Radius(t.radius.lg).
-		Justify(ui.SpaceBetween).AlignItems(ui.Center).
-		Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
+func kitSidebarItem(key any, icoLine, icoFill *ui.SVG, label, rightMeta string, selected bool, accentDot bool) ui.Element {
+	t := themeOf()
+	b := ui.ButtonBase().Key(key).Label(label).Group().Style(
+		style.Width(style.Fill),
+		style.Height(30),
+		style.Padding(0, 10),
+		style.Radius(t.radius.lg),
+		style.Justify(style.SpaceBetween),
+		style.Align(style.Center),
+		style.Cursor(style.CursorPointer),
+		colorTransition(motionFast),
+	)
 
-	switch {
-	case selected && b.Hovered():
-		b.Background(t.tint(2.25))
-	case selected:
-		b.Background(t.tint(1.75))
-	case b.Hovered():
-		b.Background(t.tint(1))
+	if selected {
+		b.Style(style.Background(t.tint(1.75)), style.Hover(style.Background(t.tint(2.25))))
+	} else {
+		b.Style(style.Hover(style.Background(t.tint(1))))
 	}
 
 	b.Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Grow(1).Shrink(1).Children(func() {
+		ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Grow(1), style.Shrink(1)).Children(func() {
 			ico := icoLine
-			icoCol := t.muted
+			var icoColAttr style.Attr
 			if selected {
 				if icoFill != nil {
 					ico = icoFill
 				}
-				icoCol = t.primary
-			} else if b.Hovered() {
-				icoCol = t.foreground
+				icoColAttr = style.TextColor(t.primary)
+			} else {
+				icoColAttr = style.Of(style.TextColor(t.muted), style.GroupHover(style.TextColor(t.foreground)))
 			}
 			if ico != nil {
-				ui.Icon(c, ico).Size(iconMd, iconMd).Shrink(0).TextColor(icoCol)
+				ui.Icon(ico).Style(style.Width(iconMd), style.Height(iconMd), style.NoShrink(true), icoColAttr)
 			}
-			fg := t.subdued
-			fw := 400
+			var textAttr style.Attr
 			if selected {
-				fg = t.foreground
-				fw = 500
-			} else if b.Hovered() {
-				fg = t.foreground
+				textAttr = style.Of(style.FontWeight(500), style.TextColor(t.foreground))
+			} else {
+				textAttr = style.Of(style.FontWeight(400), style.TextColor(t.subdued), style.GroupHover(style.TextColor(t.foreground)))
 			}
-			ui.Text(c, label).FontSize(t.text.sm).FontWeight(fw).TextColor(fg).SingleLine().Grow(1).Shrink(1)
+			ui.Text(label).Style(style.FontSize(t.text.sm), textAttr, style.SingleLine(true), style.Grow(1), style.Shrink(1))
 		})
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+		ui.Row().Style(style.Gap(6), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 			if accentDot {
-				drawStatusDot(c, t.success)
+				drawStatusDot(t.success)
 			}
 			if rightMeta != "" {
-				numText(c, rightMeta).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+				numText(rightMeta).Style(style.FontSize(t.text.micro), style.TextColor(t.muted), style.SingleLine(true))
 			}
 		})
 	})
-	return b.Clicked()
+	return b
 }
 
 // kitSegmentedTabs 绘制分段切换器（柔和轨道 + 浅/深色一致抬升的激活滑块）。
-func kitSegmentedTabs(c *ui.Context, scope string, selected int, labels []string) (int, bool) {
-	t := themeOf(c)
-	next := selected
-	changed := false
-
-	ui.Row(c.Key("seg-" + scope)).Padding(2).Gap(2).Radius(t.radius.lg).Background(t.segTrack).AlignItems(ui.Center).Children(func() {
+func kitSegmentedTabs(scope string, selected int, labels []string, onChange func(int)) {
+	t := themeOf()
+	ui.Row().Key("seg-"+scope).Style(style.Padding(2), style.Gap(2), style.Radius(t.radius.lg), style.Background(t.segTrack), style.Align(style.Center)).Children(func() {
 		for i, lbl := range labels {
-			active := i == selected
-			tab := ui.ButtonBase(c.Key(fmt.Sprintf("seg-%s-%d", scope, i))).Label(lbl).
-				Height(24).PaddingX(10).Radius(t.radius.md).
-				Justify(ui.Center).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+			idx := i
+			active := idx == selected
+			tab := ui.ButtonBase().Key(fmt.Sprintf("seg-%s-%d", scope, idx)).Label(lbl).
+				Style(
+					style.Height(24),
+					style.Padding(0, 10, 0, 10),
+					style.Radius(t.radius.md),
+					style.Justify(style.Center),
+					style.Align(style.Center),
+					style.Cursor(style.CursorPointer),
+					colorTransition(motionFast),
+				)
 			if active {
-				tab.Background(t.segActive).Border(hairline, t.border)
-			} else if tab.Hovered() {
-				tab.Background(t.tint(0.75))
+				tab.Style(
+					style.Background(t.segActive),
+					style.BorderWidth(hairline),
+					style.BorderColor(t.border),
+					style.TextColor(t.foreground),
+					style.FontWeight(600),
+				)
+			} else {
+				tab.Style(
+					style.TextColor(t.muted),
+					style.FontWeight(500),
+					style.Hover(style.Background(t.tint(0.75)), style.TextColor(t.subdued)),
+				)
 			}
-			tab.Transition(colorTransition(motionFast))
 			tab.Children(func() {
-				fg := t.muted
-				fw := 500
-				if active {
-					fg = t.foreground
-					fw = 600
-				} else if tab.Hovered() {
-					fg = t.subdued
-				}
-				ui.Text(c, lbl).FontSize(t.text.xs).FontWeight(fw).TextColor(fg).SingleLine()
+				ui.Text(lbl).Style(style.FontSize(t.text.xs), style.SingleLine(true))
 			})
-			if tab.Clicked() && !active {
-				next = i
-				changed = true
-			}
+			tab.OnClick(func() {
+				if !active && onChange != nil {
+					onChange(idx)
+				}
+			})
 		}
 	})
-	return next, changed
 }
 
 // kitToggleChip 绘制紧凑筛选切换标签（激活时使用克制以太靛蓝，非激活时极轻底色）。
-func kitToggleChip(c *ui.Context, key any, label, count string, active bool, iconBmp *ui.Bitmap) bool {
-	t := themeOf(c)
-	b := ui.ButtonBase(c.Key(key)).Label(label).Height(25).Padding(0, 8).Gap(5).Radius(t.radius.md).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
+func kitToggleChip(key any, label, count string, active bool, iconBmp *ui.Bitmap) ui.Element {
+	var iconSig *ui.Signal[*ui.Bitmap]
+	if iconBmp != nil {
+		iconSig = ui.NewSignal(iconBmp)
+	}
+	return kitToggleChipWithIconSig(key, label, count, active, iconSig)
+}
+
+// kitToggleChipWithIconSig 绘制支持响应式异步图标的紧凑筛选切换标签。
+func kitToggleChipWithIconSig(key any, label, count string, active bool, iconSig *ui.Signal[*ui.Bitmap]) ui.Element {
+	t := themeOf()
+	b := ui.ButtonBase().Key(key).Label(label).Group().Style(
+		style.Height(25),
+		style.Padding(0, 8),
+		style.Gap(5),
+		style.Radius(t.radius.md),
+		style.Align(style.Center),
+		style.Cursor(style.CursorPointer),
+		colorTransition(motionFast),
+	)
 
 	if active {
-		b.Background(t.accentSoft).Border(hairline, t.accentBorder)
-	} else if b.Hovered() {
-		b.Background(t.tint(1.5))
+		b.Style(style.Background(t.accentSoft), style.BorderWidth(hairline), style.BorderColor(t.accentBorder))
 	} else {
-		b.Background(t.tint(0.75))
+		b.Style(style.Background(t.tint(0.75)), style.Hover(style.Background(t.tint(1.5))))
 	}
 
 	b.Children(func() {
-		if iconBmp != nil {
-			ui.Image(c, iconBmp).Size(14, 14).Fit(ui.Contain)
+		if iconSig != nil {
+			ui.DynamicOn(iconSig.Get, func(bmp *ui.Bitmap) {
+				if bmp != nil {
+					ui.Image(bmp).Fit(ui.Contain).Style(style.Width(14), style.Height(14), style.NoShrink(true))
+				}
+			})
 		}
-		fg := t.subdued
-		fw := 400
+		var textAttr style.Attr
 		if active {
-			fg = t.infoText
-			fw = 500
-		} else if b.Hovered() {
-			fg = t.foreground
+			textAttr = style.Of(style.FontWeight(500), style.TextColor(t.infoText))
+		} else {
+			textAttr = style.Of(style.FontWeight(400), style.TextColor(t.subdued), style.GroupHover(style.TextColor(t.foreground)))
 		}
-		ui.Text(c, label).FontSize(t.text.xs).FontWeight(fw).TextColor(fg).SingleLine()
+		ui.Text(label).Style(style.FontSize(t.text.xs), textAttr, style.SingleLine(true))
 		if count != "" {
 			cntCol := t.muted
 			if active {
 				cntCol = t.infoText.Alpha(0.80)
 			}
-			numText(c, count).FontSize(t.text.micro).TextColor(cntCol).SingleLine()
+			numText(count).Style(style.FontSize(t.text.micro), style.TextColor(cntCol), style.SingleLine(true))
 		}
 	})
-	return b.Clicked()
+	return b
 }
 
 // kitSwitch 绘制 32×18 开关滑块。
-func kitSwitch(c *ui.Context, key any, on *bool, label string) bool {
-	t := themeOf(c)
-	el := ui.SwitchBase(c.Key(key), on).Label(label).Radius(t.radius.full).Cursor(ui.CursorPointer)
+func kitSwitch(key any, on *bool, label string, onChange func()) {
+	t := themeOf()
+	sig := ui.NewSignal(*on)
+	el := ui.SwitchBase(sig).Key(key).Label(label).Style(style.Radius(t.radius.full), style.Cursor(style.CursorPointer))
 	el.Children(func() {
-		tr := ui.Row(c).Size(32, 18).Shrink(0).Padding(2).Radius(t.radius.full).
-			Background(t.input).Justify(ui.Start).Transition(colorTransition(motionFast))
-		thumb := t.background
-		switch {
-		case *on:
-			tr.Background(t.primary).Justify(ui.End)
-			thumb = t.primaryText
-		case t.dark:
-			thumb = t.foreground
-		}
+		tr := ui.Row().Style(
+			style.Width(32),
+			style.Height(18),
+			style.NoShrink(true),
+			style.Padding(2),
+			style.Radius(t.radius.full),
+			colorTransition(motionFast),
+			style.Dynamic(func() style.Attr {
+				if sig.Get() {
+					return style.Of(style.Background(t.primary), style.Justify(style.End))
+				}
+				return style.Of(style.Background(t.input), style.Justify(style.Start))
+			}),
+		)
 		tr.Children(func() {
-			ui.Box(c).Size(14, 14).Radius(t.radius.full).Background(thumb).
-				Transition(ui.ElementTransition{Position: true, Duration: motionFast})
+			ui.Box().Style(
+				style.Width(14),
+				style.Height(14),
+				style.Radius(t.radius.full),
+				style.Dynamic(func() style.Attr {
+					if sig.Get() {
+						return style.Background(t.primaryText)
+					}
+					if t.dark {
+						return style.Background(t.foreground)
+					}
+					return style.Background(t.background)
+				}),
+				ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: motionFast, Ease: ui.EaseOut}, Position: true}),
+			)
 		})
 	})
-	return el.Changed()
+	el.OnChange(func() {
+		v := sig.Peek()
+		*on = v
+		if onChange != nil {
+			onChange()
+		}
+	})
 }
 
 // kitInputOpts 控制单行输入框样式。
@@ -1240,17 +1406,18 @@ type kitInputOpts struct {
 	leading     *ui.SVG
 	shortcut    string
 	clearable   bool
+	sig         *ui.Signal[string]
 }
 
 // kitInput 绘制带平滑焦点环、前导图标与清空按钮的单行输入框。
-func kitInput(c *ui.Context, key any, val *string, o kitInputOpts) ui.Element {
-	field, _ := kitInputWithContainer(c, key, val, o)
+func kitInput(key any, val *string, o kitInputOpts) *ui.TextInputElement {
+	field, _ := kitInputWithContainer(key, val, o)
 	return field
 }
 
 // kitInputWithContainer 绘制单行输入框并返回输入元素与外层容器（供弹出层锚点绑定）。
-func kitInputWithContainer(c *ui.Context, key any, val *string, o kitInputOpts) (ui.Element, ui.Element) {
-	t := themeOf(c)
+func kitInputWithContainer(key any, val *string, o kitInputOpts) (*ui.TextInputElement, ui.Element) {
+	t := themeOf()
 	var h, padX, fs float32 = 32, 10, t.text.sm
 	switch o.size {
 	case btnSizeXs:
@@ -1263,29 +1430,43 @@ func kitInputWithContainer(c *ui.Context, key any, val *string, o kitInputOpts) 
 		rad = t.radius.md
 	}
 
-	box := ui.Row(c.Key(fmt.Sprintf("inp-box-%v", key))).Height(h).Radius(rad).
-		AlignItems(ui.Center).Gap(7).Padding(0, padX).FocusRing(false)
-	switch {
-	case o.disabled:
-		box.Background(t.card)
-	case o.tintBg:
-		box.Background(t.hoverTint)
-	default:
-		box.Background(t.background)
+	sig := o.sig
+	if sig == nil {
+		initVal := ""
+		if val != nil {
+			initVal = *val
+		}
+		sig = ui.NewSignal(initVal)
 	}
 
-	borderCol := t.input
+	bgCol := t.background
+	if o.disabled {
+		bgCol = t.card
+	} else if o.tintBg {
+		bgCol = t.hoverTint
+	}
+	baseBorder := t.input
 	if o.tintBg || o.disabled {
-		borderCol = t.border
+		baseBorder = t.border
 	}
-	ringCol := c.Theme().Focus.Alpha(0)
-	if box.FocusWithin() && !o.disabled {
-		borderCol = t.ring
-		ringCol = c.Theme().Focus
+
+	box := ui.Row().Key(fmt.Sprintf("inp-box-%v", key)).FocusRing(false).Style(
+		style.Height(h),
+		style.Radius(rad),
+		style.Align(style.Center),
+		style.Gap(7),
+		style.Padding(0, padX),
+		style.Background(bgCol),
+		style.BorderWidth(strokeWidth),
+		style.BorderColor(baseBorder),
+		colorTransition(motionFast),
+	)
+	if !o.disabled {
+		box.Style(style.FocusWithin(
+			style.BorderColor(t.ring),
+			style.Shadow(style.BoxShadow{Spread: ringWidth, Color: style.Palette.Focus}),
+		))
 	}
-	anim := ui.Animation{Duration: motionFast, Ease: ui.EaseOut}
-	box.Border(strokeWidth, box.AnimateColor("b", borderCol, anim)).
-		Shadow(0, 0, 0, ringWidth, box.AnimateColor("r", ringCol, anim))
 
 	textCol := t.foreground
 	icoCol := t.muted
@@ -1294,32 +1475,56 @@ func kitInputWithContainer(c *ui.Context, key any, val *string, o kitInputOpts) 
 		icoCol = t.idle
 	}
 
-	var field ui.Element
+	var field *ui.TextInputElement
 	box.Children(func() {
 		if o.leading != nil {
-			ui.Icon(c, o.leading).Size(iconSm, iconSm).Shrink(0).TextColor(icoCol)
+			ui.Icon(o.leading).Style(style.Width(iconSm), style.Height(iconSm), style.NoShrink(true), style.TextColor(icoCol))
 		}
-		field = ui.TextInputBase(c.Key(key), val).Placeholder(o.placeholder).Label(o.label).
-			Disabled(o.disabled).FocusRing(false).FontSize(fs).TextColor(textCol).
-			Grow(1).Shrink(1).MinWidth(0).AlignSelf(ui.Stretch).Padding(0)
+		field = ui.TextInputBase(sig).Placeholder(o.placeholder)
 		if o.password {
-			field.Password()
+			field.Password(true)
 		}
-		if o.clearable && *val != "" && !o.disabled {
-			clr := ui.ButtonBase(c.Key(fmt.Sprintf("inp-clr-%v", key))).Label(i18n.T(t.lang, "common.clear")).
-				Size(18, 18).Radius(t.radius.full).Center().Cursor(ui.CursorPointer)
-			if clr.Hovered() {
-				clr.Background(t.tint(1.5))
-			}
-			clr.Children(func() {
-				ui.Icon(c, icoClose).Size(11, 11).TextColor(t.muted)
+		if val != nil {
+			field.OnChange(func() {
+				*val = sig.Peek()
 			})
-			if clr.Clicked() {
-				*val = ""
-				field.SetChanged()
-			}
-		} else if o.shortcut != "" && *val == "" {
-			kitKbd(c, o.shortcut)
+		}
+		field.Key(key).Label(o.label).Disabled(o.disabled).FocusRing(false).Style(
+			style.FontSize(fs),
+			style.TextColor(textCol),
+			style.Grow(1),
+			style.Shrink(1),
+			style.MinWidth(0),
+			style.AlignSelf(style.Stretch),
+			style.Padding(0),
+		)
+		if o.clearable && !o.disabled {
+			ui.Show(func() bool { return sig.Get() != "" }, func() {
+				clr := ui.ButtonBase().Key(fmt.Sprintf("inp-clr-%v", key)).Label(i18n.T(t.lang, "common.clear")).Style(
+					style.Width(18),
+					style.Height(18),
+					style.Radius(t.radius.full),
+					style.Align(style.Center),
+					style.Justify(style.Center),
+					style.Cursor(style.CursorPointer),
+					style.Hover(style.Background(t.tint(1.5))),
+				)
+				clr.Children(func() {
+					ui.Icon(icoClose).Style(style.Width(11), style.Height(11), style.TextColor(t.muted))
+				})
+				clr.OnClick(func() {
+					if val != nil {
+						*val = ""
+					}
+					sig.Set("")
+					field.SetChanged()
+				})
+			})
+		}
+		if o.shortcut != "" {
+			ui.Show(func() bool { return sig.Get() == "" }, func() {
+				kitKbd(o.shortcut)
+			})
 		}
 	})
 	return field, box
@@ -1335,88 +1540,130 @@ type kitTextAreaOpts struct {
 	maxHeight   float32
 	fillHeight  bool
 	onTextKey   func(ui.TextKey) bool
+	sig         *ui.Signal[string]
 }
 
 // kitTextArea 绘制带清晰 1px 描边、柔和焦点环与滚动支持的多行文本框。
-func kitTextArea(c *ui.Context, key any, val *string, o kitTextAreaOpts) ui.Element {
-	t := themeOf(c)
-	box := ui.Column(c.Key(fmt.Sprintf("ta-box-%v", key))).FillWidth().Radius(t.radius.lg).
-		Padding(10, 12).FocusRing(false).Clip()
-	if o.fillHeight {
-		box.Grow(1).Shrink(1).FillHeight()
-	}
-	if o.minHeight > 0 {
-		box.MinHeight(o.minHeight)
-	}
-	if o.maxHeight > 0 {
-		box.MaxHeight(o.maxHeight)
-	}
-	if o.disabled || o.readOnly {
-		box.Background(t.card)
-	} else {
-		box.Background(t.background)
+func kitTextArea(key any, val *string, o kitTextAreaOpts) *ui.TextAreaElement {
+	t := themeOf()
+	sig := o.sig
+	if sig == nil {
+		initVal := ""
+		if val != nil {
+			initVal = *val
+		}
+		sig = ui.NewSignal(initVal)
 	}
 
+	bgCol := t.background
 	borderCol := t.input
 	if o.disabled || o.readOnly {
+		bgCol = t.card
 		borderCol = t.border
 	}
-	ringCol := c.Theme().Focus.Alpha(0)
-	if box.FocusWithin() && !o.disabled && !o.readOnly {
-		borderCol = t.ring
-		ringCol = c.Theme().Focus
+	box := ui.Column().Key(fmt.Sprintf("ta-box-%v", key)).FocusRing(false).Style(
+		style.Width(style.Fill),
+		style.Radius(t.radius.lg),
+		style.Padding(10, 12),
+		style.Overflow(style.Clip),
+		style.Background(bgCol),
+		style.BorderWidth(strokeWidth),
+		style.BorderColor(borderCol),
+		colorTransition(motionFast),
+	)
+	if o.fillHeight {
+		box.Style(style.Grow(1), style.Shrink(1), style.Height(style.Fill))
 	}
-	anim := ui.Animation{Duration: motionFast, Ease: ui.EaseOut}
-	box.Border(strokeWidth, box.AnimateColor("b", borderCol, anim)).
-		Shadow(0, 0, 0, ringWidth, box.AnimateColor("r", ringCol, anim))
+	if o.minHeight > 0 {
+		box.Style(style.MinHeight(o.minHeight))
+	}
+	if o.maxHeight > 0 {
+		box.Style(style.MaxHeight(o.maxHeight))
+	}
+	if !o.disabled && !o.readOnly {
+		box.Style(style.FocusWithin(
+			style.BorderColor(t.ring),
+			style.Shadow(style.BoxShadow{Spread: ringWidth, Color: style.Palette.Focus}),
+		))
+	}
 
 	textCol := t.foreground
 	if o.disabled {
 		textCol = t.idle
 	}
 
-	var area ui.Element
+	var area *ui.TextAreaElement
 	box.Children(func() {
-		area = ui.TextAreaBase(c.Key(key), val).Placeholder(o.placeholder).Label(o.label).
-			Disabled(o.disabled).ReadOnly(o.readOnly).FocusRing(false).
-			FontSize(t.text.sm).LineHeight(lineProse).TextColor(textCol).
-			FillWidth().Grow(1).Shrink(1).MinWidth(0).Padding(0)
+		area = ui.TextAreaBase(sig).Placeholder(o.placeholder).ReadOnly(o.readOnly)
 		if o.onTextKey != nil {
 			area.OnTextKey(o.onTextKey)
 		}
+		if val != nil {
+			area.OnChange(func() {
+				*val = sig.Peek()
+			})
+		}
+		area.Key(key).Label(o.label).Disabled(o.disabled).FocusRing(false).Style(
+			style.FontSize(t.text.sm),
+			style.LineHeight(lineProse),
+			style.TextColor(textCol),
+			style.Width(style.Fill),
+			style.Grow(1),
+			style.Shrink(1),
+			style.MinWidth(0),
+			style.Padding(0),
+		)
 	})
 	return area
 }
 
 // kitCheckbox 绘制风格统一的 16×16 复选框。
-func kitCheckbox(c *ui.Context, key any, checked *bool, label string) bool {
-	t := themeOf(c)
-	cb := ui.CheckboxBase(c.Key(key), checked).Label(label).
-		AlignItems(ui.Center).Gap(7).Cursor(ui.CursorPointer)
+func kitCheckbox(key any, checked *bool, label string, onChange func()) {
+	t := themeOf()
+	sig := ui.NewSignal(*checked)
+	cb := ui.CheckboxBase(sig).Key(key).Label(label).Group().
+		Style(style.Align(style.Center), style.Gap(7), style.Cursor(style.CursorPointer))
 	cb.Children(func() {
-		box := ui.Box(c).Size(15, 15).Shrink(0).Radius(t.radius.sm).Center().
-			Transition(colorTransition(motionFast))
-		if *checked {
-			box.Background(t.primary).Border(strokeWidth, t.primary)
-		} else if cb.Hovered() {
-			box.Background(t.background).Border(strokeWidth, t.primary)
-		} else {
-			box.Background(t.background).Border(strokeWidth, t.input)
-		}
+		box := ui.Box().Style(
+			style.Width(15),
+			style.Height(15),
+			style.NoShrink(true),
+			style.Radius(t.radius.sm),
+			style.Align(style.Center),
+			style.Justify(style.Center),
+			style.BorderWidth(strokeWidth),
+			colorTransition(motionFast),
+			style.Dynamic(func() style.Attr {
+				if sig.Get() {
+					return style.Of(style.Background(t.primary), style.BorderColor(t.primary))
+				}
+				return style.Of(
+					style.Background(t.background),
+					style.BorderColor(t.input),
+					style.GroupHover(style.BorderColor(t.primary)),
+				)
+			}),
+		)
 		box.Children(func() {
-			if *checked {
-				ui.Icon(c, icoCheck).Size(11, 11).TextColor(t.primaryText)
-			}
+			ui.Show(sig.Get, func() {
+				ui.Icon(icoCheck).Style(style.Width(11), style.Height(11), style.TextColor(t.primaryText))
+			})
 		})
 	})
-	return cb.Changed()
+	cb.OnChange(func() {
+		v := sig.Peek()
+		*checked = v
+		if onChange != nil {
+			onChange()
+		}
+	})
 }
 
 // kitKbd 绘制紧凑快捷键键帽（字号严格不低于 11px）。
-func kitKbd(c *ui.Context, text string) {
-	t := themeOf(c)
-	ui.Box(c).Height(19).PaddingX(5).Radius(t.radius.sm).Border(hairline, t.border).Background(t.background).Center().Shrink(0).Children(func() {
-		ui.Text(c, text).FontSize(t.text.micro).LineHeight(lineTight).TextColor(t.muted).FontFeatures("tnum").SingleLine()
+func kitKbd(text string) {
+	t := themeOf()
+	ui.Box().Style(style.Height(19), style.Padding(0, 5, 0, 5), style.Radius(t.radius.sm), style.BorderWidth(hairline), style.BorderColor(t.border), style.Background(t.background), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+		ui.Text(text).Style(style.FontSize(t.text.micro), style.LineHeight(lineTight), style.TextColor(t.muted), style.FontFeatures("tnum"), style.SingleLine(true))
 	})
 }
 
@@ -1426,32 +1673,48 @@ type selectOption[T comparable] struct {
 }
 
 // kitSelect 绘制下拉选择框（触发器使用清晰 1px 描边，弹出面板使用浮层海拔）。
-func kitSelect[T comparable](c *ui.Context, key any, val *T, opts []selectOption[T], width, popupWidth float32, flat bool) bool {
-	t := themeOf(c)
-	sel := ui.SelectBase(c.Key(key), val)
-	curLabel := ""
-	for _, opt := range opts {
-		if opt.value == *val {
-			curLabel = opt.label
-			break
+func kitSelect[T comparable](key any, val *T, opts []selectOption[T], width, popupWidth float32, flat bool, onChange func()) {
+	t := themeOf()
+	sig := ui.NewSignal(*val)
+	sel := ui.SelectBase(sig)
+	labelFor := func(v T) string {
+		for _, opt := range opts {
+			if opt.value == v {
+				return opt.label
+			}
 		}
-	}
-	if curLabel == "" && len(opts) > 0 {
-		curLabel = opts[0].label
+		if len(opts) > 0 {
+			return opts[0].label
+		}
+		return ""
 	}
 
-	trig := sel.Trigger.Height(28).Width(width).Padding(0, 8, 0, 10).Radius(t.radius.md).
-		Background(t.background).Border(strokeWidth, t.input).
-		Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(6).
-		Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
-	if trig.Hovered() && trig.Pressed() {
-		trig.Background(t.hover.Mix(t.foreground, 0.05))
-	} else if trig.Hovered() {
-		trig.Background(t.hover)
-	}
+	trig := sel.Trigger.Key(key).Style(
+		style.Height(28),
+		style.Width(width),
+		style.Padding(0, 8, 0, 10),
+		style.Radius(t.radius.md),
+		style.Background(t.background),
+		style.BorderWidth(strokeWidth),
+		style.BorderColor(t.input),
+		style.Justify(style.SpaceBetween),
+		style.Align(style.Center),
+		style.Gap(6),
+		style.Cursor(style.CursorPointer),
+		style.Hover(style.Background(t.hover)),
+		style.Pressed(style.Background(t.hover.Mix(t.foreground, 0.05))),
+		colorTransition(motionFast),
+	)
 	trig.Children(func() {
-		ui.Text(c, curLabel).FontSize(t.text.xs).TextColor(t.foreground).FontFeatures("tnum").SingleLine().Grow(1).Shrink(1)
-		ui.Icon(c, icoChevronDown).Size(iconSm, iconSm).Shrink(0).TextColor(t.muted)
+		ui.Text(func() string { return labelFor(sig.Get()) }).Style(style.FontSize(t.text.xs), style.TextColor(t.foreground), style.FontFeatures("tnum"), style.SingleLine(true), style.Grow(1), style.Shrink(1))
+		ui.Icon(icoChevronDown).Style(style.Width(iconSm), style.Height(iconSm), style.NoShrink(true), style.TextColor(t.muted))
+	})
+	trig.OnChange(func() {
+		v := sig.Peek()
+		*val = v
+		if onChange != nil {
+			onChange()
+		}
 	})
 
 	sel.Popup(func(panel ui.Element) {
@@ -1459,75 +1722,125 @@ func kitSelect[T comparable](c *ui.Context, key any, val *T, opts []selectOption
 		if pw <= 0 {
 			pw = max(width, 160)
 		}
-		applyOverlaySurface(c, panel.Margin(4, 0, 0, 0).Padding(4).Radius(t.radius.lg).MaxHeight(300).Width(pw), shadowOverlay)
-		ui.Scroll(c.Key(fmt.Sprintf("sel-scr-%v", key))).Shrink(1).Children(func() {
+		applyOverlaySurface(panel.Style(
+			style.Margin(4, 0, 0, 0),
+			style.Padding(4),
+			style.Radius(t.radius.lg),
+			style.MaxHeight(300),
+			style.Width(pw),
+		), shadowOverlay)
+		ui.ScrollView().Key(fmt.Sprintf("sel-scr-%v", key)).Style(style.Shrink(1)).Children(func() {
 			for _, opt := range opts {
-				isCur := opt.value == *val
-				row := sel.Item(opt.value).Height(28).Padding(0, 8).Radius(t.radius.md).
-					Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(6)
-				if row.Highlighted() {
-					row.Background(t.tint(1.25))
-				}
+				o := opt
+				row := sel.Item(o.value).Label(o.label).Style(
+					style.Height(28),
+					style.Padding(0, 8),
+					style.Radius(t.radius.md),
+					style.Justify(style.SpaceBetween),
+					style.Align(style.Center),
+					style.Gap(6),
+					style.Focused(style.Background(t.tint(1.25))),
+					style.Hover(style.Background(t.tint(1.25))),
+				)
 				row.Children(func() {
-					fw := 400
-					if isCur {
-						fw = 500
-					}
-					ui.Text(c, opt.label).FontSize(t.text.xs).FontWeight(fw).TextColor(t.foreground).FontFeatures("tnum").SingleLine().Grow(1).Shrink(1)
-					if isCur {
-						ui.Icon(c, icoCheck).Size(iconXs, iconXs).Shrink(0).TextColor(t.primary)
-					}
+					ui.Text(o.label).Style(
+						style.FontSize(t.text.xs),
+						style.TextColor(t.foreground),
+						style.FontFeatures("tnum"),
+						style.SingleLine(true),
+						style.Grow(1),
+						style.Shrink(1),
+						style.Dynamic(func() style.Attr {
+							if sig.Get() == o.value {
+								return style.FontWeight(500)
+							}
+							return style.FontWeight(400)
+						}),
+					)
+					ui.Show(func() bool { return sig.Get() == o.value }, func() {
+						ui.Icon(icoCheck).Style(style.Width(iconXs), style.Height(iconXs), style.NoShrink(true), style.TextColor(t.primary))
+					})
 				})
 			}
 		})
 	})
-
-	return sel.Trigger.Changed()
 }
 
 // renderSplitterGrip 绘制可拖拽竖向分隔握柄（供侧栏和列表双栏复用）。
-func renderSplitterGrip(c *ui.Context, key any, size *float32, minW, maxW, width float32, label string) {
-	t := themeOf(c)
-	grip := ui.Box(c.Key(key)).Width(width).Shrink(0).Center().
-		Role(ui.RoleSplitter).Label(label).Cursor(ui.CursorResizeEW)
-	dx, _, held := grip.Dragged()
-	if dx != 0 {
-		*size = min(max(*size+dx, minW), maxW)
-	}
-	if held || grip.Hovered() {
-		grip.Children(func() {
-			ui.Box(c).Width(gripWidth).Height(gripHeight).Radius(t.radius.full).Background(t.foreground.Alpha(0.24))
+func renderSplitterGrip(key any, size *float32, wSig *ui.Signal[float32], minW, maxW, width float32, label string) {
+	t := themeOf()
+	hovered := ui.NewSignal(false)
+	dragging := ui.NewSignal(false)
+	var startWinX, startSize float32
+
+	grip := ui.Box().Key(key).Role(ui.RoleSplitter).Label(label).Style(
+		style.Width(width),
+		style.NoShrink(true),
+		style.Align(style.Center),
+		style.Justify(style.Center),
+		style.Cursor(style.CursorResizeEW),
+	)
+	grip.OnHover(func(in bool) { hovered.Set(in) })
+	grip.OnPointer(func(ev ui.PointerEvent) {
+		switch ev.Kind {
+		case ui.PointerPress:
+			if ev.Button == 0 {
+				dragging.Set(true)
+				startWinX = ev.Window.X
+				startSize = *size
+			}
+		case ui.PointerMove:
+			if dragging.Peek() {
+				next := min(max(startSize+(ev.Window.X-startWinX), minW), maxW)
+				*size = next
+				if wSig != nil {
+					wSig.Set(next)
+				}
+			}
+		case ui.PointerRelease, ui.PointerCancel:
+			dragging.Set(false)
+		}
+	})
+	grip.Children(func() {
+		ui.Show(func() bool { return hovered.Get() || dragging.Get() }, func() {
+			ui.Box().Style(style.Width(gripWidth), style.Height(gripHeight), style.Radius(t.radius.full), style.Background(t.foreground.Alpha(0.24)))
 		})
-	}
+	})
 }
 
 // kitResizer 实现双栏拖拽分隔容器。
-func kitResizer(c *ui.Context, key any, size *float32, minW, maxW, gap float32, label string, first, second func()) {
-	ui.Row(c.Key(key)).Grow(1).Shrink(1).FillHeight().AlignItems(ui.Stretch).Children(func() {
-		ui.Column(c).Width(*size).Shrink(0).FillHeight().ClipX().Children(first)
-		renderSplitterGrip(c, fmt.Sprintf("%v-grip", key), size, minW, maxW, gap, label)
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).FillHeight().ClipX().Children(second)
+func kitResizer(key any, size *float32, minW, maxW, gap float32, label string, first, second func()) {
+	wSig := ui.NewSignal(*size)
+	ui.Row().Key(key).Style(style.Grow(1), style.Shrink(1), style.Height(style.Fill), style.Align(style.Stretch)).Children(func() {
+		ui.Column().Style(
+			style.Width(func() style.Length { return style.Px(wSig.Get()) }),
+			style.NoShrink(true),
+			style.Height(style.Fill),
+			style.Overflow(style.ClipX),
+		).Children(first)
+		renderSplitterGrip(fmt.Sprintf("%v-grip", key), size, wSig, minW, maxW, gap, label)
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Height(style.Fill), style.Overflow(style.ClipX)).Children(second)
 	})
 }
 
 // kitAlert 绘制语义提示条（错误/成功/警告/提示）。
-func kitAlert(c *ui.Context, tone surfaceTone, text string) {
-	t := themeOf(c)
+func kitAlert(tone surfaceTone, text string) {
+	t := themeOf()
 	ico := icoInfo
 	if tone == toneDanger || tone == toneWarning {
 		ico = icoAlertCircle
 	} else if tone == toneSuccess {
 		ico = icoCheck
 	}
-	kitBlock(c, ui.Row(c).FillWidth().Padding(10, 12).Gap(8).AlignItems(ui.Center), tone).Children(func() {
-		ui.Icon(c, ico).Size(iconSm, iconSm).Shrink(0)
-		ui.Text(c, text).FontSize(t.text.xs).Grow(1).Shrink(1).Selectable()
+	kitBlock(ui.Row().Style(style.Width(style.Fill), style.Padding(10, 12), style.Gap(8), style.Align(style.Center)), tone).Children(func() {
+		ui.Icon(ico).Style(style.Width(iconSm), style.Height(iconSm), style.NoShrink(true))
+		ui.Text(text).Style(style.FontSize(t.text.xs), style.Grow(1), style.Shrink(1)).Selectable()
 	})
 }
 
 // kitInlineNotice 绘制用于卡片内部的无边框轻量行内提示，避免卡片内再套提示框。
-func kitInlineNotice(c *ui.Context, tone surfaceTone, text string) {
-	t := themeOf(c)
+func kitInlineNotice(tone surfaceTone, text string) {
+	t := themeOf()
 	ico := icoInfo
 	col := t.infoText
 	switch tone {
@@ -1541,88 +1854,95 @@ func kitInlineNotice(c *ui.Context, tone surfaceTone, text string) {
 		ico = icoCheck
 		col = t.successText
 	}
-	ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Start).Children(func() {
-		ui.Icon(c, ico).Size(iconSm, iconSm).Margin(2, 0, 0, 0).Shrink(0).TextColor(col)
-		ui.Text(c, text).FontSize(t.text.xs).LineHeight(lineProse).TextColor(col).Grow(1).Shrink(1).Selectable()
+	ui.Row().Style(style.Width(style.Fill), style.Gap(6), style.Align(style.Start)).Children(func() {
+		ui.Icon(ico).Style(style.Width(iconSm), style.Height(iconSm), style.Margin(2, 0, 0, 0), style.NoShrink(true), style.TextColor(col))
+		ui.Text(text).Style(style.FontSize(t.text.xs), style.LineHeight(lineProse), style.TextColor(col), style.Grow(1), style.Shrink(1)).Selectable()
 	})
 }
 
 // kitProgressBar 绘制统一 4px 细进度条（pct 范围 0~100）。
-func kitProgressBar(c *ui.Context, pct float32) {
-	t := themeOf(c)
+func kitProgressBar(pct float32) {
+	t := themeOf()
 	p := min(max(pct, 0), 100)
-	ui.Row(c).FillWidth().Height(4).Radius(t.radius.full).Background(t.border).Clip().
-		AlignItems(ui.Stretch).Children(func() {
-		ui.Box(c).Grow(p).FillHeight().Background(t.primary)
-		ui.Box(c).Grow(max(0, 100-p)).FillHeight()
+	ui.Row().Style(style.Width(style.Fill), style.Height(4), style.Radius(t.radius.full), style.Background(t.border), style.Overflow(style.Clip), style.Align(style.Stretch)).Children(func() {
+		ui.Box().Style(style.Grow(p), style.Height(style.Fill), style.Background(t.primary))
+		ui.Box().Style(style.Grow(max(0, 100-p)), style.Height(style.Fill))
 	})
 }
 
 // kitLoading 绘制统一的居中异步加载指示块（供快照解析、图标扫描与弹窗加载共用）。
-func kitLoading(c *ui.Context, title, desc string) {
-	t := themeOf(c)
-	ui.Column(c).Grow(1).FillWidth().Center().Padding(32, 24).Gap(10).Children(func() {
-		ui.Spinner(c).FontSize(spinnerSizeLg).TextColor(t.primary).Label(title)
+func kitLoading(title, desc string) {
+	t := themeOf()
+	ui.Column().Style(style.Grow(1), style.Width(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Padding(32, 24), style.Gap(10)).Children(func() {
+		ui.Spinner().Style(style.FontSize(spinnerSizeLg), style.TextColor(t.primary)).Label(title)
 		if title != "" {
-			ui.Text(c, title).FontSize(t.text.sm).FontWeight(600).TextColor(t.foreground).TextAlign(ui.Center)
+			ui.Text(title).Style(style.FontSize(t.text.sm), style.FontWeight(600), style.TextColor(t.foreground), style.TextAlign(style.Center))
 		}
 		if desc != "" {
-			ui.Text(c, desc).FontSize(t.text.xs).LineHeight(lineProse).TextColor(t.muted).TextAlign(ui.Center).MaxWidth(420)
+			ui.Text(desc).Style(style.FontSize(t.text.xs), style.LineHeight(lineProse), style.TextColor(t.muted), style.TextAlign(style.Center), style.MaxWidth(420))
 		}
 	})
 }
 
-// kitLinkSurface 为可点击实体跳转卡片/芯片应用统一的交互表面（清晰 1px 边框 + 悬停抬升，与无边框静态信息块形成明确区分）。
-func kitLinkSurface(c *ui.Context, btn ui.Element) ui.Element {
-	t := themeOf(c)
-	btn.Background(t.background).Border(hairline, t.border).
-		Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
-	if btn.Hovered() {
-		if btn.Pressed() {
-			btn.Background(t.tint(1.75)).Border(hairline, t.input)
-		} else {
-			btn.Background(t.card).Border(hairline, t.input)
-		}
+// kitListRowStyle 为双栏实体列表行提供统一的选中与悬停底色样式。
+func kitListRowStyle(selected bool) style.Attr {
+	t := themeOf()
+	if selected {
+		return style.Of(style.Background(t.tint(1.75)), style.Hover(style.Background(t.tint(2.25))))
 	}
-	return btn
+	return style.Hover(style.Background(t.tint(1)))
+}
+
+// kitLinkSurface 为可点击实体跳转卡片/芯片应用统一的交互表面（清晰 1px 边框 + 悬停抬升，与无边框静态信息块形成明确区分）。
+func kitLinkSurface(btn ui.Element) ui.Element {
+	t := themeOf()
+	return btn.Style(
+		style.Background(t.background),
+		style.BorderWidth(hairline),
+		style.BorderColor(t.border),
+		style.Cursor(style.CursorPointer),
+		style.Hover(style.Background(t.card), style.BorderColor(t.input)),
+		style.Pressed(style.Background(t.tint(1.75)), style.BorderColor(t.input)),
+		colorTransition(motionFast),
+	)
 }
 
 // kitEmpty 绘制居中空状态占位块。
-func kitEmpty(c *ui.Context, ico *ui.SVG, title, desc string, action func()) {
-	t := themeOf(c)
-	ui.Column(c).Grow(1).FillWidth().Center().Padding(32, 24).Gap(10).Children(func() {
+func kitEmpty(ico *ui.SVG, title, desc string, action func()) {
+	t := themeOf()
+	ui.Column().Style(style.Grow(1), style.Width(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Padding(32, 24), style.Gap(10)).Children(func() {
 		if ico != nil {
-			ui.Icon(c, ico).Size(24, 24).TextColor(t.idle)
+			ui.Icon(ico).Style(style.Width(24), style.Height(24), style.TextColor(t.idle))
 		}
-		ui.Column(c).AlignItems(ui.Center).Gap(4).MaxWidth(340).Children(func() {
-			ui.Text(c, title).FontSize(t.text.sm).FontWeight(600).TextColor(t.foreground).TextAlign(ui.Center)
+		ui.Column().Style(style.Align(style.Center), style.Gap(4), style.MaxWidth(340)).Children(func() {
+			ui.Text(title).Style(style.FontSize(t.text.sm), style.FontWeight(600), style.TextColor(t.foreground), style.TextAlign(style.Center))
 			if desc != "" {
-				ui.Text(c, desc).FontSize(t.text.xs).LineHeight(lineProse).TextColor(t.muted).TextAlign(ui.Center)
+				ui.Text(desc).Style(style.FontSize(t.text.xs), style.LineHeight(lineProse), style.TextColor(t.muted), style.TextAlign(style.Center))
 			}
 		})
 		if action != nil {
-			ui.Box(c).Padding(4, 0, 0, 0).Children(action)
+			ui.Box().Style(style.Padding(4, 0, 0, 0)).Children(action)
 		}
 	})
 }
 
 // drawSettingsSection 绘制设置页标准分组区块（单一层次卡片 + 内缩 1px 行间分隔）。
-func drawSettingsSection(c *ui.Context, title, footnote string, rows ...func()) {
-	t := themeOf(c)
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
+func drawSettingsSection(title, footnote string, rows ...func()) {
+	t := themeOf()
+	ui.Column().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
 		if title != "" {
-			ui.Text(c, title).FontSize(t.text.sm).FontWeight(500).TextColor(t.foreground).PaddingX(2)
+			ui.Text(title).Style(style.FontSize(t.text.sm), style.FontWeight(500), style.TextColor(t.foreground), style.Padding(0, 2, 0, 2))
 		}
-		kitCard(c, ui.Column(c).FillWidth().Clip(), toneCard).Children(func() {
+		kitCard(ui.Column().Style(style.Width(style.Fill), style.Overflow(style.Clip)), toneCard).Children(func() {
 			for i, row := range rows {
 				if i > 0 {
-					kitSeparator(c, false).Margin(0, 16)
+					kitSeparator(false).Style(style.Margin(0, 16))
 				}
 				row()
 			}
 		})
 		if footnote != "" {
-			ui.Text(c, footnote).FontSize(t.text.xs).TextColor(t.muted).PaddingX(2)
+			ui.Text(footnote).Style(style.FontSize(t.text.xs), style.TextColor(t.muted), style.Padding(0, 2, 0, 2))
 		}
 	})
 }

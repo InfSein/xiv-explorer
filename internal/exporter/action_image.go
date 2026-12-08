@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"github.com/InfSein/xiv-explorer/internal/i18n"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -35,32 +36,32 @@ const (
 )
 
 var (
-	colImgWhite             = ui.Hex("#FFFFFF")
-	colImgBannerBg          = ui.Hex("#2E3B82")
-	colImgParchment         = ui.Hex("#F4F3EB")
-	colImgOuterBorder       = ui.Hex("#DAD7CA")
-	colImgDivider           = ui.Hex("#D8D5C8")
-	colImgSectionTitle      = ui.Hex("#2E3B82")
-	colImgColHeaderBg       = ui.Hex("#59659E")
-	colImgIconBorder        = ui.Hex("#383C4F")
-	colImgIconFallbackBg    = ui.Hex("#E6E3D7")
-	colImgTextMain          = ui.Hex("#222531")
-	colImgTextBody          = ui.Hex("#262934")
-	colImgTextSub           = ui.Hex("#555A6E")
-	colImgTextMuted         = ui.Hex("#64697C")
-	colImgFooterBg          = ui.Hex("#ECEAE0")
-	colImgNoticeBg          = ui.Hex("#E9ECF5")
-	colImgNoticeBorder      = ui.Hex("#C9D0E6")
-	colImgPillBg            = ui.Hex("#EFECE1")
-	colImgPillBorder        = ui.Hex("#D3CFBE")
-	colImgCompactCardBg     = ui.Hex("#FAF9F3")
-	colImgCompactCardBorder = ui.Hex("#DDD9CA")
-	colImgCompactSecRule    = ui.Hex("#DCD9CC")
-	colImgMetaCast          = ui.Hex("#C96860")
-	colImgMetaRecast        = ui.Hex("#7EA95B")
-	colImgMetaCost          = ui.Hex("#6680C0")
-	colImgMetaRange         = ui.Hex("#7A8092")
-	colImgMetaRadius        = ui.Hex("#D0A038")
+	colImgWhite             = style.Hex("#FFFFFF")
+	colImgBannerBg          = style.Hex("#2E3B82")
+	colImgParchment         = style.Hex("#F4F3EB")
+	colImgOuterBorder       = style.Hex("#DAD7CA")
+	colImgDivider           = style.Hex("#D8D5C8")
+	colImgSectionTitle      = style.Hex("#2E3B82")
+	colImgColHeaderBg       = style.Hex("#59659E")
+	colImgIconBorder        = style.Hex("#383C4F")
+	colImgIconFallbackBg    = style.Hex("#E6E3D7")
+	colImgTextMain          = style.Hex("#222531")
+	colImgTextBody          = style.Hex("#262934")
+	colImgTextSub           = style.Hex("#555A6E")
+	colImgTextMuted         = style.Hex("#64697C")
+	colImgFooterBg          = style.Hex("#ECEAE0")
+	colImgNoticeBg          = style.Hex("#E9ECF5")
+	colImgNoticeBorder      = style.Hex("#C9D0E6")
+	colImgPillBg            = style.Hex("#EFECE1")
+	colImgPillBorder        = style.Hex("#D3CFBE")
+	colImgCompactCardBg     = style.Hex("#FAF9F3")
+	colImgCompactCardBorder = style.Hex("#DDD9CA")
+	colImgCompactSecRule    = style.Hex("#DCD9CC")
+	colImgMetaCast          = style.Hex("#C96860")
+	colImgMetaRecast        = style.Hex("#7EA95B")
+	colImgMetaCost          = style.Hex("#6680C0")
+	colImgMetaRange         = style.Hex("#7A8092")
+	colImgMetaRadius        = style.Hex("#D0A038")
 	rgbaOuterBorder         = color.RGBA{R: 0xDA, G: 0xD7, B: 0xCA, A: 0xFF}
 	rgbaDivider             = color.RGBA{R: 0xD8, G: 0xD5, B: 0xC8, A: 0xFF}
 	rgbaParchment           = color.RGBA{R: 0xF4, G: 0xF3, B: 0xEB, A: 0xFF}
@@ -154,7 +155,7 @@ func RenderActionCompactImage(
 	loadIcon func(iconID int) (*image.RGBA, error),
 ) (*ActionCompactImageResult, error) {
 	svc := &ActionService{iconLoader: loadIcon}
-	return svc.renderActionCompactImageWithProgress(ctx, doc, nil, nil)
+	return svc.renderActionCompactImageWithProgress(ctx, doc, nil, nil, nil)
 }
 
 func (s *ActionService) loadActionIconRGBA(iconID int) (*image.RGBA, error) {
@@ -223,7 +224,11 @@ func (s *ActionService) renderActionImagesWithProgress(
 		fontFamily: fontFamily,
 		bcpLang:    i18n.BCP47Tag(doc.Lang),
 	}
-	assets.blockRender = newBlockRenderer(assets.bcpLang)
+	blockRender, brErr := newBlockRenderer(ctx, assets.bcpLang, opts.RunOnUI)
+	if brErr != nil {
+		return nil, nil, brErr
+	}
+	assets.blockRender = blockRender
 
 	if doc.PvPHasteNotice != "" {
 		assets.noticeImg = assets.renderNoticeBlock(doc.PvPHasteNotice)
@@ -305,6 +310,7 @@ func (s *ActionService) renderActionCompactImageWithProgress(
 	ctx context.Context,
 	doc *ActionSheetDocument,
 	preloadedIcons map[int]*ui.Bitmap,
+	runOnUI func(ctx context.Context, fn func()) bool,
 	onUpdate func(ActionExportProgress),
 ) (*ActionCompactImageResult, error) {
 	if doc == nil || doc.TotalItems == 0 {
@@ -345,7 +351,11 @@ func (s *ActionService) renderActionCompactImageWithProgress(
 		fontFamily: fontFamily,
 		bcpLang:    i18n.BCP47Tag(doc.Lang),
 	}
-	assets.blockRender = newBlockRenderer(assets.bcpLang)
+	blockRender, brErr := newBlockRenderer(ctx, assets.bcpLang, runOnUI)
+	if brErr != nil {
+		return nil, brErr
+	}
+	assets.blockRender = blockRender
 
 	badge := i18n.Tf(doc.Lang, "actions_export.compact_badge", "count", strconv.Itoa(doc.TotalItems))
 	banner := assets.renderBannerBlock(badge)
@@ -509,70 +519,111 @@ func (s *ActionService) preloadDocumentIcons(ctx context.Context, doc *ActionShe
 }
 
 type blockRenderer struct {
+	ctx      context.Context
+	runOnUI  func(ctx context.Context, fn func()) bool
 	tt       *ui.Tester
 	w        int
 	h        int
 	seq      int
-	curBg    ui.Color
-	curBuild func(c *ui.Context)
-	lastH    float32
+	seqSig   *ui.Signal[int]
+	bgSig    *ui.Signal[style.Color]
+	curBuild func()
+	colEl    ui.Element
 }
 
-func newBlockRenderer(bcpLang string) *blockRenderer {
-	r := &blockRenderer{w: actionImgWidthDIP, h: 480, curBg: colImgParchment}
-	r.tt = ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(r.curBg)
-		if r.curBuild == nil {
-			return
-		}
-		col := ui.Column(c.Key(fmt.Sprintf("exp-blk-%d", r.seq))).
-			Label("__exp_block__").
-			Width(float32(r.w)).
-			Shrink(0)
-		col.Children(func() {
-			r.curBuild(c)
-		})
-		r.lastH = col.Bounds().H
-	}, r.w, r.h)
-	r.tt.SetScale(actionImgScale)
-	if bcpLang != "" {
-		r.tt.SetLocale(bcpLang)
+func execOnUI(ctx context.Context, runOnUI func(context.Context, func()) bool, fn func()) bool {
+	if ctx != nil && ctx.Err() != nil {
+		return false
 	}
-	return r
+	if runOnUI != nil {
+		return runOnUI(ctx, fn)
+	}
+	fn()
+	return true
+}
+
+func newBlockRenderer(ctx context.Context, bcpLang string, runOnUI func(context.Context, func()) bool) (*blockRenderer, error) {
+	r := &blockRenderer{
+		ctx:     ctx,
+		runOnUI: runOnUI,
+		w:       actionImgWidthDIP,
+		h:       480,
+	}
+	ok := execOnUI(ctx, runOnUI, func() {
+		r.seqSig = ui.NewSignal(0)
+		r.bgSig = ui.NewSignal(colImgParchment)
+		r.tt = ui.NewTester(func() {
+			c := ui.Current()
+			c.Root().Style(style.Background(r.bgSig))
+			ui.DynamicOn(r.seqSig.Get, func(seq int) {
+				if r.curBuild == nil {
+					return
+				}
+				col := ui.Column().Key(fmt.Sprintf("exp-blk-%d", seq)).
+					Label("__exp_block__").
+					Ref(&r.colEl).
+					Style(style.Width(float32(r.w)), style.NoShrink(true))
+				col.Children(func() {
+					r.curBuild()
+				})
+			})
+		}, float32(r.w), float32(r.h))
+		r.tt.SetScale(actionImgScale)
+		if bcpLang != "" {
+			r.tt.SetLocale(bcpLang)
+		}
+	})
+	if !ok {
+		if ctx != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, context.Canceled
+	}
+	return r, nil
 }
 
 // renderBlock 复用单个 headless Tester 与字形图集，动态测量并无裁切地光栅化单个排版区块。
-func (r *blockRenderer) renderBlock(bg ui.Color, build func(c *ui.Context)) *image.RGBA {
-	r.seq++
-	r.lastH = 0
-	r.curBg = bg
-	r.curBuild = build
-	r.tt.Frame()
+func (r *blockRenderer) renderBlock(bg style.Color, build func()) *image.RGBA {
+	var dst *image.RGBA
+	ok := execOnUI(r.ctx, r.runOnUI, func() {
+		r.seq++
+		r.colEl = ui.Element{}
+		r.curBuild = build
+		r.bgSig.Set(bg)
+		r.seqSig.Set(r.seq)
+		r.tt.Frame()
 
-	measuredH := r.lastH
-	if rect, ok := r.tt.Find("__exp_block__"); ok && rect.H > measuredH {
-		measuredH = rect.H
-	}
-	needH := int(math.Ceil(float64(measuredH))) + 8
-	if needH > r.h {
-		r.h = needH
-		r.tt.SetSize(r.w, r.h)
+		measuredH := r.colEl.Bounds().H
 		if rect, ok := r.tt.Find("__exp_block__"); ok && rect.H > measuredH {
 			measuredH = rect.H
 		}
-	}
-	if measuredH <= 0 {
-		measuredH = 1
-	}
+		needH := int(math.Ceil(float64(measuredH))) + 8
+		if needH > r.h {
+			r.h = needH
+			r.tt.Resize(float32(r.w), float32(r.h))
+			if r.colEl.Bounds().H > measuredH {
+				measuredH = r.colEl.Bounds().H
+			}
+			if rect, ok := r.tt.Find("__exp_block__"); ok && rect.H > measuredH {
+				measuredH = rect.H
+			}
+		}
+		if measuredH <= 0 {
+			measuredH = 1
+		}
 
-	src := r.tt.Image()
-	cropW := min(src.Bounds().Dx(), int(float32(r.w)*actionImgScale))
-	cropH := min(src.Bounds().Dy(), max(1, int(math.Ceil(float64(measuredH*actionImgScale)))))
-	dst := image.NewRGBA(image.Rect(0, 0, cropW, cropH))
-	for y := 0; y < cropH; y++ {
-		sOff := src.PixOffset(0, y)
-		dOff := dst.PixOffset(0, y)
-		copy(dst.Pix[dOff:dOff+cropW*4], src.Pix[sOff:sOff+cropW*4])
+		src := r.tt.Image()
+		cropW := min(src.Bounds().Dx(), int(float32(r.w)*actionImgScale))
+		cropH := min(src.Bounds().Dy(), max(1, int(math.Ceil(float64(measuredH*actionImgScale)))))
+		dst = image.NewRGBA(image.Rect(0, 0, cropW, cropH))
+		for y := 0; y < cropH; y++ {
+			sOff := src.PixOffset(0, y)
+			dOff := dst.PixOffset(0, y)
+			copy(dst.Pix[dOff:dOff+cropW*4], src.Pix[sOff:sOff+cropW*4])
+		}
+	})
+	if !ok || dst == nil {
+		return image.NewRGBA(image.Rect(0, 0, 1, 1))
 	}
 	return dst
 }
@@ -593,28 +644,24 @@ func (a *renderedActionAssets) renderBannerBlock(rightBadge string) *image.RGBA 
 		sub += " · v" + doc.GameVersion
 	}
 
-	return a.blockRender.renderBlock(colImgBannerBg, func(c *ui.Context) {
-		ui.Row(c).FillWidth().Padding(14, actionImgPadXDIP).Gap(12).
-			Background(colImgBannerBg).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+	return a.blockRender.renderBlock(colImgBannerBg, func() {
+		ui.Row().Style(style.Width(style.Fill), style.Padding(14, actionImgPadXDIP), style.Gap(12), style.Background(colImgBannerBg), style.Align(style.Center), style.Justify(style.SpaceBetween)).Children(func() {
+			ui.Row().Style(style.Gap(10), style.Align(style.Center), style.Grow(1), style.Shrink(1), style.MinWidth(0)).Children(func() {
 				if bmp := a.icons[doc.Job.IconID]; bmp != nil {
-					ui.Box(c).Size(36, 36).Radius(6).Background(colImgWhite.Alpha(0.14)).
-						Border(1, colImgWhite.Alpha(0.28)).Clip().Center().Shrink(0).Children(func() {
-						ui.Image(c, bmp).Size(32, 32).Fit(ui.Contain)
+					ui.Box().Style(style.Width(36), style.Height(36), style.Radius(6), style.Background(colImgWhite.Alpha(0.14)), style.BorderWidth(1), style.BorderColor(colImgWhite.Alpha(0.28)), style.Overflow(style.Clip), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+						ui.Image(bmp).Fit(ui.Contain).Style(style.Width(32), style.Height(32))
 					})
 				}
-				ui.Column(c).Gap(2).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-					ui.Text(c, title).Font(a.fontFamily).FontSize(18).FontWeight(700).TextColor(colImgWhite)
+				ui.Column().Style(style.Gap(2), style.Grow(1), style.Shrink(1), style.MinWidth(0)).Children(func() {
+					ui.Text(title).Style(style.Font(a.fontFamily), style.FontSize(18), style.FontWeight(700), style.TextColor(colImgWhite))
 					if sub != "" {
-						ui.Text(c, sub).Font(a.fontFamily).FontSize(11.5).FontFeatures("tnum").TextColor(colImgWhite.Alpha(0.78))
+						ui.Text(sub).Style(style.Font(a.fontFamily), style.FontSize(11.5), style.FontFeatures("tnum"), style.TextColor(colImgWhite.Alpha(0.78)))
 					}
 				})
 			})
 			if rightBadge != "" {
-				ui.Box(c).Padding(5, 11).Radius(999).
-					Background(colImgWhite.Alpha(0.16)).Border(1, colImgWhite.Alpha(0.28)).Shrink(0).Children(func() {
-					ui.Text(c, rightBadge).Font(a.fontFamily).FontSize(12).FontWeight(600).
-						FontFeatures("tnum").TextColor(colImgWhite).SingleLine()
+				ui.Box().Style(style.Padding(5, 11), style.Radius(999), style.Background(colImgWhite.Alpha(0.16)), style.BorderWidth(1), style.BorderColor(colImgWhite.Alpha(0.28)), style.NoShrink(true)).Children(func() {
+					ui.Text(rightBadge).Style(style.Font(a.fontFamily), style.FontSize(12), style.FontWeight(600), style.FontFeatures("tnum"), style.TextColor(colImgWhite), style.SingleLine(true))
 				})
 			}
 		})
@@ -622,12 +669,10 @@ func (a *renderedActionAssets) renderBannerBlock(rightBadge string) *image.RGBA 
 }
 
 func (a *renderedActionAssets) renderNoticeBlock(notice string) *image.RGBA {
-	return a.blockRender.renderBlock(colImgParchment, func(c *ui.Context) {
-		ui.Column(c).FillWidth().Padding(12, actionImgPadXDIP, 2, actionImgPadXDIP).
-			Background(colImgParchment).Children(func() {
-			ui.Box(c).FillWidth().Padding(9, 12).Radius(6).
-				Background(colImgNoticeBg).Border(1, colImgNoticeBorder).Children(func() {
-				ui.Text(c, notice).Font(a.fontFamily).FontSize(12.5).LineHeight(1.5).TextColor(colImgSectionTitle)
+	return a.blockRender.renderBlock(colImgParchment, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Padding(12, actionImgPadXDIP, 2, actionImgPadXDIP), style.Background(colImgParchment)).Children(func() {
+			ui.Box().Style(style.Width(style.Fill), style.Padding(9, 12), style.Radius(6), style.Background(colImgNoticeBg), style.BorderWidth(1), style.BorderColor(colImgNoticeBorder)).Children(func() {
+				ui.Text(notice).Style(style.Font(a.fontFamily), style.FontSize(12.5), style.LineHeight(1.5), style.TextColor(colImgSectionTitle))
 			})
 		})
 	})
@@ -645,22 +690,18 @@ func (a *renderedActionAssets) renderSectionHeaderBlock(sec ActionSheetSection, 
 	rightColTitle := i18n.T(a.doc.Lang, "actions_export.col_effect")
 	countText := i18n.Tf(a.doc.Lang, "common.items_count", "count", strconv.Itoa(len(sec.Rows)))
 
-	return a.blockRender.renderBlock(colImgParchment, func(c *ui.Context) {
-		ui.Column(c).FillWidth().Padding(14, actionImgPadXDIP, 6, actionImgPadXDIP).Gap(8).
-			Background(colImgParchment).Children(func() {
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Baseline).Children(func() {
-				ui.Text(c, title).Font(a.fontFamily).FontSize(17).FontWeight(700).TextColor(colImgSectionTitle)
-				ui.Text(c, countText).Font(a.fontFamily).FontSize(11.5).FontWeight(500).
-					FontFeatures("tnum").TextColor(colImgTextMuted).SingleLine()
+	return a.blockRender.renderBlock(colImgParchment, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Padding(14, actionImgPadXDIP, 6, actionImgPadXDIP), style.Gap(8), style.Background(colImgParchment)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween), style.Align(style.Baseline)).Children(func() {
+				ui.Text(title).Style(style.Font(a.fontFamily), style.FontSize(17), style.FontWeight(700), style.TextColor(colImgSectionTitle))
+				ui.Text(countText).Style(style.Font(a.fontFamily), style.FontSize(11.5), style.FontWeight(500), style.FontFeatures("tnum"), style.TextColor(colImgTextMuted), style.SingleLine(true))
 			})
-			ui.Row(c).FillWidth().Gap(actionImgColGapDIP).Children(func() {
-				ui.Box(c).Width(actionImgLeftColDIP).Height(30).Radius(6).
-					Background(colImgColHeaderBg).Center().Children(func() {
-					ui.Text(c, leftColTitle).Font(a.fontFamily).FontSize(13).FontWeight(600).TextColor(colImgWhite).SingleLine()
+			ui.Row().Style(style.Width(style.Fill), style.Gap(actionImgColGapDIP)).Children(func() {
+				ui.Box().Style(style.Width(actionImgLeftColDIP), style.Height(30), style.Radius(6), style.Background(colImgColHeaderBg), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+					ui.Text(leftColTitle).Style(style.Font(a.fontFamily), style.FontSize(13), style.FontWeight(600), style.TextColor(colImgWhite), style.SingleLine(true))
 				})
-				ui.Box(c).Width(actionImgRightColW).Height(30).Radius(6).
-					Background(colImgColHeaderBg).Center().Children(func() {
-					ui.Text(c, rightColTitle).Font(a.fontFamily).FontSize(13).FontWeight(600).TextColor(colImgWhite).SingleLine()
+				ui.Box().Style(style.Width(actionImgRightColW), style.Height(30), style.Radius(6), style.Background(colImgColHeaderBg), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+					ui.Text(rightColTitle).Style(style.Font(a.fontFamily), style.FontSize(13), style.FontWeight(600), style.TextColor(colImgWhite), style.SingleLine(true))
 				})
 			})
 		})
@@ -669,70 +710,59 @@ func (a *renderedActionAssets) renderSectionHeaderBlock(sec ActionSheetSection, 
 
 func (a *renderedActionAssets) renderCompactSectionHeaderBlock(sec ActionSheetSection) *image.RGBA {
 	countText := i18n.Tf(a.doc.Lang, "common.items_count", "count", strconv.Itoa(len(sec.Rows)))
-	return a.blockRender.renderBlock(colImgParchment, func(c *ui.Context) {
-		ui.Column(c).FillWidth().Padding(12, actionImgPadXDIP, 6, actionImgPadXDIP).
-			Background(colImgParchment).Children(func() {
-			ui.Row(c).FillWidth().Padding(0, 0, 5, 0).
-				BorderWidth(0, 0, 1, 0).BorderColor(colImgCompactSecRule).
-				Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-				ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Width(3).Height(15).Radius(2).Background(colImgSectionTitle).Shrink(0)
-					ui.Text(c, sec.Title).Font(a.fontFamily).FontSize(15.5).FontWeight(700).TextColor(colImgSectionTitle)
+	return a.blockRender.renderBlock(colImgParchment, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Padding(12, actionImgPadXDIP, 6, actionImgPadXDIP), style.Background(colImgParchment)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Padding(0, 0, 5, 0), style.BorderColor(colImgCompactSecRule), style.Justify(style.SpaceBetween), style.Align(style.Center), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+				ui.Row().Style(style.Gap(7), style.Align(style.Center)).Children(func() {
+					ui.Box().Style(style.Width(3), style.Height(15), style.Radius(2), style.Background(colImgSectionTitle), style.NoShrink(true))
+					ui.Text(sec.Title).Style(style.Font(a.fontFamily), style.FontSize(15.5), style.FontWeight(700), style.TextColor(colImgSectionTitle))
 				})
-				ui.Text(c, countText).Font(a.fontFamily).FontSize(11.5).FontWeight(500).
-					FontFeatures("tnum").TextColor(colImgTextMuted).SingleLine()
+				ui.Text(countText).Style(style.Font(a.fontFamily), style.FontSize(11.5), style.FontWeight(500), style.FontFeatures("tnum"), style.TextColor(colImgTextMuted), style.SingleLine(true))
 			})
 		})
 	})
 }
 
 func (a *renderedActionAssets) renderCompactGridRowBlock(rows []ActionSheetRow) *image.RGBA {
-	return a.blockRender.renderBlock(colImgParchment, func(c *ui.Context) {
-		ui.Row(c).FillWidth().Padding(4, actionImgPadXDIP).Gap(compactGridGapDIP).
-			Background(colImgParchment).AlignItems(ui.Stretch).Children(func() {
+	return a.blockRender.renderBlock(colImgParchment, func() {
+		ui.Row().Style(style.Width(style.Fill), style.Padding(4, actionImgPadXDIP), style.Gap(compactGridGapDIP), style.Background(colImgParchment), style.Align(style.Stretch)).Children(func() {
 			for i, row := range rows {
-				ui.Row(c.Key(fmt.Sprintf("cg-card-%d", i))).
-					Width(compactCardWidthDIP).Shrink(0).
-					Padding(6, 8).Gap(8).Radius(6).
-					Background(colImgCompactCardBg).Border(1, colImgCompactCardBorder).
-					AlignItems(ui.Center).Children(func() {
-					a.drawExportGameIcon(c, row.IconID, 38, 5)
-					ui.Text(c, row.Name).Font(a.fontFamily).FontSize(13).FontWeight(600).
-						LineHeight(1.3).TextColor(colImgTextMain).Grow(1).Shrink(1)
+				ui.Row().Key(fmt.Sprintf("cg-card-%d", i)).
+					Style(style.Width(compactCardWidthDIP), style.NoShrink(true), style.Padding(6, 8), style.Gap(8), style.Radius(6), style.Background(colImgCompactCardBg), style.BorderWidth(1), style.BorderColor(colImgCompactCardBorder), style.Align(style.Center)).Children(func() {
+					a.drawExportGameIcon(row.IconID, 38, 5)
+					ui.Text(row.Name).Style(style.Font(a.fontFamily), style.FontSize(13), style.FontWeight(600), style.LineHeight(1.3), style.TextColor(colImgTextMain), style.Grow(1), style.Shrink(1))
 				})
 			}
 			for pad := len(rows); pad < compactGridCols; pad++ {
-				ui.Box(c.Key(fmt.Sprintf("cg-pad-%d", pad))).Width(compactCardWidthDIP).Shrink(0)
+				ui.Box().Key(fmt.Sprintf("cg-pad-%d", pad)).Style(style.Width(compactCardWidthDIP), style.NoShrink(true))
 			}
 		})
 	})
 }
 
 func (a *renderedActionAssets) renderActionRowBlock(row ActionSheetRow) *image.RGBA {
-	return a.blockRender.renderBlock(colImgParchment, func(c *ui.Context) {
-		ui.Row(c).FillWidth().Padding(12, actionImgPadXDIP).Gap(actionImgColGapDIP).
-			Background(colImgParchment).AlignItems(ui.Start).Children(func() {
+	return a.blockRender.renderBlock(colImgParchment, func() {
+		ui.Row().Style(style.Width(style.Fill), style.Padding(12, actionImgPadXDIP), style.Gap(actionImgColGapDIP), style.Background(colImgParchment), style.Align(style.Start)).Children(func() {
 			// 左列：图标 + 技能名 + 标签 + 等级/分类/咏唱/复唱/消耗/距离/范围
-			ui.Column(c).Width(actionImgLeftColDIP).Shrink(0).Gap(6).Children(func() {
-				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-					a.drawExportGameIcon(c, row.IconID, 44, 6)
-					ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(3).Children(func() {
-						ui.Text(c, row.Name).Font(a.fontFamily).FontSize(15).FontWeight(700).
-							LineHeight(1.3).TextColor(colImgTextMain)
+			ui.Column().Style(style.Width(actionImgLeftColDIP), style.NoShrink(true), style.Gap(6)).Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Gap(10), style.Align(style.Center)).Children(func() {
+					a.drawExportGameIcon(row.IconID, 44, 6)
+					ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(3)).Children(func() {
+						ui.Text(row.Name).Style(style.Font(a.fontFamily), style.FontSize(15), style.FontWeight(700), style.LineHeight(1.3), style.TextColor(colImgTextMain))
 						if row.IsDerived || row.IsSpecialist || row.AozNumber > 0 {
-							ui.Row(c).Gap(4).Wrap().Children(func() {
+							ui.Row().Style(style.Gap(4), style.Wrap(true)).Children(func() {
 								if row.IsDerived {
-									a.drawExportPill(c, i18n.T(a.doc.Lang, "actions.badge_derived"))
+									a.drawExportPill(i18n.T(a.doc.Lang, "actions.badge_derived"))
 								}
 								if row.IsSpecialist {
-									a.drawExportPill(c, i18n.T(a.doc.Lang, "actions.badge_specialist"))
+									a.drawExportPill(i18n.T(a.doc.Lang, "actions.badge_specialist"))
 								}
 								if row.AozNumber > 0 {
 									aozLbl := fmt.Sprintf("#%03d", row.AozNumber)
 									if row.AozRank > 0 {
 										aozLbl += " · " + i18n.Tf(a.doc.Lang, "common.stars", "stars", strconv.Itoa(row.AozRank))
 									}
-									a.drawExportPill(c, aozLbl)
+									a.drawExportPill(aozLbl)
 								}
 							})
 						}
@@ -740,59 +770,53 @@ func (a *renderedActionAssets) renderActionRowBlock(row ActionSheetRow) *image.R
 				})
 
 				// 元数据明细行
-				ui.Column(c).FillWidth().Gap(3).Padding(0, 0, 0, 2).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.Gap(3), style.Padding(0, 0, 0, 2)).Children(func() {
 					if row.Level > 0 || row.ClassJobIconID > 0 {
-						ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+						ui.Row().Style(style.Gap(5), style.Align(style.Center)).Children(func() {
 							if bmp := a.icons[row.ClassJobIconID]; bmp != nil {
-								ui.Box(c).Size(16, 16).Radius(3).Clip().Center().Shrink(0).Children(func() {
-									ui.Image(c, bmp).Size(16, 16).Fit(ui.Contain)
+								ui.Box().Style(style.Width(16), style.Height(16), style.Radius(3), style.Overflow(style.Clip), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+									ui.Image(bmp).Fit(ui.Contain).Style(style.Width(16), style.Height(16))
 								})
 							}
 							if row.Level > 0 {
-								ui.Text(c, fmt.Sprintf("Lv.%d", row.Level)).Font(a.fontFamily).
-									FontSize(12.5).FontWeight(600).FontFeatures("tnum").TextColor(colImgTextMain).SingleLine()
+								ui.Textf("Lv.%d", row.Level).Style(style.Font(a.fontFamily), style.FontSize(12.5), style.FontWeight(600), style.FontFeatures("tnum"), style.TextColor(colImgTextMain), style.SingleLine(true))
 							}
 							if row.CategoryName != "" {
-								ui.Text(c, row.CategoryName).Font(a.fontFamily).
-									FontSize(12).TextColor(colImgTextSub).SingleLine()
+								ui.Text(row.CategoryName).Style(style.Font(a.fontFamily), style.FontSize(12), style.TextColor(colImgTextSub), style.SingleLine(true))
 							}
 						})
 					} else if row.CategoryName != "" {
-						ui.Text(c, row.CategoryName).Font(a.fontFamily).
-							FontSize(12.5).FontWeight(500).TextColor(colImgTextSub).SingleLine()
+						ui.Text(row.CategoryName).Style(style.Font(a.fontFamily), style.FontSize(12.5), style.FontWeight(500), style.TextColor(colImgTextSub), style.SingleLine(true))
 					}
 
 					if row.Source != "craft" {
-						a.drawMetaIconLine(c, svgActionMetaCast, colImgMetaCast, i18n.T(a.doc.Lang, "actions_export.meta_cast"), row.CastText)
+						a.drawMetaIconLine(svgActionMetaCast, colImgMetaCast, i18n.T(a.doc.Lang, "actions_export.meta_cast"), row.CastText)
 						recastVal := row.RecastText
 						if row.ChargesText != "" {
 							recastVal += " · " + row.ChargesText
 						}
-						a.drawMetaIconLine(c, svgActionMetaRecast, colImgMetaRecast, i18n.T(a.doc.Lang, "actions_export.meta_recast"), recastVal)
-						a.drawMetaIconLine(c, svgActionMetaCost, colImgMetaCost, i18n.T(a.doc.Lang, "actions_export.meta_cost"), row.CostText)
-						a.drawMetaIconLine(c, svgActionMetaRange, colImgMetaRange, i18n.T(a.doc.Lang, "actions_export.meta_range"), row.RangeText)
-						a.drawMetaIconLine(c, svgActionMetaRadius, colImgMetaRadius, i18n.T(a.doc.Lang, "actions_export.meta_radius"), row.RadiusText)
+						a.drawMetaIconLine(svgActionMetaRecast, colImgMetaRecast, i18n.T(a.doc.Lang, "actions_export.meta_recast"), recastVal)
+						a.drawMetaIconLine(svgActionMetaCost, colImgMetaCost, i18n.T(a.doc.Lang, "actions_export.meta_cost"), row.CostText)
+						a.drawMetaIconLine(svgActionMetaRange, colImgMetaRange, i18n.T(a.doc.Lang, "actions_export.meta_range"), row.RangeText)
+						a.drawMetaIconLine(svgActionMetaRadius, colImgMetaRadius, i18n.T(a.doc.Lang, "actions_export.meta_radius"), row.RadiusText)
 					} else {
-						a.drawMetaIconLine(c, svgActionMetaCost, colImgMetaCost, i18n.T(a.doc.Lang, "actions_export.meta_cost"), row.CostText)
+						a.drawMetaIconLine(svgActionMetaCost, colImgMetaCost, i18n.T(a.doc.Lang, "actions_export.meta_cost"), row.CostText)
 					}
 				})
 			})
 
 			// 右列：完整技能效果说明与关联/习得脚注
-			ui.Column(c).Width(actionImgRightColW).Shrink(0).Gap(6).Children(func() {
+			ui.Column().Style(style.Width(actionImgRightColW), style.NoShrink(true), style.Gap(6)).Children(func() {
 				desc := row.Description
 				if desc == "" {
 					desc = "-"
 				}
-				ui.Text(c, desc).Font(a.fontFamily).FontSize(13.5).LineHeight(1.62).
-					FontFeatures("tnum").TextColor(colImgTextBody)
+				ui.Text(desc).Style(style.Font(a.fontFamily), style.FontSize(13.5), style.LineHeight(1.62), style.FontFeatures("tnum"), style.TextColor(colImgTextBody))
 				if row.RelationsText != "" {
-					ui.Text(c, row.RelationsText).Font(a.fontFamily).FontSize(11.5).LineHeight(1.45).
-						TextColor(colImgTextMuted)
+					ui.Text(row.RelationsText).Style(style.Font(a.fontFamily), style.FontSize(11.5), style.LineHeight(1.45), style.TextColor(colImgTextMuted))
 				}
 				if row.AozLore != "" {
-					ui.Text(c, row.AozLore).Font(a.fontFamily).FontSize(11.5).LineHeight(1.45).
-						TextColor(colImgTextMuted)
+					ui.Text(row.AozLore).Style(style.Font(a.fontFamily), style.FontSize(11.5), style.LineHeight(1.45), style.TextColor(colImgTextMuted))
 				}
 			})
 		})
@@ -800,40 +824,35 @@ func (a *renderedActionAssets) renderActionRowBlock(row ActionSheetRow) *image.R
 }
 
 func (a *renderedActionAssets) renderTraitRowBlock(row ActionSheetRow) *image.RGBA {
-	return a.blockRender.renderBlock(colImgParchment, func(c *ui.Context) {
-		ui.Row(c).FillWidth().Padding(12, actionImgPadXDIP).Gap(actionImgColGapDIP).
-			Background(colImgParchment).AlignItems(ui.Start).Children(func() {
-			ui.Column(c).Width(actionImgLeftColDIP).Shrink(0).Gap(6).Children(func() {
-				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-					a.drawExportGameIcon(c, row.IconID, 40, 6)
-					ui.Text(c, row.Name).Font(a.fontFamily).FontSize(14.5).FontWeight(700).
-						LineHeight(1.3).TextColor(colImgTextMain).Grow(1).Shrink(1)
+	return a.blockRender.renderBlock(colImgParchment, func() {
+		ui.Row().Style(style.Width(style.Fill), style.Padding(12, actionImgPadXDIP), style.Gap(actionImgColGapDIP), style.Background(colImgParchment), style.Align(style.Start)).Children(func() {
+			ui.Column().Style(style.Width(actionImgLeftColDIP), style.NoShrink(true), style.Gap(6)).Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Gap(10), style.Align(style.Center)).Children(func() {
+					a.drawExportGameIcon(row.IconID, 40, 6)
+					ui.Text(row.Name).Style(style.Font(a.fontFamily), style.FontSize(14.5), style.FontWeight(700), style.LineHeight(1.3), style.TextColor(colImgTextMain), style.Grow(1), style.Shrink(1))
 				})
 				if row.Level > 0 || row.ClassJobIconID > 0 {
-					ui.Row(c).Gap(5).AlignItems(ui.Center).Padding(0, 0, 0, 2).Children(func() {
+					ui.Row().Style(style.Gap(5), style.Align(style.Center), style.Padding(0, 0, 0, 2)).Children(func() {
 						if bmp := a.icons[row.ClassJobIconID]; bmp != nil {
-							ui.Box(c).Size(16, 16).Radius(3).Clip().Center().Shrink(0).Children(func() {
-								ui.Image(c, bmp).Size(16, 16).Fit(ui.Contain)
+							ui.Box().Style(style.Width(16), style.Height(16), style.Radius(3), style.Overflow(style.Clip), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+								ui.Image(bmp).Fit(ui.Contain).Style(style.Width(16), style.Height(16))
 							})
 						}
 						if row.Level > 0 {
-							ui.Text(c, fmt.Sprintf("Lv.%d", row.Level)).Font(a.fontFamily).
-								FontSize(12.5).FontWeight(600).FontFeatures("tnum").TextColor(colImgTextMain).SingleLine()
+							ui.Textf("Lv.%d", row.Level).Style(style.Font(a.fontFamily), style.FontSize(12.5), style.FontWeight(600), style.FontFeatures("tnum"), style.TextColor(colImgTextMain), style.SingleLine(true))
 						}
 					})
 				}
 			})
 
-			ui.Column(c).Width(actionImgRightColW).Shrink(0).Gap(6).Children(func() {
+			ui.Column().Style(style.Width(actionImgRightColW), style.NoShrink(true), style.Gap(6)).Children(func() {
 				desc := row.Description
 				if desc == "" {
 					desc = "-"
 				}
-				ui.Text(c, desc).Font(a.fontFamily).FontSize(13.5).LineHeight(1.62).
-					FontFeatures("tnum").TextColor(colImgTextBody)
+				ui.Text(desc).Style(style.Font(a.fontFamily), style.FontSize(13.5), style.LineHeight(1.62), style.FontFeatures("tnum"), style.TextColor(colImgTextBody))
 				if row.RelationsText != "" {
-					ui.Text(c, row.RelationsText).Font(a.fontFamily).FontSize(11.5).LineHeight(1.45).
-						TextColor(colImgTextMuted)
+					ui.Text(row.RelationsText).Style(style.Font(a.fontFamily), style.FontSize(11.5), style.LineHeight(1.45), style.TextColor(colImgTextMuted))
 				}
 			})
 		})
@@ -845,43 +864,39 @@ func (a *renderedActionAssets) renderFooterBlock(rightText string) *image.RGBA {
 	if a.doc.GameVersion != "" {
 		leftText += " · v" + a.doc.GameVersion
 	}
-	return a.blockRender.renderBlock(colImgFooterBg, func(c *ui.Context) {
-		ui.Row(c).FillWidth().Padding(9, actionImgPadXDIP).Background(colImgFooterBg).
-			BorderWidth(1, 0, 0, 0).BorderColor(colImgOuterBorder).
-			Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, leftText).Font(a.fontFamily).FontSize(11).FontFeatures("tnum").TextColor(colImgTextMuted).SingleLine()
-			ui.Text(c, rightText).Font(a.fontFamily).FontSize(11).FontWeight(600).FontFeatures("tnum").TextColor(colImgTextSub).SingleLine()
+	return a.blockRender.renderBlock(colImgFooterBg, func() {
+		ui.Row().Style(style.Width(style.Fill), style.Padding(9, actionImgPadXDIP), style.Background(colImgFooterBg), style.BorderColor(colImgOuterBorder), style.Justify(style.SpaceBetween), style.Align(style.Center), style.BorderWidth(1, 0, 0, 0)).Children(func() {
+			ui.Text(leftText).Style(style.Font(a.fontFamily), style.FontSize(11), style.FontFeatures("tnum"), style.TextColor(colImgTextMuted), style.SingleLine(true))
+			ui.Text(rightText).Style(style.Font(a.fontFamily), style.FontSize(11), style.FontWeight(600), style.FontFeatures("tnum"), style.TextColor(colImgTextSub), style.SingleLine(true))
 		})
 	})
 }
 
-func (a *renderedActionAssets) drawExportGameIcon(c *ui.Context, iconID int, size, radius float32) {
+func (a *renderedActionAssets) drawExportGameIcon(iconID int, size, radius float32) {
 	bmp := a.icons[iconID]
-	box := ui.Box(c).Size(size, size).Shrink(0).Radius(radius).
-		Background(colImgIconFallbackBg).Border(1, colImgIconBorder).Clip().Center()
+	box := ui.Box().Style(style.Width(size), style.Height(size), style.NoShrink(true), style.Radius(radius), style.Background(colImgIconFallbackBg), style.BorderWidth(1), style.BorderColor(colImgIconBorder), style.Overflow(style.Clip), style.Align(style.Center), style.Justify(style.Center))
 	if bmp != nil {
 		box.Children(func() {
-			ui.Image(c, bmp).Size(size-2, size-2).Fit(ui.Contain)
+			ui.Image(bmp).Fit(ui.Contain).Style(style.Width(size-2), style.Height(size-2))
 		})
 	} else {
 		box.Children(func() {
-			ui.Icon(c, svgActionIconFallback).Size(size*0.45, size*0.45).TextColor(colImgTextMuted)
+			ui.Icon(svgActionIconFallback).Style(style.Width(size*0.45), style.Height(size*0.45), style.TextColor(colImgTextMuted))
 		})
 	}
 }
 
-func (a *renderedActionAssets) drawExportPill(c *ui.Context, label string) {
-	ui.Box(c).Padding(1, 6).Radius(4).Background(colImgPillBg).Border(1, colImgPillBorder).Children(func() {
-		ui.Text(c, label).Font(a.fontFamily).FontSize(11).FontWeight(500).FontFeatures("tnum").TextColor(colImgTextSub).SingleLine()
+func (a *renderedActionAssets) drawExportPill(label string) {
+	ui.Box().Style(style.Padding(1, 6), style.Radius(4), style.Background(colImgPillBg), style.BorderWidth(1), style.BorderColor(colImgPillBorder)).Children(func() {
+		ui.Text(label).Style(style.Font(a.fontFamily), style.FontSize(11), style.FontWeight(500), style.FontFeatures("tnum"), style.TextColor(colImgTextSub), style.SingleLine(true))
 	})
 }
 
-func (a *renderedActionAssets) drawMetaIconLine(c *ui.Context, ico *ui.SVG, icoCol ui.Color, label, val string) {
-	ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, ico).Size(12.5, 12.5).TextColor(icoCol).Shrink(0)
-		ui.Text(c, label).Font(a.fontFamily).FontSize(11.5).TextColor(colImgTextMuted).SingleLine().Shrink(0)
-		ui.Text(c, val).Font(a.fontFamily).FontSize(12).FontWeight(500).FontFeatures("tnum").
-			TextColor(colImgTextMain).Grow(1).Shrink(1)
+func (a *renderedActionAssets) drawMetaIconLine(ico *ui.SVG, icoCol style.Color, label, val string) {
+	ui.Row().Style(style.Width(style.Fill), style.Gap(5), style.Align(style.Center)).Children(func() {
+		ui.Icon(ico).Style(style.Width(12.5), style.Height(12.5), style.TextColor(icoCol), style.NoShrink(true))
+		ui.Text(label).Style(style.Font(a.fontFamily), style.FontSize(11.5), style.TextColor(colImgTextMuted), style.SingleLine(true), style.NoShrink(true))
+		ui.Text(val).Style(style.Font(a.fontFamily), style.FontSize(12), style.FontWeight(500), style.FontFeatures("tnum"), style.TextColor(colImgTextMain), style.Grow(1), style.Shrink(1))
 	})
 }
 

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/InfSein/xiv-explorer/internal/config"
@@ -27,12 +28,13 @@ type cachedIconPreview struct {
 	err     string
 }
 
-// iconTileBitmapCache 为「图标」网格提供按多变体/分辨率索引的异步有界贴图缓存。
+// iconTileBitmapCache 为「图标」网格提供按多变体/分辨率索引的异步有界贴图缓存（按单格信号局部刷新，避免打断网格滚动）。
 type iconTileBitmapCache struct {
 	mu      sync.Mutex
 	maxSize int
 	order   []string
 	bitmaps map[string]*ui.Bitmap
+	sigs    map[string]*ui.Signal[*ui.Bitmap]
 	missing map[string]bool
 	pending map[string]bool
 	sem     chan struct{}
@@ -45,6 +47,7 @@ func newIconTileBitmapCache(maxSize int) *iconTileBitmapCache {
 	return &iconTileBitmapCache{
 		maxSize: maxSize,
 		bitmaps: make(map[string]*ui.Bitmap, maxSize),
+		sigs:    make(map[string]*ui.Signal[*ui.Bitmap], maxSize),
 		missing: make(map[string]bool),
 		pending: make(map[string]bool),
 		sem:     make(chan struct{}, 6),
@@ -58,30 +61,36 @@ func (c *iconTileBitmapCache) Clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.order = c.order[:0]
-	clear(c.bitmaps)
+	c.bitmaps = make(map[string]*ui.Bitmap, c.maxSize)
+	c.sigs = make(map[string]*ui.Signal[*ui.Bitmap], c.maxSize)
 	clear(c.missing)
 	clear(c.pending)
 }
 
-func (c *iconTileBitmapCache) Get(svc *gamedata.Service, win *mygo.Window, langTag string, iconID int, variant string, hr1 bool) (*ui.Bitmap, bool) {
+func (c *iconTileBitmapCache) GetSignal(svc *gamedata.Service, win *mygo.Window, langTag string, iconID int, variant string, hr1 bool) *ui.Signal[*ui.Bitmap] {
 	if c == nil || svc == nil || iconID < 0 {
-		return nil, false
+		return nil
 	}
 	key := fmt.Sprintf("%s|%d|%s|%v", langTag, iconID, variant, hr1)
 
 	c.mu.Lock()
+	sig, hasSig := c.sigs[key]
 	if bmp, ok := c.bitmaps[key]; ok {
+		if !hasSig {
+			sig = ui.NewSignal(bmp)
+			c.sigs[key] = sig
+		}
 		c.mu.Unlock()
-		return bmp, true
+		return sig
 	}
-	if c.missing[key] || c.pending[key] {
-		c.mu.Unlock()
-		return nil, false
+	if !hasSig {
+		sig = ui.NewSignal[*ui.Bitmap](nil)
+		c.sigs[key] = sig
 	}
 	// 无窗口的测试上下文跳过后台协程解码，保持渲染帧确定且无并发残留
-	if win == nil {
+	if c.missing[key] || c.pending[key] || win == nil {
 		c.mu.Unlock()
-		return nil, false
+		return sig
 	}
 	c.pending[key] = true
 	c.mu.Unlock()
@@ -106,17 +115,32 @@ func (c *iconTileBitmapCache) Get(svc *gamedata.Service, win *mygo.Window, langT
 					evict := c.order[0]
 					c.order = c.order[1:]
 					delete(c.bitmaps, evict)
+					delete(c.sigs, evict)
 				}
 				c.order = append(c.order, key)
 			}
 			c.bitmaps[key] = bmp
 		}
+		targetSig := c.sigs[key]
 		c.mu.Unlock()
 
-		win.Update(func() {})
+		if targetSig != nil && bmp != nil {
+			win.Update(func() {
+				targetSig.Set(bmp)
+			})
+		}
 	}()
 
-	return nil, false
+	return sig
+}
+
+func (c *iconTileBitmapCache) Get(svc *gamedata.Service, win *mygo.Window, langTag string, iconID int, variant string, hr1 bool) (*ui.Bitmap, bool) {
+	sig := c.GetSignal(svc, win, langTag, iconID, variant, hr1)
+	if sig == nil {
+		return nil, false
+	}
+	bmp := sig.Peek()
+	return bmp, bmp != nil
 }
 
 func (a *App) hasIconGroup(groupID int) bool {
@@ -166,9 +190,10 @@ func (a *App) refreshIcons(resetScroll bool) {
 		a.selectedIconDetail = nil
 	}
 
-	if resetScroll {
-		a.iconGridState.ScrollTo(0, ui.Start)
+	if resetScroll && a.iconGridScroll != nil {
+		a.iconGridScroll.ScrollTo(0, 0)
 	}
+	a.markSearchDirty()
 }
 
 func (a *App) restorePersistedIconSelection() bool {
@@ -197,7 +222,6 @@ func (a *App) restorePersistedIconSelection() bool {
 		a.refreshIcons(false)
 	}
 	if a.iconGridSelIdx >= 0 {
-		a.iconGridState.ScrollIntoView(a.iconGridSelIdx)
 		a.iconPendingScrollToSel = true
 	}
 	return a.selectedIconID == targetID
@@ -226,7 +250,7 @@ func (a *App) selectIconEntry(entry gamedata.IconEntry, keepVariant bool) {
 	a.selectedIconID = entry.ID
 	a.selectedIconDetail = &cp
 	if prevID != entry.ID {
-		a.iconInspectorScroll.Y = 0
+		resetScroll(a.iconInspectorScroll)
 		a.iconSingleExportMsg = ""
 		a.iconSingleExportIsErr = false
 	}
@@ -320,13 +344,18 @@ func (a *App) ensureSelectedIconPreviewLoaded() {
 	}
 
 	a.iconPreviewCache[key] = &cachedIconPreview{loading: true}
+	win := a.win
 	go func() {
 		res := decodePreview()
-		a.dispatchUI(func() {
+		win.Update(func() {
 			if a.service != svc {
 				return
 			}
 			a.iconPreviewCache[key] = res
+			a.markIconInspectDirty()
+			if a.iconLightboxOpen {
+				a.markModalDirty()
+			}
 		})
 	}()
 }
@@ -396,31 +425,34 @@ func formatIconBytes(size int) string {
 }
 
 // renderIconsView 绘制【资源 -> 图标】浏览、属性预览与 SaintCoinach 规范导出工作台。
-func (a *App) renderIconsView(c *ui.Context) {
-	kitPanel(c, a.panelRadius(c)).Fill().Children(func() {
-		a.renderIconsHeader(c)
+func (a *App) renderIconsView() {
+	kitPanel(a.panelRadius()).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		a.renderIconsHeader()
 
 		// 若后台全量图标索引仍在静默扫描中（或失败），向用户展示清晰加载状态提示
 		if a.isIconIndexPending() {
 			if a.iconIndexError != "" && !a.iconIndexLoading {
-				kitEmpty(c, icoAlertCircle, a.t("icons.title"), a.tf("icons.loading_error", "err", a.iconIndexError), func() {
-					if kitButton(c, "icons-retry-load-btn", a.t("icons.retry_load"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
+				kitEmpty(icoAlertCircle, a.t("icons.title"), a.tf("icons.loading_error", "err", a.iconIndexError), func() {
+					kitButton("icons-retry-load-btn", a.t("icons.retry_load"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
 						a.startBackgroundIconIndexLoad()
-					}
+						a.markDirty()
+					})
 				})
 			} else {
-				kitLoading(c, a.t("icons.loading_title"), a.t("icons.loading_desc"))
+				kitLoading(a.t("icons.loading_title"), a.t("icons.loading_desc"))
 			}
 			return
 		}
 
-		ui.Row(c).Grow(1).Shrink(1).MinHeight(0).FillWidth().Children(func() {
-			kitResizer(c, "icons-group-split", &a.iconGroupListW, iconGroupListMinWidth, iconGroupListMaxWidth, 0, a.t("shell.resize_icon_groups"),
-				func() { a.renderIconGroupPane(c) },
+		ui.Row().Style(s.Grow(1), s.Shrink(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
+			kitResizer("icons-group-split", &a.iconGroupListW, iconGroupListMinWidth, iconGroupListMaxWidth, 0, a.t("shell.resize_icon_groups"),
+				func() { a.renderIconGroupPane() },
 				func() {
-					ui.Row(c).Fill().Children(func() {
-						a.renderIconGridPane(c)
-						a.renderIconInspectorPane(c)
+					ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+						a.renderIconGridPane()
+						ui.DynamicOn(a.rx.iconInspectRev.Get, func(uint64) {
+							a.renderIconInspectorPane()
+						})
 					})
 				},
 			)
@@ -428,8 +460,8 @@ func (a *App) renderIconsView(c *ui.Context) {
 	})
 }
 
-func (a *App) renderIconsHeader(c *ui.Context) {
-	t := themeOf(c)
+func (a *App) renderIconsHeader() {
+	t := themeOf()
 	pending := a.isIconIndexPending()
 	totalIcons := 0
 	totalGroups := 0
@@ -438,54 +470,55 @@ func (a *App) renderIconsHeader(c *ui.Context) {
 		totalGroups = a.status.Stats.TotalIconGroups
 	}
 
-	ui.Column(c).FillWidth().Padding(12, 16, 10, 16).Gap(8).
-		BorderWidth(0, 0, hairline, 0).BorderColor(t.border).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Padding(12, 16, 10, 16), s.Gap(8), s.BorderColor(t.border), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
 		// 顶栏：页面标题、有效总量统计、导出弹窗入口
-		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(12).Wrap().Children(func() {
-			ui.Row(c).Gap(10).AlignItems(ui.Baseline).Wrap().Children(func() {
-				ui.Text(c, a.t("icons.title")).FontSize(t.text.base).FontWeight(600).TextColor(t.foreground).SingleLine()
+		ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(12), s.Wrap(true)).Children(func() {
+			ui.Row().Style(s.Gap(10), s.Align(s.Baseline), s.Wrap(true)).Children(func() {
+				ui.Text(a.t("icons.title")).Style(s.FontSize(t.text.base), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true))
 				if pending {
-					ui.Text(c, a.t("icons.loading_badge")).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
+					ui.Text(a.t("icons.loading_badge")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
 				} else {
-					numText(c, a.tf("icons.summary_stats",
+					numText(a.tf("icons.summary_stats",
 						"groups", formatInt(totalGroups),
 						"icons", formatInt(totalIcons),
-					)).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
+					)).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
 				}
 			})
 
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 				if a.iconQuery.GroupID >= 0 {
-					if kitButton(c, "icons-export-group-btn", a.t("icons.export_group_btn"), btnOpts{
+					kitButton("icons-export-group-btn", a.t("icons.export_group_btn"), btnOpts{
 						variant:  btnOutline,
 						size:     btnSizeSm,
 						icon:     icoFolder,
 						disabled: pending,
-					}) {
+					}).OnClick(func() {
 						a.openIconExportModal(true)
-					}
+						a.markDirty()
+					})
 				}
-				if kitButton(c, "icons-export-all-btn", a.t("icons.export_btn"), btnOpts{
+				kitButton("icons-export-all-btn", a.t("icons.export_btn"), btnOpts{
 					variant:  btnDefault,
 					size:     btnSizeSm,
 					icon:     icoDownload,
 					disabled: pending,
-				}) {
+				}).OnClick(func() {
 					a.openIconExportModal(false)
-				}
+					a.markDirty()
+				})
 			})
 		})
 
 		// 次栏：编号/名称检索框 + 变体特征筛选胶囊
-		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
-			ui.Box(c).Grow(1).Shrink(1).MinWidth(220).Children(func() {
-				a.renderPageSearchInput(c, "icons-page-search", &a.iconQuery.Q,
+		ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center), s.Wrap(true)).Children(func() {
+			ui.Box().Style(s.Grow(1), s.Shrink(1), s.MinWidth(220)).Children(func() {
+				a.renderPageSearchInput("icons-page-search", &a.iconQuery.Q,
 					a.t("icons.search_placeholder"), a.t("icons.search_label"), func() {
 						a.refreshIcons(true)
 					})
 			})
 
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
 				filters := []struct {
 					id    string
 					label string
@@ -495,22 +528,23 @@ func (a *App) renderIconsHeader(c *ui.Context) {
 				}
 				for _, flt := range filters {
 					active := a.iconQuery.VariantFilter == flt.id || (a.iconQuery.VariantFilter == "" && flt.id == "all")
-					if kitToggleChip(c, "icons-flt-"+flt.id, flt.label, "", active, nil) {
+					kitToggleChip("icons-flt-"+flt.id, flt.label, "", active, nil).OnClick(func() {
 						a.iconQuery.VariantFilter = flt.id
 						a.refreshIcons(true)
-					}
+						a.markDirty()
+					})
 				}
-				if a.renderLatestFilterChip(c, "icons-flt-latest-new", a.latestIconCount(), a.iconQuery.NewOnly) {
+				a.renderLatestFilterChip("icons-flt-latest-new", a.latestIconCount(), a.iconQuery.NewOnly, func() {
 					a.iconQuery.NewOnly = !a.iconQuery.NewOnly
 					a.refreshIcons(true)
-				}
+				})
 			})
 		})
 	})
 }
 
-func (a *App) renderIconGroupPane(c *ui.Context) {
-	t := themeOf(c)
+func (a *App) renderIconGroupPane() {
+	t := themeOf()
 	var groups []gamedata.IconGroupInfo
 	totalIcons := 0
 	if a.service != nil {
@@ -520,210 +554,253 @@ func (a *App) renderIconGroupPane(c *ui.Context) {
 		totalIcons = a.status.Stats.TotalIcons
 	}
 
-	ui.Column(c).Fill().Background(t.sidebar).BorderWidth(0, hairline, 0, 0).BorderColor(t.border).Children(func() {
-		ui.Column(c).FillWidth().Padding(10, 12).Gap(6).
-			BorderWidth(0, 0, hairline, 0).BorderColor(t.border).Children(func() {
-			ui.Column(c).FillWidth().Gap(2).Children(func() {
-				ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(6).Children(func() {
-					ui.Text(c, a.t("icons.groups_title")).FontSize(t.text.xs).FontWeight(600).TextColor(t.foreground).SingleLine()
-					numText(c, a.tf("icons.groups_count", "count", formatInt(len(groups)))).
-						FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(t.sidebar), s.BorderColor(t.border), s.BorderWidth(0, hairline, 0, 0)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12), s.Gap(6), s.BorderColor(t.border), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(6)).Children(func() {
+					ui.Text(a.t("icons.groups_title")).Style(s.FontSize(t.text.xs), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true))
+					numText(a.tf("icons.groups_count", "count", formatInt(len(groups)))).
+						Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true))
 				})
-				ui.Text(c, a.t("icons.groups_subtitle")).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+				ui.Text(a.t("icons.groups_subtitle")).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true))
 			})
-			grpInp := kitInput(c, "icons-group-filter", &a.iconGroupFilterQ, kitInputOpts{
+			grpInp := kitInput("icons-group-filter", &a.iconGroupFilterQ, kitInputOpts{
 				placeholder: a.t("icons.groups_filter_placeholder"),
 				label:       a.t("icons.groups_filter_placeholder"),
 				size:        btnSizeXs,
 				tintBg:      true,
 				clearable:   true,
+				sig:         a.strSig(&a.iconGroupFilterQ),
 			})
-			if grpInp.Changed() {
-				a.iconGroupScroll.Y = 0
-			}
+			grpInp.OnChange(func() {
+				resetScroll(a.iconGroupScroll)
+				a.markSearchDirty()
+			})
 		})
 
-		grpQ := strings.TrimSpace(strings.TrimPrefix(a.iconGroupFilterQ, "#"))
-		ui.Scroll(c.Key("icons-group-scroll")).TrackScroll(&a.iconGroupScroll).Grow(1).Shrink(1).FillWidth().MinHeight(0).Children(func() {
-			ui.Column(c).FillWidth().Padding(6, 8).Gap(2).Children(func() {
-				if grpQ == "" {
-					allSelected := a.iconQuery.GroupID < 0
-					if a.renderIconGroupRow(c, "ic-grp-all", a.t("icons.group_all"), "", formatInt(totalIcons), allSelected) {
-						a.selectIconGroup(-1)
+		ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+			grpQ := strings.TrimSpace(strings.TrimPrefix(a.iconGroupFilterQ, "#"))
+			ui.ScrollView().Key("icons-group-scroll").TrackScroll(a.iconGroupScroll).Style(s.Grow(1), s.Shrink(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(6, 8), s.Gap(2)).Children(func() {
+					if grpQ == "" {
+						allSelected := a.iconQuery.GroupID < 0
+						a.renderIconGroupRow("ic-grp-all", a.t("icons.group_all"), "", formatInt(totalIcons), allSelected).OnClick(func() {
+							a.selectIconGroup(-1)
+							a.markContentDirty()
+						})
 					}
-				}
-				for _, g := range groups {
-					if grpQ != "" && !strings.Contains(g.Code, grpQ) && !strings.Contains(g.RangeLabel, grpQ) {
-						continue
+					for _, g := range groups {
+						if grpQ != "" && !strings.Contains(g.Code, grpQ) && !strings.Contains(g.RangeLabel, grpQ) {
+							continue
+						}
+						sel := a.iconQuery.GroupID == g.GroupID
+						gid := g.GroupID
+						a.renderIconGroupRow("ic-grp-"+g.Code, g.Code, g.RangeLabel, formatInt(g.Count), sel).OnClick(func() {
+							a.selectIconGroup(gid)
+							a.markContentDirty()
+						})
 					}
-					sel := a.iconQuery.GroupID == g.GroupID
-					if a.renderIconGroupRow(c, "ic-grp-"+g.Code, g.Code, g.RangeLabel, formatInt(g.Count), sel) {
-						a.selectIconGroup(g.GroupID)
-					}
-				}
+				})
 			})
 		})
 	})
 }
 
-func (a *App) renderIconGroupRow(c *ui.Context, key, title, subtitle, countText string, selected bool) bool {
-	t := themeOf(c)
-	row := ui.ButtonBase(c.Key(key)).FillWidth().Padding(7, 10).Radius(t.radius.lg).
-		Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
-	switch {
-	case selected && row.Hovered():
-		row.Background(t.tint(2.25))
-	case selected:
-		row.Background(t.tint(1.75))
-	case row.Hovered():
-		row.Background(t.tint(1))
-	}
+func (a *App) renderIconGroupRow(key, title, subtitle, countText string, selected bool) ui.Element {
+	t := themeOf()
+	row := ui.ButtonBase().Key(key).Group().Style(
+		s.Width(s.Fill), s.Padding(7, 10), s.Radius(t.radius.lg),
+		s.Cursor(s.CursorPointer), colorTransition(motionFast), kitListRowStyle(selected),
+	)
 	titleCol := t.subdued
 	fw := 500
 	if selected {
 		titleCol = t.foreground
 		fw = 600
-	} else if row.Hovered() {
-		titleCol = t.foreground
 	}
 	row.Children(func() {
-		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(6).Children(func() {
-			ui.Column(c).Gap(1).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-				numText(c, title).FontSize(t.text.xs).FontWeight(fw).TextColor(titleCol).SingleLine()
+		ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(6)).Children(func() {
+			ui.Column().Style(s.Gap(1), s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
+				tx := numText(title).Style(s.FontSize(t.text.xs), s.FontWeight(s.Weight(fw)), s.TextColor(titleCol), s.SingleLine(true))
+				if !selected {
+					tx.Style(s.GroupHover(s.TextColor(t.foreground)))
+				}
 				if subtitle != "" {
-					numText(c, subtitle).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+					numText(subtitle).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true))
 				}
 			})
-			numText(c, countText).FontSize(t.text.micro).FontWeight(500).TextColor(t.muted).SingleLine().Shrink(0)
+			numText(countText).Style(s.FontSize(t.text.micro), s.FontWeight(500), s.TextColor(t.muted), s.SingleLine(true), s.NoShrink(true))
 		})
 	})
-	return row.Clicked()
+	return row
 }
 
-func (a *App) renderIconGridPane(c *ui.Context) {
-	t := themeOf(c)
-	items := a.iconRes.Items
+func (a *App) renderIconGridPane() {
+	t := themeOf()
 
-	ui.Column(c).Grow(1).Shrink(1).MinWidth(0).FillHeight().Children(func() {
-		// 当前展示状态条
-		banner := a.tf("icons.grid_banner_all", "shown", formatInt(len(items)))
-		if a.iconQuery.GroupID >= 0 {
-			code := sqpack.IconGroupCode(a.iconQuery.GroupID)
-			rangeText := fmt.Sprintf("%s – %06d", code, a.iconQuery.GroupID+sqpack.IconGroupSize-1)
-			banner = a.tf("icons.grid_banner_group",
-				"group", code,
-				"range", rangeText,
-				"shown", formatInt(len(items)),
-			)
-		}
-		ui.Row(c).FillWidth().Padding(8, 16).Justify(ui.SpaceBetween).AlignItems(ui.Center).
-			BorderWidth(0, 0, hairline, 0).BorderColor(t.border).Children(func() {
-			numText(c, banner).FontSize(t.text.micro).TextColor(t.muted).SingleLine().Grow(1).Shrink(1)
-		})
-
-		if len(items) == 0 {
-			kitEmpty(c, icoImage, a.t("icons.empty_title"), a.t("icons.empty_desc"), func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					if a.iconQuery.GroupID >= 0 {
-						if kitButton(c, "icons-empty-show-all", a.t("icons.empty_show_all"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
-							a.selectIconGroup(-1)
-						}
-					}
-					if a.iconQuery.Q != "" || (a.iconQuery.VariantFilter != "" && a.iconQuery.VariantFilter != "all") || a.iconQuery.NewOnly {
-						if kitButton(c, "icons-empty-reset", a.t("icons.empty_reset"), btnOpts{variant: btnDefault, size: btnSizeSm}) {
-							a.iconQuery.Q = ""
-							a.iconQuery.VariantFilter = "all"
-							a.iconQuery.NewOnly = false
-							a.refreshIcons(true)
-						}
-					}
-				})
+	ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+		items := a.iconRes.Items
+		ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
+			// 当前展示状态条
+			banner := a.tf("icons.grid_banner_all", "shown", formatInt(len(items)))
+			if a.iconQuery.GroupID >= 0 {
+				code := sqpack.IconGroupCode(a.iconQuery.GroupID)
+				rangeText := fmt.Sprintf("%s – %06d", code, a.iconQuery.GroupID+sqpack.IconGroupSize-1)
+				banner = a.tf("icons.grid_banner_group",
+					"group", code,
+					"range", rangeText,
+					"shown", formatInt(len(items)),
+				)
+			}
+			ui.Row().Style(s.Width(s.Fill), s.Padding(8, 16), s.Justify(s.SpaceBetween), s.Align(s.Center), s.BorderColor(t.border), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
+				numText(banner).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true), s.Grow(1), s.Shrink(1))
 			})
-			return
-		}
 
-		a.iconGridState.Selected = &a.iconGridSelIdx
-		a.iconGridState.Key = func(i int) any {
-			if i >= 0 && i < len(items) {
-				return items[i].ID
-			}
-			return i
-		}
-		a.iconGridState.Label = func(i int) string {
-			if i >= 0 && i < len(items) {
-				return items[i].Code
-			}
-			return ""
-		}
-		if a.iconPendingScrollToSel && a.iconGridSelIdx >= 0 && a.iconGridSelIdx < len(items) {
-			a.iconGridState.ScrollIntoView(a.iconGridSelIdx)
-			a.iconPendingScrollToSel = false
-		}
-
-		langTag := string(a.Language())
-		ui.Box(c).Grow(1).Shrink(1).FillWidth().MinHeight(0).Padding(8, 12).Children(func() {
-			grid := ui.GridView(c, &a.iconGridState, len(items), 82, 98, func(i int) {
-				if i < 0 || i >= len(items) {
-					return
-				}
-				ic := items[i]
-				isSel := a.selectedIconID == ic.ID
-				codeCol := t.foreground
-				codeWeight := 500
-				if isSel {
-					codeCol = t.primary
-					codeWeight = 600
-				}
-
-				cell := ui.Column(c).Fill().Padding(6, 4).Gap(3).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-					box := ui.Box(c).Size(48, 48).Radius(t.radius.md).
-						Background(t.card).Border(hairline, t.border).Center().Clip()
-					if isSel {
-						box.Border(strokeWidth, t.primary).Background(t.accentSoft)
-					}
-					box.Children(func() {
-						if bmp, ok := a.iconTileCache.Get(a.service, a.win, langTag, ic.ID, ic.DefaultVariant, ic.DefaultHR1); ok && bmp != nil {
-							ui.Image(c, bmp).Size(42, 42).Fit(ui.Contain)
-						} else {
-							ui.Icon(c, icoImage).Size(18, 18).TextColor(t.muted)
+			if len(items) == 0 {
+				kitEmpty(icoImage, a.t("icons.empty_title"), a.t("icons.empty_desc"), func() {
+					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+						if a.iconQuery.GroupID >= 0 {
+							kitButton("icons-empty-show-all", a.t("icons.empty_show_all"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
+								a.selectIconGroup(-1)
+								a.markDirty()
+							})
+						}
+						if a.iconQuery.Q != "" || (a.iconQuery.VariantFilter != "" && a.iconQuery.VariantFilter != "all") || a.iconQuery.NewOnly {
+							kitButton("icons-empty-reset", a.t("icons.empty_reset"), btnOpts{variant: btnDefault, size: btnSizeSm}).OnClick(func() {
+								a.iconQuery.Q = ""
+								a.iconQuery.VariantFilter = "all"
+								a.iconQuery.NewOnly = false
+								a.refreshIcons(true)
+								a.markDirty()
+							})
 						}
 					})
+				})
+				return
+			}
 
-					numText(c, ic.Code).FontSize(t.text.micro).FontWeight(codeWeight).TextColor(codeCol).SingleLine()
-					if a.isNewIcon(ic.ID) {
-						ui.Text(c, a.latestCompactBadgeLabel()).FontSize(t.text.micro).FontWeight(600).TextColor(t.successText).SingleLine()
-					} else {
-						numText(c, a.iconCellMetaTag(ic)).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+			langTag := string(a.Language())
+			selSig := ui.NewSignal(a.selectedIconID)
+			ui.Box().Style(s.Grow(1), s.Shrink(1), s.Width(s.Fill), s.MinHeight(0), s.Padding(8, 12)).Children(func() {
+				grid := ui.GridView(items, func(ic gamedata.IconEntry) int {
+					return ic.ID
+				}, func(ic gamedata.IconEntry, r ui.ListRow) {
+					tileSig := a.iconTileCache.GetSignal(a.service, a.win, langTag, ic.ID, ic.DefaultVariant, ic.DefaultHR1)
+
+					// 外层 GridView 单元格已带 6px 内边距，此处不再叠加垂直内边距并锁定 48×48 正方形槽位不压缩
+					cell := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(3), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+						box := ui.Box().Style(
+							s.Width(48),
+							s.Height(48),
+							s.NoShrink(true),
+							s.Radius(t.radius.md),
+							s.Align(s.Center),
+							s.Justify(s.Center),
+							s.Overflow(s.Clip),
+							s.Dynamic(func() s.Attr {
+								if r.Selected() {
+									return s.Of(s.BorderWidth(strokeWidth), s.BorderColor(t.primaryText.Alpha(0.55)), s.Background(t.background))
+								}
+								return s.Of(s.BorderWidth(hairline), s.BorderColor(t.border), s.Background(t.card))
+							}),
+						)
+						box.Children(func() {
+							ui.DynamicOn(func() *ui.Bitmap {
+								if tileSig == nil {
+									return nil
+								}
+								return tileSig.Get()
+							}, func(bmp *ui.Bitmap) {
+								if bmp != nil {
+									ui.Image(bmp).Fit(ui.Contain).Style(s.Width(42), s.Height(42), s.NoShrink(true))
+								} else {
+									ui.Icon(icoImage).Style(s.Width(18), s.Height(18), s.TextColor(t.muted))
+								}
+							})
+						})
+
+						numText(ic.Code).Style(
+							s.FontSize(t.text.micro),
+							s.SingleLine(true),
+							s.Dynamic(func() s.Attr {
+								if r.Selected() {
+									// 选中时继承 GridView 单元格前景色（聚焦为 AccentText、失焦为 Text），避免蓝底蓝字难以辨认
+									return s.FontWeight(600)
+								}
+								return s.Of(s.FontWeight(500), s.TextColor(t.foreground))
+							}),
+						)
+						if a.isNewIcon(ic.ID) {
+							ui.Text(a.latestCompactBadgeLabel()).Style(
+								s.FontSize(t.text.micro),
+								s.FontWeight(600),
+								s.SingleLine(true),
+								s.Dynamic(func() s.Attr {
+									if r.Selected() {
+										return s.Opacity(0.92)
+									}
+									return s.TextColor(t.successText)
+								}),
+							)
+						} else {
+							numText(a.iconCellMetaTag(ic)).Style(
+								s.FontSize(t.text.micro),
+								s.SingleLine(true),
+								s.Dynamic(func() s.Attr {
+									if r.Selected() {
+										return s.Opacity(0.85)
+									}
+									return s.TextColor(t.muted)
+								}),
+							)
+						}
+					})
+					a.attachIconContextMenu(cell, ic)
+				}).CellSize(84, 102).ItemLabel(func(ic gamedata.IconEntry) string {
+					return ic.Code
+				}).Select(selSig).OnActivate(func(ic gamedata.IconEntry) {
+					a.selectIconEntry(ic, false)
+					a.persistLastVisitedIcon(a.selectedIconID, a.iconQuery.GroupID)
+					a.openIconInspectorLightbox()
+					a.markDirty()
+				}).Style(s.Width(s.Fill), s.Height(s.Fill))
+				grid.TrackScroll(a.iconGridScroll)
+
+				if a.iconPendingScrollToSel && a.iconGridSelIdx >= 0 && a.iconGridSelIdx < len(items) {
+					grid.ScrollTo(a.iconGridSelIdx, s.Center)
+					a.iconPendingScrollToSel = false
+				}
+
+				ui.Watch(selSig.Get, func(id, _ int) {
+					if id == a.selectedIconID {
+						return
+					}
+					for idx, ic := range items {
+						if ic.ID == id {
+							a.iconGridSelIdx = idx
+							a.selectIconEntry(ic, false)
+							a.persistLastVisitedIcon(a.selectedIconID, a.iconQuery.GroupID)
+							a.markIconInspectDirty()
+							break
+						}
 					}
 				})
-				a.attachIconContextMenu(c, cell, ic)
-			}).Fill()
-
-			if grid.Changed() && a.iconGridSelIdx >= 0 && a.iconGridSelIdx < len(items) {
-				a.selectIconEntry(items[a.iconGridSelIdx], false)
-				a.persistLastVisitedIcon(a.selectedIconID, a.iconQuery.GroupID)
-			}
-			if grid.Submitted() && a.iconGridSelIdx >= 0 && a.iconGridSelIdx < len(items) {
-				a.selectIconEntry(items[a.iconGridSelIdx], false)
-				a.persistLastVisitedIcon(a.selectedIconID, a.iconQuery.GroupID)
-				a.openIconInspectorLightbox()
-			}
+			})
 		})
 	})
 }
 
-func (a *App) renderIconInspectorPane(c *ui.Context) {
-	t := themeOf(c)
-	ui.Column(c).Width(292).Shrink(0).FillHeight().Background(t.background).
-		BorderWidth(0, 0, 0, hairline).BorderColor(t.border).Children(func() {
+func (a *App) renderIconInspectorPane() {
+	t := themeOf()
+	ui.Column().Style(s.Width(292), s.NoShrink(true), s.Height(s.Fill), s.Background(t.background), s.BorderColor(t.border), s.BorderWidth(0, 0, 0, hairline)).Children(func() {
 		detail := a.selectedIconDetail
 		if detail == nil || a.selectedIconID < 0 {
-			kitEmpty(c, icoImage, a.t("icons.title"), a.t("icons.inspector_empty"), nil)
+			kitEmpty(icoImage, a.t("icons.title"), a.t("icons.inspector_empty"), nil)
 			return
 		}
 
-		ui.Scroll(c.Key("icons-inspector-scroll")).TrackScroll(&a.iconInspectorScroll).Fill().Children(func() {
-			ui.Column(c).FillWidth().Padding(14, 16).Gap(12).Children(func() {
+		ui.ScrollView().Key("icons-inspector-scroll").TrackScroll(a.iconInspectorScroll).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(14, 16), s.Gap(12)).Children(func() {
 				// 顶部横向概览：左侧高清/标准大图预览（点击放大）+ 右侧编号、相对路径与单图保存按钮
 				relPath := sqpack.IconExportRelPath(detail.ID, a.iconInspectorVariant, a.iconInspectorHR1)
 				a.ensureSelectedIconPreviewLoaded()
@@ -732,53 +809,54 @@ func (a *App) renderIconInspectorPane(c *ui.Context) {
 					prev = a.iconPreviewCache[a.selectedIconPreviewKey()]
 				}
 
-				ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-					previewBtn := ui.ButtonBase(c.Key("icon-insp-preview-zoom")).Label(a.t("icons.preview_zoom_tip")).
-						Size(92, 92).Radius(t.radius.lg).Background(t.card).
-						Border(hairline, t.border).Center().Shrink(0).Clip().
-						Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
-					if previewBtn.Hovered() {
-						previewBtn.Border(strokeWidth, t.primary).Background(t.accentSoft)
-					}
+				ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center)).Children(func() {
+					previewBtn := ui.ButtonBase().Key("icon-insp-preview-zoom").Label(a.t("icons.preview_zoom_tip")).Style(
+						s.Width(92), s.Height(92), s.Radius(t.radius.lg), s.Background(t.card),
+						s.BorderWidth(hairline), s.BorderColor(t.border),
+						s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+						s.Overflow(s.Clip), s.Cursor(s.CursorPointer), colorTransition(motionFast),
+						s.Hover(s.BorderWidth(strokeWidth), s.BorderColor(t.primary), s.Background(t.accentSoft)),
+					)
 					previewBtn.Children(func() {
 						switch {
 						case prev != nil && prev.bmp != nil:
-							ui.Image(c, prev.bmp).Size(84, 84).Fit(ui.Contain)
+							ui.Image(prev.bmp).Fit(ui.Contain).Style(s.Width(84), s.Height(84))
 						case prev != nil && prev.err != "":
-							ui.Text(c, a.tf("icons.insp_preview_err", "err", prev.err)).
-								FontSize(t.text.micro).TextColor(t.dangerText)
+							ui.Text(a.tf("icons.insp_preview_err", "err", prev.err)).
+								Style(s.FontSize(t.text.micro), s.TextColor(t.dangerText))
 						case prev != nil && prev.loading:
-							ui.Text(c, a.t("icons.insp_preview_loading")).
-								FontSize(t.text.micro).TextColor(t.muted)
+							ui.Text(a.t("icons.insp_preview_loading")).
+								Style(s.FontSize(t.text.micro), s.TextColor(t.muted))
 						default:
-							ui.Icon(c, icoImage).Size(28, 28).TextColor(t.muted)
+							ui.Icon(icoImage).Style(s.Width(28), s.Height(28), s.TextColor(t.muted))
 						}
 					})
-					if previewBtn.Clicked() {
+					previewBtn.OnClick(func() {
 						a.openIconInspectorLightbox()
-					}
-					kitTooltip(c, previewBtn, a.t("icons.preview_zoom_tip"))
+					})
+					kitTooltip(previewBtn, a.t("icons.preview_zoom_tip"))
 
-					ui.Column(c).Gap(5).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-						ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
-							numTextf(c, "#%s", detail.Code).FontSize(t.text.xl).FontWeight(600).TextColor(t.foreground).SingleLine()
+					ui.Column().Style(s.Gap(5), s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
+						ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
+							numTextf("#%s", detail.Code).Style(s.FontSize(t.text.xl), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true))
 							if a.isNewIcon(detail.ID) {
-								a.drawLatestBadge(c)
+								a.drawLatestBadge()
 							}
 							if a.iconInspectorHR1 {
-								drawPill(c, "HD", pillAccent)
+								drawPill("HD", pillAccent)
 							} else {
-								drawPill(c, "PNG", pillNeutral)
+								drawPill("PNG", pillNeutral)
 							}
 						})
-						ui.Text(c, relPath).FontSize(t.text.micro).TextColor(t.muted).Selectable()
-						if kitButton(c, "icon-save-single-png", a.t("icons.export_single_btn"), btnOpts{
+						ui.Text(relPath).Style(s.FontSize(t.text.micro), s.TextColor(t.muted)).Selectable()
+						kitButton("icon-save-single-png", a.t("icons.export_single_btn"), btnOpts{
 							variant: btnDefault,
 							size:    btnSizeXs,
 							icon:    icoDownload,
-						}) {
+						}).OnClick(func() {
 							a.exportSingleIconPNG(detail.ID, a.iconInspectorVariant, a.iconInspectorHR1)
-						}
+							a.markDirty()
+						})
 					})
 				})
 
@@ -787,12 +865,12 @@ func (a *App) renderIconInspectorPane(c *ui.Context) {
 					if a.iconSingleExportIsErr {
 						tone = toneDanger
 					}
-					kitAlert(c, tone, a.iconSingleExportMsg)
+					kitAlert(tone, a.iconSingleExportMsg)
 				}
 
 				// 清晰度与目录变体切换（仅显示当前图标实际存在的资源）
 				curVar, hasCurVar := findIconVariantInfo(detail, a.iconInspectorVariant)
-				a.renderIconVariantAndResolutionControls(c, "icon", detail, &a.iconInspectorVariant, &a.iconInspectorHR1, func() {
+				a.renderIconVariantAndResolutionControls("icon", detail, &a.iconInspectorVariant, &a.iconInspectorHR1, func() {
 					a.iconSingleExportMsg = ""
 					a.ensureSelectedIconPreviewLoaded()
 				})
@@ -823,17 +901,17 @@ func (a *App) renderIconInspectorPane(c *ui.Context) {
 					}
 				}
 
-				drawDetailSection(c, a.t("icons.meta_title"), "", nil, func() {
-					kitBlock(c, ui.Column(c).FillWidth().Padding(10, 12).Gap(8), toneCard).Children(func() {
-						ui.Grid(c).FillWidth().Columns(2).Gap(8).Children(func() {
-							a.renderIconMetaCell(c, a.t("icons.meta_id"), detail.Code, true)
-							a.renderIconMetaCell(c, a.t("icons.meta_group"), sqpack.IconGroupCode(detail.GroupID), true)
-							a.renderIconMetaCell(c, a.t("icons.meta_dimensions"), dimText, true)
-							a.renderIconMetaCell(c, a.t("icons.meta_format"), fmtText, true)
-							a.renderIconMetaCell(c, a.t("icons.meta_mips"), mipText, true)
-							a.renderIconMetaCell(c, a.t("icons.meta_size"), rawSizeText, true)
+				drawDetailSection(a.t("icons.meta_title"), "", nil, func() {
+					kitBlock(ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12), s.Gap(8)), toneCard).Children(func() {
+						ui.Box().Style(s.Width(s.Fill), s.Columns(s.Repeat(2, s.Fr(1))), s.Gap(8)).Children(func() {
+							a.renderIconMetaCell(a.t("icons.meta_id"), detail.Code, true)
+							a.renderIconMetaCell(a.t("icons.meta_group"), sqpack.IconGroupCode(detail.GroupID), true)
+							a.renderIconMetaCell(a.t("icons.meta_dimensions"), dimText, true)
+							a.renderIconMetaCell(a.t("icons.meta_format"), fmtText, true)
+							a.renderIconMetaCell(a.t("icons.meta_mips"), mipText, true)
+							a.renderIconMetaCell(a.t("icons.meta_size"), rawSizeText, true)
 						})
-						a.renderIconMetaRow(c, a.t("icons.meta_source"), srcLabel, false)
+						a.renderIconMetaRow(a.t("icons.meta_source"), srcLabel, false)
 					})
 				})
 
@@ -843,38 +921,37 @@ func (a *App) renderIconInspectorPane(c *ui.Context) {
 				if len(usages) > 0 {
 					usageMeta = a.tf("icons.usages_count", "count", formatInt(len(usages)))
 				}
-				drawDetailSection(c, a.t("icons.usages_title"), usageMeta, nil, func() {
+				drawDetailSection(a.t("icons.usages_title"), usageMeta, nil, func() {
 					if len(usages) == 0 {
-						ui.Text(c, a.t("icons.usages_empty")).
-							FontSize(t.text.xs).LineHeight(lineProse).TextColor(t.muted)
+						ui.Text(a.t("icons.usages_empty")).
+							Style(s.FontSize(t.text.xs), s.LineHeight(lineProse), s.TextColor(t.muted))
 						return
 					}
 					const maxVisibleUsages = 40
 					showCount := min(len(usages), maxVisibleUsages)
-					ui.Column(c).FillWidth().Gap(4).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
 						for idx := 0; idx < showCount; idx++ {
 							u := usages[idx]
 							kindLabel, kindPill := a.iconUsageKindBadge(u.Kind)
-							btn := ui.ButtonBase(c.Key(fmt.Sprintf("icon-usage-%s-%d-%d", u.Kind, u.ID, idx))).
-								FillWidth().Padding(6, 8).Radius(t.radius.md).
-								Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
-							if btn.Hovered() {
-								btn.Background(t.card)
-							}
+							btn := ui.ButtonBase().Key(fmt.Sprintf("icon-usage-%s-%d-%d", u.Kind, u.ID, idx)).Style(
+								s.Width(s.Fill), s.Padding(6, 8), s.Radius(t.radius.md),
+								s.Cursor(s.CursorPointer), colorTransition(motionFast),
+								s.Hover(s.Background(t.card)),
+							)
 							btn.Children(func() {
-								ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-									drawPill(c, kindLabel, kindPill)
-									ui.Text(c, u.Name).FontSize(t.text.xs).TextColor(t.foreground).SingleLine().Grow(1).Shrink(1)
-									numTextf(c, "#%d", u.ID).FontSize(t.text.micro).TextColor(t.muted).SingleLine().Shrink(0)
+								ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+									drawPill(kindLabel, kindPill)
+									ui.Text(u.Name).Style(s.FontSize(t.text.xs), s.TextColor(t.foreground), s.SingleLine(true), s.Grow(1), s.Shrink(1))
+									numTextf("#%d", u.ID).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true), s.NoShrink(true))
 								})
 							})
-							if btn.Clicked() {
+							btn.OnClick(func() {
 								a.openIconUsageRef(u)
-							}
+							})
 						}
 						if len(usages) > maxVisibleUsages {
-							numText(c, a.tf("icons.usages_more", "count", formatInt(len(usages)-maxVisibleUsages))).
-								FontSize(t.text.micro).TextColor(t.muted).Padding(4, 0, 0, 0)
+							numText(a.tf("icons.usages_more", "count", formatInt(len(usages)-maxVisibleUsages))).
+								Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.Padding(4, 0, 0, 0))
 						}
 					})
 				})
@@ -883,31 +960,31 @@ func (a *App) renderIconInspectorPane(c *ui.Context) {
 	})
 }
 
-func (a *App) renderIconMetaCell(c *ui.Context, label, value string, numeric bool) {
-	t := themeOf(c)
-	ui.Column(c).FillWidth().Gap(1).Children(func() {
-		ui.Text(c, label).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+func (a *App) renderIconMetaCell(label, value string, numeric bool) {
+	t := themeOf()
+	ui.Column().Style(s.Width(s.Fill), s.Gap(1)).Children(func() {
+		ui.Text(label).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true))
 		var valElem ui.Element
 		if numeric {
-			valElem = numText(c, value)
+			valElem = numText(value)
 		} else {
-			valElem = ui.Text(c, value)
+			valElem = ui.Text(value)
 		}
-		valElem.FontSize(t.text.xs).FontWeight(500).TextColor(t.foreground).Selectable()
+		valElem.Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(t.foreground)).Selectable()
 	})
 }
 
-func (a *App) renderIconMetaRow(c *ui.Context, label, value string, numeric bool) {
-	t := themeOf(c)
-	ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Baseline).Gap(10).Children(func() {
-		ui.Text(c, label).FontSize(t.text.micro).TextColor(t.muted).SingleLine().Shrink(0)
+func (a *App) renderIconMetaRow(label, value string, numeric bool) {
+	t := themeOf()
+	ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Baseline), s.Gap(10)).Children(func() {
+		ui.Text(label).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true), s.NoShrink(true))
 		var valElem ui.Element
 		if numeric {
-			valElem = numText(c, value)
+			valElem = numText(value)
 		} else {
-			valElem = ui.Text(c, value)
+			valElem = ui.Text(value)
 		}
-		valElem.FontSize(t.text.xs).FontWeight(500).TextColor(t.foreground).Selectable()
+		valElem.Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(t.foreground)).Selectable()
 	})
 }
 
@@ -1005,6 +1082,9 @@ func (a *App) exportSingleIconPNG(iconID int, variant string, hr1 bool) {
 		}
 		wErr := os.WriteFile(savePath, pngBytes, 0o644)
 		a.dispatchUI(func() {
+			if wErr == nil {
+				a.revealExportedPath(savePath, true)
+			}
 			if a.selectedIconID != iconID {
 				return
 			}
@@ -1143,10 +1223,15 @@ func (a *App) startIconLocalExportFlow() {
 	a.iconExportError = ""
 	a.persistIconExportDir(dir)
 
+	revealed := false
 	onUpdate := func(p exporter.IconExportProgress) {
 		cp := p
 		a.dispatchUI(func() {
 			a.iconExportProgress = &cp
+			if !revealed && cp.IsCompleted && !cp.IsCancelled && cp.ErrorMessage == "" && strings.TrimSpace(cp.OutputPath) != "" {
+				revealed = true
+				a.revealExportedPath(cp.OutputPath, false)
+			}
 		})
 	}
 	if err := a.iconExporterSvc.StartExportToDirectory(dir, opts, onUpdate); err != nil {
@@ -1184,10 +1269,15 @@ func (a *App) startIconZipExportFlow() {
 			return
 		}
 		a.dispatchUI(func() {
+			revealed := false
 			onUpdate := func(p exporter.IconExportProgress) {
 				cp := p
 				a.dispatchUI(func() {
 					a.iconExportProgress = &cp
+					if !revealed && cp.IsCompleted && !cp.IsCancelled && cp.ErrorMessage == "" && strings.TrimSpace(cp.OutputPath) != "" {
+						revealed = true
+						a.revealExportedPath(cp.OutputPath, true)
+					}
 				})
 			}
 			if expErr := a.iconExporterSvc.StartExportToZipFile(savePath, opts, onUpdate); expErr != nil {
@@ -1198,44 +1288,49 @@ func (a *App) startIconZipExportFlow() {
 }
 
 // renderIconExportModal 绘制遵循 SaintCoinach 规范的批量图标导出弹窗（本地目录或 Zip 压缩包）。
-func (a *App) renderIconExportModal(c *ui.Context) {
+func (a *App) renderIconExportModal() {
 	isRunning := a.iconExportProgress != nil && a.iconExportProgress.IsRunning
 	if !a.iconExportOpen && !isRunning {
 		return
 	}
-	t := themeOf(c)
+	t := themeOf()
 	totalTasks := a.countIconExportTasksCached()
 	var availableVars []string
 	if a.status != nil {
 		availableVars = a.status.AvailableIconVariants
 	}
 
-	ui.DialogBase(c.Key("icon-export-modal"), &a.iconExportOpen, func(backdrop, panel ui.Element) {
-		backdrop.Background(t.scrim)
-		applyOverlaySurface(c, panel.Width(580).Radius(t.radius.x2l).Clip(), shadowDialog)
+	a.kitDialogBase(func() {
+		if !isRunning {
+			a.iconExportOpen = false
+		}
+	}, func(backdrop, panel ui.Element) {
+		backdrop.Style(s.Background(t.scrim))
+		applyOverlaySurface(panel.Style(s.Width(580), s.Radius(t.radius.x2l), s.Overflow(s.Clip)), shadowDialog)
 
 		// 标题栏
-		ui.Row(c).FillWidth().Padding(16, 20, 12, 20).Justify(ui.SpaceBetween).AlignItems(ui.Start).Gap(12).Children(func() {
-			ui.Column(c).Gap(3).Grow(1).Shrink(1).Children(func() {
-				ui.Text(c, a.t("icon_export.title")).FontSize(t.text.base).FontWeight(600).TextColor(t.foreground)
-				ui.Text(c, a.t("icon_export.subtitle")).FontSize(t.text.xs).TextColor(t.muted)
+		ui.Row().Style(s.Width(s.Fill), s.Padding(16, 20, 12, 20), s.Justify(s.SpaceBetween), s.Align(s.Start), s.Gap(12)).Children(func() {
+			ui.Column().Style(s.Gap(3), s.Grow(1), s.Shrink(1)).Children(func() {
+				ui.Text(a.t("icon_export.title")).Style(s.FontSize(t.text.base), s.FontWeight(600), s.TextColor(t.foreground))
+				ui.Text(a.t("icon_export.subtitle")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted))
 			})
-			if kitIconButton(c, "icon-exp-close-top", icoClose, a.t("common.close"), btnOpts{variant: btnGhost, size: btnSizeSm, disabled: isRunning}) {
+			kitIconButton("icon-exp-close-top", icoClose, a.t("common.close"), btnOpts{variant: btnGhost, size: btnSizeSm, disabled: isRunning}).OnClick(func() {
 				a.iconExportOpen = false
-			}
+				a.markDirty()
+			})
 		})
 
 		// 可滚动设置区（保证 640px 窗口高度下底栏不裁切）
-		ui.Scroll(c.Key("icon-exp-body-scroll")).FillWidth().MaxHeight(430).Children(func() {
+		ui.ScrollView().Key("icon-exp-body-scroll").Style(s.Width(s.Fill), s.MaxHeight(430)).Children(func() {
 			if a.isIconIndexPending() {
-				kitLoading(c, a.t("icons.loading_title"), a.t("icons.loading_desc"))
+				kitLoading(a.t("icons.loading_title"), a.t("icons.loading_desc"))
 				return
 			}
-			ui.Column(c).FillWidth().Padding(4, 20, 16, 20).Gap(14).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(4, 20, 16, 20), s.Gap(14)).Children(func() {
 				// 1. 导出范围
 				if a.iconQuery.GroupID >= 0 {
-					ui.Column(c).FillWidth().Gap(6).Children(func() {
-						ui.Text(c, a.t("icon_export.scope_label")).FontSize(t.text.xs).FontWeight(500).TextColor(t.subdued)
+					ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+						ui.Text(a.t("icon_export.scope_label")).Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(t.subdued))
 						grpCode := sqpack.IconGroupCode(a.iconQuery.GroupID)
 						grpCount := 0
 						if a.service != nil {
@@ -1246,75 +1341,92 @@ func (a *App) renderIconExportModal(c *ui.Context) {
 								}
 							}
 						}
-						ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
-							if kitToggleChip(c, "icon-exp-scope-all", a.t("icon_export.scope_all"), "", !a.iconExportScopeGroup, nil) && !isRunning {
-								a.iconExportScopeGroup = false
-								a.iconExportTaskCountKey = ""
-							}
-							if kitToggleChip(c, "icon-exp-scope-grp",
+						ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Wrap(true)).Children(func() {
+							kitToggleChip("icon-exp-scope-all", a.t("icon_export.scope_all"), "", !a.iconExportScopeGroup, nil).OnClick(func() {
+								if !isRunning {
+									a.iconExportScopeGroup = false
+									a.iconExportTaskCountKey = ""
+									a.markModalDirty()
+								}
+							})
+							kitToggleChip("icon-exp-scope-grp",
 								a.tf("icon_export.scope_group", "group", grpCode, "count", formatInt(grpCount)),
-								"", a.iconExportScopeGroup, nil) && !isRunning {
-								a.iconExportScopeGroup = true
-								a.iconExportTaskCountKey = ""
-							}
+								"", a.iconExportScopeGroup, nil).OnClick(func() {
+								if !isRunning {
+									a.iconExportScopeGroup = true
+									a.iconExportTaskCountKey = ""
+									a.markModalDirty()
+								}
+							})
 						})
 					})
 				}
 
 				// 2. 分辨率勾选（标准 .png / 高清 _hr1.png）
-				ui.Column(c).FillWidth().Gap(6).Children(func() {
-					ui.Text(c, a.t("icon_export.res_label")).FontSize(t.text.xs).FontWeight(500).TextColor(t.subdued)
-					ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
-						if kitToggleChip(c, "icon-exp-res-std", a.t("icon_export.res_std"), "", a.iconExportIncludeStd, nil) && !isRunning {
-							a.iconExportIncludeStd = !a.iconExportIncludeStd
-							a.iconExportTaskCountKey = ""
-						}
-						if kitToggleChip(c, "icon-exp-res-hr1", a.t("icon_export.res_hr1"), "", a.iconExportIncludeHR1, nil) && !isRunning {
-							a.iconExportIncludeHR1 = !a.iconExportIncludeHR1
-							a.iconExportTaskCountKey = ""
-						}
+				ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+					ui.Text(a.t("icon_export.res_label")).Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(t.subdued))
+					ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Wrap(true)).Children(func() {
+						kitToggleChip("icon-exp-res-std", a.t("icon_export.res_std"), "", a.iconExportIncludeStd, nil).OnClick(func() {
+							if !isRunning {
+								a.iconExportIncludeStd = !a.iconExportIncludeStd
+								a.iconExportTaskCountKey = ""
+								a.markModalDirty()
+							}
+						})
+						kitToggleChip("icon-exp-res-hr1", a.t("icon_export.res_hr1"), "", a.iconExportIncludeHR1, nil).OnClick(func() {
+							if !isRunning {
+								a.iconExportIncludeHR1 = !a.iconExportIncludeHR1
+								a.iconExportTaskCountKey = ""
+								a.markModalDirty()
+							}
+						})
 					})
 				})
 
 				// 3. 子目录变体勾选（默认全选可用目录，支持切换）
-				ui.Column(c).FillWidth().Gap(6).Children(func() {
-					ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, a.t("icon_export.variants_label")).FontSize(t.text.xs).FontWeight(500).TextColor(t.subdued)
-						if kitButton(c, "icon-exp-var-all", a.t("icon_export.select_all_variants"), btnOpts{
+				ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
+						ui.Text(a.t("icon_export.variants_label")).Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(t.subdued))
+						kitButton("icon-exp-var-all", a.t("icon_export.select_all_variants"), btnOpts{
 							variant:  btnGhost,
 							size:     btnSizeXs,
 							disabled: isRunning || len(availableVars) == 0,
-						}) {
+						}).OnClick(func() {
 							for _, v := range availableVars {
 								a.iconExportVariants[v] = true
 							}
 							a.iconExportTaskCountKey = ""
-						}
+							a.markDirty()
+						})
 					})
-					ui.Row(c).FillWidth().Gap(6).Wrap().Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Wrap(true)).Children(func() {
 						for _, v := range availableVars {
 							active := a.iconExportVariants[v]
-							if kitToggleChip(c, "icon-exp-var-"+v, a.iconVariantLabel(v), "", active, nil) && !isRunning {
-								a.iconExportVariants[v] = !active
-								a.iconExportTaskCountKey = ""
-							}
+							varName := v
+							kitToggleChip("icon-exp-var-"+v, a.iconVariantLabel(v), "", active, nil).OnClick(func() {
+								if !isRunning {
+									a.iconExportVariants[varName] = !active
+									a.iconExportTaskCountKey = ""
+									a.markModalDirty()
+								}
+							})
 						}
 					})
 				})
 
 				// 4. 输出文件预估总数
-				kitBlock(c, ui.Row(c).FillWidth().Padding(10, 12).Justify(ui.SpaceBetween).AlignItems(ui.Center), toneCard).Children(func() {
-					ui.Text(c, a.t("icon_export.summary_label")).FontSize(t.text.xs).TextColor(t.subdued)
-					numText(c, a.tf("icon_export.summary_value", "count", formatInt(totalTasks))).
-						FontSize(t.text.sm).FontWeight(600).TextColor(t.foreground)
+				kitBlock(ui.Row().Style(s.Width(s.Fill), s.Padding(10, 12), s.Justify(s.SpaceBetween), s.Align(s.Center)), toneCard).Children(func() {
+					ui.Text(a.t("icon_export.summary_label")).Style(s.FontSize(t.text.xs), s.TextColor(t.subdued))
+					numText(a.tf("icon_export.summary_value", "count", formatInt(totalTasks))).
+						Style(s.FontSize(t.text.sm), s.FontWeight(600), s.TextColor(t.foreground))
 				})
 
 				// 5. 本地输出目录选择
-				ui.Column(c).FillWidth().Gap(6).Children(func() {
-					ui.Text(c, a.t("icon_export.output_dir")).FontSize(t.text.xs).FontWeight(500).TextColor(t.subdued)
-					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Box(c).Grow(1).Shrink(1).Children(func() {
-							kitInput(c, "icon-exp-dir-input", &a.iconExportDirDraft, kitInputOpts{
+				ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+					ui.Text(a.t("icon_export.output_dir")).Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(t.subdued))
+					ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+						ui.Box().Style(s.Grow(1), s.Shrink(1)).Children(func() {
+							kitInput("icon-exp-dir-input", &a.iconExportDirDraft, kitInputOpts{
 								placeholder: a.t("icon_export.output_placeholder"),
 								label:       a.t("icon_export.output_dir"),
 								size:        btnSizeMd,
@@ -1322,24 +1434,25 @@ func (a *App) renderIconExportModal(c *ui.Context) {
 								clearable:   true,
 							})
 						})
-						if kitButton(c, "icon-exp-dir-browse", a.t("common.browse_short"), btnOpts{
+						kitButton("icon-exp-dir-browse", a.t("common.browse_short"), btnOpts{
 							variant:  btnOutline,
 							size:     btnSizeMd,
 							icon:     icoFolder,
 							disabled: isRunning,
-						}) {
+						}).OnClick(func() {
 							cur := a.iconExportDirDraft
 							a.pickDirectoryAsync(a.t("icon_export.dialog_dir_title"), cur, func(picked string) {
 								a.iconExportDirDraft = picked
 								a.persistIconExportDir(picked)
 							})
-						}
+							a.markDirty()
+						})
 					})
-					ui.Text(c, a.t("icon_export.dir_hint")).FontSize(t.text.micro).TextColor(t.muted)
+					ui.Text(a.t("icon_export.dir_hint")).Style(s.FontSize(t.text.micro), s.TextColor(t.muted))
 				})
 
 				if a.iconExportError != "" {
-					kitAlert(c, toneDanger, a.iconExportError)
+					kitAlert(toneDanger, a.iconExportError)
 				}
 			})
 		})
@@ -1347,9 +1460,8 @@ func (a *App) renderIconExportModal(c *ui.Context) {
 		// 实时导出进度条固定在滚动区外、底栏上方，确保任务执行期间始终可见且不被滚动折叠
 		if a.iconExportProgress != nil {
 			p := a.iconExportProgress
-			ui.Column(c).FillWidth().Padding(10, 20).Gap(6).Background(t.card).
-				BorderWidth(hairline, 0, 0, 0).BorderColor(t.border).Children(func() {
-				ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(10, 20), s.Gap(6), s.Background(t.card), s.BorderColor(t.border), s.BorderWidth(hairline, 0, 0, 0)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(8)).Children(func() {
 					statusTxt := a.t("icon_export.status_idle")
 					statusCol := t.muted
 					switch {
@@ -1363,13 +1475,13 @@ func (a *App) renderIconExportModal(c *ui.Context) {
 						statusTxt = a.t("icon_export.status_done")
 						statusCol = t.successText
 					}
-					ui.Text(c, statusTxt).FontSize(t.text.xs).FontWeight(600).TextColor(statusCol)
-					ui.Row(c).Gap(8).AlignItems(ui.Baseline).Children(func() {
-						numText(c, a.tf("icon_export.progress_count",
+					ui.Text(statusTxt).Style(s.FontSize(t.text.xs), s.FontWeight(600), s.TextColor(statusCol))
+					ui.Row().Style(s.Gap(8), s.Align(s.Baseline)).Children(func() {
+						numText(a.tf("icon_export.progress_count",
 							"done", formatInt(p.ProcessedTasks),
 							"total", formatInt(p.TotalTasks),
-						)).FontSize(t.text.xs).TextColor(t.subdued)
-						numTextf(c, "%d%%", p.Percent).FontSize(t.text.xs).FontWeight(600).TextColor(t.foreground)
+						)).Style(s.FontSize(t.text.xs), s.TextColor(t.subdued))
+						numTextf("%d%%", p.Percent).Style(s.FontSize(t.text.xs), s.FontWeight(600), s.TextColor(t.foreground))
 					})
 				})
 
@@ -1384,61 +1496,59 @@ func (a *App) renderIconExportModal(c *ui.Context) {
 				if p.IsRunning && done < 2 {
 					done = 2
 				}
-				kitProgressBar(c, done)
+				kitProgressBar(done)
 
 				if p.CurrentFile != "" {
-					ui.Text(c, p.CurrentFile).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+					ui.Text(p.CurrentFile).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true))
 				}
 				if p.ErrorCount > 0 {
-					numText(c, a.tf("icon_export.progress_errors", "count", formatInt(p.ErrorCount))).
-						FontSize(t.text.micro).TextColor(t.warningText)
+					numText(a.tf("icon_export.progress_errors", "count", formatInt(p.ErrorCount))).
+						Style(s.FontSize(t.text.micro), s.TextColor(t.warningText))
 				}
 				if p.ErrorMessage != "" {
-					ui.Text(c, p.ErrorMessage).FontSize(t.text.xs).TextColor(t.dangerText)
+					ui.Text(p.ErrorMessage).Style(s.FontSize(t.text.xs), s.TextColor(t.dangerText))
 				}
 			})
 		}
 
 		// 底部按钮栏
-		ui.Row(c).FillWidth().Padding(12, 20).Background(t.sidebar).
-			BorderWidth(hairline, 0, 0, 0).BorderColor(t.border).
-			Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Padding(12, 20), s.Background(t.sidebar), s.BorderColor(t.border), s.Justify(s.SpaceBetween), s.Align(s.Center), s.BorderWidth(hairline, 0, 0, 0)).Children(func() {
 			if isRunning {
-				if kitButton(c, "icon-exp-cancel-btn", a.t("icon_export.cancel_task"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
+				kitButton("icon-exp-cancel-btn", a.t("icon_export.cancel_task"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
 					if a.iconExporterSvc != nil {
 						a.iconExporterSvc.Cancel()
 					}
-				}
+					a.markDirty()
+				})
 			} else {
-				if kitButton(c, "icon-exp-close-bottom", a.t("common.close"), btnOpts{variant: btnGhost, size: btnSizeSm}) {
+				kitButton("icon-exp-close-bottom", a.t("common.close"), btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
 					a.iconExportOpen = false
-				}
+					a.markDirty()
+				})
 			}
 
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 				canExport := !isRunning && totalTasks > 0
-				if kitButton(c, "icon-exp-zip-btn", a.t("icon_export.zip_btn"), btnOpts{
+				kitButton("icon-exp-zip-btn", a.t("icon_export.zip_btn"), btnOpts{
 					variant:  btnOutline,
 					size:     btnSizeSm,
 					disabled: !canExport,
-				}) {
+				}).OnClick(func() {
 					a.startIconZipExportFlow()
-				}
+					a.markDirty()
+				})
 				canLocal := canExport && strings.TrimSpace(a.iconExportDirDraft) != ""
-				if kitButton(c, "icon-exp-local-btn", a.t("icon_export.local_btn"), btnOpts{
+				kitButton("icon-exp-local-btn", a.t("icon_export.local_btn"), btnOpts{
 					variant:  btnDefault,
 					size:     btnSizeSm,
 					disabled: !canLocal,
-				}) {
+				}).OnClick(func() {
 					a.startIconLocalExportFlow()
-				}
+					a.markDirty()
+				})
 			})
 		})
 	})
-
-	if isRunning && !a.iconExportOpen {
-		a.iconExportOpen = true
-	}
 }
 
 func findIconVariantInfo(detail *gamedata.IconEntry, variant string) (gamedata.IconVariantInfo, bool) {
@@ -1455,7 +1565,7 @@ func findIconVariantInfo(detail *gamedata.IconEntry, variant string) (gamedata.I
 
 // renderIconVariantAndResolutionControls 在详情栏与大图预览弹窗间共享清晰度（标准 / _hr1）与目录变体快捷切换控件。
 func (a *App) renderIconVariantAndResolutionControls(
-	c *ui.Context,
+
 	keyPrefix string,
 	detail *gamedata.IconEntry,
 	variant *string,
@@ -1465,39 +1575,41 @@ func (a *App) renderIconVariantAndResolutionControls(
 	if detail == nil {
 		return
 	}
-	t := themeOf(c)
+	t := themeOf()
 	curVar, hasCurVar := findIconVariantInfo(detail, *variant)
 	if hasCurVar && (curVar.HasStd || curVar.HasHR1) {
-		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			ui.Text(c, a.t("icons.insp_resolution_label")).FontSize(t.text.xs).FontWeight(600).TextColor(t.subdued)
-			ui.Row(c).FillWidth().Gap(6).Wrap().Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+			ui.Text(a.t("icons.insp_resolution_label")).Style(s.FontSize(t.text.xs), s.FontWeight(600), s.TextColor(t.subdued))
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Wrap(true)).Children(func() {
 				if curVar.HasStd {
-					if kitToggleChip(c, keyPrefix+"-res-std", a.t("icons.insp_res_std"), "", !*hr1, nil) {
+					kitToggleChip(keyPrefix+"-res-std", a.t("icons.insp_res_std"), "", !*hr1, nil).OnClick(func() {
 						*hr1 = false
 						if onChanged != nil {
 							onChanged()
 						}
-					}
+						a.markDirty()
+					})
 				}
 				if curVar.HasHR1 {
-					if kitToggleChip(c, keyPrefix+"-res-hr1", a.t("icons.insp_res_hr1"), "", *hr1, nil) {
+					kitToggleChip(keyPrefix+"-res-hr1", a.t("icons.insp_res_hr1"), "", *hr1, nil).OnClick(func() {
 						*hr1 = true
 						if onChanged != nil {
 							onChanged()
 						}
-					}
+						a.markDirty()
+					})
 				}
 			})
 		})
 	}
 
 	if len(detail.Variants) > 0 {
-		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			ui.Text(c, a.t("icons.insp_variants_label")).FontSize(t.text.xs).FontWeight(600).TextColor(t.subdued)
-			ui.Row(c).FillWidth().Gap(6).Wrap().Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+			ui.Text(a.t("icons.insp_variants_label")).Style(s.FontSize(t.text.xs), s.FontWeight(600), s.TextColor(t.subdued))
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Wrap(true)).Children(func() {
 				for _, v := range detail.Variants {
 					active := v.Variant == *variant
-					if kitToggleChip(c, keyPrefix+"-var-"+v.Variant, a.iconVariantLabel(v.Variant), "", active, nil) {
+					kitToggleChip(keyPrefix+"-var-"+v.Variant, a.iconVariantLabel(v.Variant), "", active, nil).OnClick(func() {
 						*variant = v.Variant
 						if *hr1 && !v.HasHR1 {
 							*hr1 = false
@@ -1507,7 +1619,8 @@ func (a *App) renderIconVariantAndResolutionControls(
 						if onChanged != nil {
 							onChanged()
 						}
-					}
+						a.markDirty()
+					})
 				}
 			})
 		})
@@ -1526,6 +1639,7 @@ func (a *App) openIconInspectorLightbox() {
 	a.iconLightboxBlobKey = ""
 	a.iconLightboxThumbPNG = nil
 	a.iconLightboxOpen = true
+	a.markModalDirty()
 }
 
 func (a *App) openIconBlobLightbox(title, subtitle, blobKey string, thumbPNG []byte) {
@@ -1537,6 +1651,7 @@ func (a *App) openIconBlobLightbox(title, subtitle, blobKey string, thumbPNG []b
 	a.iconLightboxBlobKey = blobKey
 	a.iconLightboxThumbPNG = thumbPNG
 	a.iconLightboxOpen = true
+	a.markModalDirty()
 }
 
 func (a *App) ensureIconLightboxPreviewLoaded(iconID int, variant string, hr1 bool) *cachedIconPreview {
@@ -1589,11 +1704,11 @@ func (a *App) ensureIconLightboxPreviewLoaded(iconID int, variant string, hr1 bo
 }
 
 // renderIconLightboxModal 绘制图标大图预览弹窗（由图标列表双击或详情预览点击触发，亦兼容版本对比已移除图标预览）。
-func (a *App) renderIconLightboxModal(c *ui.Context) {
+func (a *App) renderIconLightboxModal() {
 	if !a.iconLightboxOpen {
 		return
 	}
-	t := themeOf(c)
+	t := themeOf()
 
 	var detail *gamedata.IconEntry
 	if a.iconLightboxID >= 0 && a.service != nil {
@@ -1610,60 +1725,61 @@ func (a *App) renderIconLightboxModal(c *ui.Context) {
 		blobBmp = a.loadDiffIconBitmap(a.iconLightboxBlobKey, a.iconLightboxThumbPNG)
 	}
 
-	ui.DialogBase(c.Key("icon-lightbox-modal"), &a.iconLightboxOpen, func(backdrop, panel ui.Element) {
-		backdrop.Background(t.scrim)
-		applyOverlaySurface(c, panel.Width(580).Radius(t.radius.x2l).Clip(), shadowDialog)
+	a.kitDialogBase(func() {
+		a.iconLightboxOpen = false
+	}, func(backdrop, panel ui.Element) {
+		backdrop.Style(s.Background(t.scrim))
+		applyOverlaySurface(panel.Style(s.Width(580), s.Radius(t.radius.x2l), s.Overflow(s.Clip)), shadowDialog)
 
 		// 标题栏
-		ui.Row(c).FillWidth().Padding(16, 20, 12, 20).Justify(ui.SpaceBetween).AlignItems(ui.Start).Gap(12).Children(func() {
-			ui.Column(c).Gap(3).Grow(1).Shrink(1).Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-					numText(c, a.iconLightboxTitle).FontSize(t.text.base).FontWeight(600).TextColor(t.foreground)
+		ui.Row().Style(s.Width(s.Fill), s.Padding(16, 20, 12, 20), s.Justify(s.SpaceBetween), s.Align(s.Start), s.Gap(12)).Children(func() {
+			ui.Column().Style(s.Gap(3), s.Grow(1), s.Shrink(1)).Children(func() {
+				ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+					numText(a.iconLightboxTitle).Style(s.FontSize(t.text.base), s.FontWeight(600), s.TextColor(t.foreground))
 					if detail != nil {
 						if a.iconLightboxHR1 {
-							drawPill(c, "HD", pillAccent)
+							drawPill("HD", pillAccent)
 						} else {
-							drawPill(c, "PNG", pillNeutral)
+							drawPill("PNG", pillNeutral)
 						}
 					}
 					if prev != nil && prev.hdr.Width > 0 && prev.hdr.Height > 0 {
-						numTextf(c, "%d × %d · %s", prev.hdr.Width, prev.hdr.Height, sqpack.TexFormatName(prev.hdr.Format)).
-							FontSize(t.text.xs).TextColor(t.muted)
+						numTextf("%d × %d · %s", prev.hdr.Width, prev.hdr.Height, sqpack.TexFormatName(prev.hdr.Format)).
+							Style(s.FontSize(t.text.xs), s.TextColor(t.muted))
 					}
 				})
 				if subtitle != "" {
-					ui.Text(c, subtitle).FontSize(t.text.xs).TextColor(t.muted).Selectable()
+					ui.Text(subtitle).Style(s.FontSize(t.text.xs), s.TextColor(t.muted)).Selectable()
 				}
 			})
-			if kitIconButton(c, "icon-lb-close-top", icoClose, a.t("common.close"), btnOpts{variant: btnGhost, size: btnSizeSm}) {
+			kitIconButton("icon-lb-close-top", icoClose, a.t("common.close"), btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
 				a.iconLightboxOpen = false
-			}
+				a.markDirty()
+			})
 		})
 
 		// 大图展示区（直接置于弹窗内，避免弹窗→灰底→带框白盒的三层嵌套）
-		ui.Box(c).FillWidth().Padding(16, 20).Center().Children(func() {
-			ui.Box(c).FillWidth().Height(260).Radius(t.radius.lg).Background(t.card).
-				Border(hairline, t.border).Center().Padding(16).Clip().Children(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Padding(16, 20), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			ui.Box().Style(s.Width(s.Fill), s.Height(260), s.Radius(t.radius.lg), s.Background(t.card), s.BorderWidth(hairline), s.BorderColor(t.border), s.Align(s.Center), s.Justify(s.Center), s.Padding(16), s.Overflow(s.Clip)).Children(func() {
 				switch {
 				case prev != nil && prev.bmp != nil:
-					ui.Image(c, prev.bmp).Size(440, 228).Fit(ui.Contain)
+					ui.Image(prev.bmp).Fit(ui.Contain).Style(s.Width(440), s.Height(228))
 				case blobBmp != nil:
-					ui.Image(c, blobBmp).Size(440, 228).Fit(ui.Contain)
+					ui.Image(blobBmp).Fit(ui.Contain).Style(s.Width(440), s.Height(228))
 				case prev != nil && prev.err != "":
-					ui.Text(c, a.tf("icons.insp_preview_err", "err", prev.err)).FontSize(t.text.sm).TextColor(t.dangerText)
+					ui.Text(a.tf("icons.insp_preview_err", "err", prev.err)).Style(s.FontSize(t.text.sm), s.TextColor(t.dangerText))
 				case prev != nil && prev.loading:
-					ui.Text(c, a.t("icons.insp_preview_loading")).FontSize(t.text.sm).TextColor(t.muted)
+					ui.Text(a.t("icons.insp_preview_loading")).Style(s.FontSize(t.text.sm), s.TextColor(t.muted))
 				default:
-					ui.Icon(c, icoImage).Size(48, 48).TextColor(t.muted)
+					ui.Icon(icoImage).Style(s.Width(48), s.Height(48), s.TextColor(t.muted))
 				}
 			})
 		})
 
 		// 快捷切换当前图标的清晰度（标准 / _hr1）与资源目录变体（默认 / hq / chs / en / ja 等）
 		if detail != nil {
-			ui.Column(c).FillWidth().Padding(12, 20).Gap(10).Background(t.background).
-				BorderWidth(hairline, 0, 0, 0).BorderColor(t.border).Children(func() {
-				a.renderIconVariantAndResolutionControls(c, "icon-lb", detail, &a.iconLightboxVariant, &a.iconLightboxHR1, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(12, 20), s.Gap(10), s.Background(t.background), s.BorderColor(t.border), s.BorderWidth(hairline, 0, 0, 0)).Children(func() {
+				a.renderIconVariantAndResolutionControls("icon-lb", detail, &a.iconLightboxVariant, &a.iconLightboxHR1, func() {
 					if a.selectedIconID == detail.ID {
 						a.iconInspectorVariant = a.iconLightboxVariant
 						a.iconInspectorHR1 = a.iconLightboxHR1
@@ -1673,21 +1789,22 @@ func (a *App) renderIconLightboxModal(c *ui.Context) {
 		}
 
 		// 底部按钮
-		ui.Row(c).FillWidth().Padding(12, 20).Background(t.sidebar).
-			BorderWidth(hairline, 0, 0, 0).BorderColor(t.border).
-			Justify(ui.End).AlignItems(ui.Center).Wrap().Gap(8).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Padding(12, 20), s.Background(t.sidebar), s.BorderColor(t.border), s.Justify(s.End), s.Align(s.Center), s.Wrap(true), s.Gap(8), s.BorderWidth(hairline, 0, 0, 0)).Children(func() {
 			if detail != nil {
-				if kitButton(c, "icon-lb-save", a.t("icons.export_single_btn"), btnOpts{
+				kitButton("icon-lb-save", a.t("icons.export_single_btn"), btnOpts{
 					variant: btnOutline,
 					size:    btnSizeSm,
 					icon:    icoDownload,
-				}) {
+				}).OnClick(func() {
 					a.exportSingleIconPNG(detail.ID, a.iconLightboxVariant, a.iconLightboxHR1)
-				}
+					a.markDirty()
+				})
 			}
-			if kitButton(c, "icon-lb-close-btn", a.t("common.close"), btnOpts{variant: btnDefault, size: btnSizeSm}) {
+			kitButton("icon-lb-close-btn", a.t("common.close"), btnOpts{variant: btnDefault, size: btnSizeSm}).OnClick(func() {
 				a.iconLightboxOpen = false
-			}
+				a.markDirty()
+			})
 		})
 	})
+
 }

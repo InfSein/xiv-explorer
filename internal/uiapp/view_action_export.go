@@ -8,6 +8,7 @@ import (
 	"github.com/InfSein/xiv-explorer/internal/exporter"
 	"github.com/InfSein/xiv-explorer/internal/gamedata"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -80,11 +81,20 @@ func (a *App) startActionExportTask(opts exporter.ActionExportOptions) {
 		return
 	}
 	a.actionExportError = ""
+	isFile := opts.ToZip || opts.Format == exporter.ActionExportExcel || opts.Format == exporter.ActionExportCompactImage
+	revealed := false
 	onUpdate := func(p exporter.ActionExportProgress) {
 		cp := p
 		a.dispatchUI(func() {
 			a.actionExportProgress = &cp
+			if !revealed && cp.IsCompleted && !cp.IsCancelled && cp.ErrorMessage == "" && strings.TrimSpace(cp.OutputPath) != "" {
+				revealed = true
+				a.revealExportedPath(cp.OutputPath, isFile)
+			}
 		})
+	}
+	if opts.RunOnUI == nil {
+		opts.RunOnUI = a.runOnUI
 	}
 	if err := a.actionExporterSvc.StartExport(opts, onUpdate); err != nil {
 		a.actionExportError = err.Error()
@@ -213,7 +223,7 @@ func (a *App) actionExportModeStats(roster *gamedata.JobSkillRoster, mode export
 }
 
 // renderActionExportModal 绘制「职业技能表导出」弹窗（支持完整+均分图片、Excel .xlsx 与组合打包）。
-func (a *App) renderActionExportModal(c *ui.Context) {
+func (a *App) renderActionExportModal() {
 	isRunning := a.actionExportProgress != nil && a.actionExportProgress.IsRunning
 	if !a.actionExportOpen && !isRunning {
 		return
@@ -225,7 +235,7 @@ func (a *App) renderActionExportModal(c *ui.Context) {
 		}
 		return
 	}
-	t := themeOf(c)
+	t := themeOf()
 
 	if !roster.Job.HasPvP && a.actionExportMode == exporter.ActionExportPvP {
 		a.actionExportMode = exporter.ActionExportPvE
@@ -238,20 +248,22 @@ func (a *App) renderActionExportModal(c *ui.Context) {
 	baseName := exporter.DefaultActionExportBaseName(roster.Job, a.actionExportMode)
 	isSingleFile := a.actionExportFormat == exporter.ActionExportExcel || a.actionExportFormat == exporter.ActionExportCompactImage
 
-	ui.DialogBase(c.Key("action-export-modal"), &a.actionExportOpen, func(backdrop, panel ui.Element) {
-		backdrop.Background(t.scrim)
-		applyOverlaySurface(c, panel.Width(560).Radius(t.radius.x2l).Clip(), shadowDialog)
+	a.kitDialogBase(func() {
+		if !isRunning {
+			a.actionExportOpen = false
+		}
+	}, func(backdrop, panel ui.Element) {
+		backdrop.Style(s.Background(t.scrim))
+		applyOverlaySurface(panel.Style(s.Width(560), s.Radius(t.radius.x2l), s.Overflow(s.Clip)), shadowDialog)
 
 		// 1. 弹窗标题栏
-		ui.Row(c).FillWidth().Padding(16, 20, 12, 20).
-			BorderWidth(0, 0, hairline, 0).BorderColor(t.border).
-			Justify(ui.SpaceBetween).AlignItems(ui.Start).Gap(12).Children(func() {
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Padding(16, 20, 12, 20), s.BorderColor(t.border), s.Justify(s.SpaceBetween), s.Align(s.Start), s.Gap(12), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
+			ui.Row().Style(s.Gap(10), s.Align(s.Center), s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
 				if roster.Job.IconID > 0 {
-					a.drawGameIcon(c, roster.Job.IconID, false, 32, t.radius.md)
+					a.drawGameIcon(roster.Job.IconID, false, 32, t.radius.md)
 				}
-				ui.Column(c).Gap(3).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-					ui.Text(c, a.t("actions_export.title")).FontSize(t.text.base).FontWeight(600).TextColor(t.foreground).SingleLine()
+				ui.Column().Style(s.Gap(3), s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
+					ui.Text(a.t("actions_export.title")).Style(s.FontSize(t.text.base), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true))
 					var sub string
 					if a.actionExportMode == exporter.ActionExportPvP {
 						sub = a.tf("actions_export.subtitle_pvp",
@@ -269,89 +281,108 @@ func (a *App) renderActionExportModal(c *ui.Context) {
 							"traits", formatInt(traits),
 						)
 					}
-					numText(c, sub).FontSize(t.text.xs).TextColor(t.muted)
+					numText(sub).Style(s.FontSize(t.text.xs), s.TextColor(t.muted))
 				})
 			})
-			if kitIconButton(c, "action-exp-close-top", icoClose, a.t("common.close"), btnOpts{variant: btnGhost, size: btnSizeSm, disabled: isRunning}) {
+			kitIconButton("action-exp-close-top", icoClose, a.t("common.close"), btnOpts{variant: btnGhost, size: btnSizeSm, disabled: isRunning}).OnClick(func() {
 				a.actionExportOpen = false
-			}
+				a.markDirty()
+			})
 		})
 
 		// 2. 可滚动配置区
-		ui.Scroll(c.Key("action-exp-body-scroll")).FillWidth().MaxHeight(410).Children(func() {
-			ui.Column(c).FillWidth().Padding(14, 20, 16, 20).Gap(14).Children(func() {
+		ui.ScrollView().Key("action-exp-body-scroll").Style(s.Width(s.Fill), s.MaxHeight(410)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(14, 20, 16, 20), s.Gap(14)).Children(func() {
 				// 模式切换（PvE / PvP）
 				if roster.Job.HasPvP {
-					ui.Column(c).FillWidth().Gap(6).Children(func() {
-						ui.Text(c, a.t("actions_export.mode_label")).FontSize(t.text.xs).FontWeight(500).TextColor(t.subdued)
-						ui.Row(c).FillWidth().Gap(6).Wrap().Children(func() {
-							if kitToggleChip(c, "action-exp-mode-pve", a.t("actions.mode_pve"), "", a.actionExportMode != exporter.ActionExportPvP, nil) && !isRunning {
-								a.actionExportMode = exporter.ActionExportPvE
-								a.actionExportError = ""
-							}
-							if kitToggleChip(c, "action-exp-mode-pvp", a.t("actions.mode_pvp"), "", a.actionExportMode == exporter.ActionExportPvP, nil) && !isRunning {
-								a.actionExportMode = exporter.ActionExportPvP
-								a.actionExportError = ""
-							}
+					ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+						ui.Text(a.t("actions_export.mode_label")).Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(t.subdued))
+						ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Wrap(true)).Children(func() {
+							kitToggleChip("action-exp-mode-pve", a.t("actions.mode_pve"), "", a.actionExportMode != exporter.ActionExportPvP, nil).OnClick(func() {
+								if !isRunning {
+									a.actionExportMode = exporter.ActionExportPvE
+									a.actionExportError = ""
+									a.markModalDirty()
+								}
+							})
+							kitToggleChip("action-exp-mode-pvp", a.t("actions.mode_pvp"), "", a.actionExportMode == exporter.ActionExportPvP, nil).OnClick(func() {
+								if !isRunning {
+									a.actionExportMode = exporter.ActionExportPvP
+									a.actionExportError = ""
+									a.markModalDirty()
+								}
+							})
 						})
 					})
 				}
 
 				// 导出格式选择
-				ui.Column(c).FillWidth().Gap(6).Children(func() {
-					ui.Text(c, a.t("actions_export.format_label")).FontSize(t.text.xs).FontWeight(500).TextColor(t.subdued)
-					ui.Row(c).FillWidth().Gap(6).Wrap().Children(func() {
-						if kitToggleChip(c, "action-exp-fmt-img", a.t("actions_export.format_image"), "", a.actionExportFormat == exporter.ActionExportImage, nil) && !isRunning {
-							a.actionExportFormat = exporter.ActionExportImage
-							a.actionExportError = ""
-						}
-						if kitToggleChip(c, "action-exp-fmt-compact", a.t("actions_export.format_compact"), "", a.actionExportFormat == exporter.ActionExportCompactImage, nil) && !isRunning {
-							a.actionExportFormat = exporter.ActionExportCompactImage
-							a.actionExportError = ""
-						}
-						if kitToggleChip(c, "action-exp-fmt-xlsx", a.t("actions_export.format_xlsx"), "", a.actionExportFormat == exporter.ActionExportExcel, nil) && !isRunning {
-							a.actionExportFormat = exporter.ActionExportExcel
-							a.actionExportError = ""
-						}
-						if kitToggleChip(c, "action-exp-fmt-both", a.t("actions_export.format_both"), "", a.actionExportFormat == exporter.ActionExportBoth, nil) && !isRunning {
-							a.actionExportFormat = exporter.ActionExportBoth
-							a.actionExportError = ""
-						}
+				ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+					ui.Text(a.t("actions_export.format_label")).Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(t.subdued))
+					ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Wrap(true)).Children(func() {
+						kitToggleChip("action-exp-fmt-img", a.t("actions_export.format_image"), "", a.actionExportFormat == exporter.ActionExportImage, nil).OnClick(func() {
+							if !isRunning {
+								a.actionExportFormat = exporter.ActionExportImage
+								a.actionExportError = ""
+								a.markModalDirty()
+							}
+						})
+						kitToggleChip("action-exp-fmt-compact", a.t("actions_export.format_compact"), "", a.actionExportFormat == exporter.ActionExportCompactImage, nil).OnClick(func() {
+							if !isRunning {
+								a.actionExportFormat = exporter.ActionExportCompactImage
+								a.actionExportError = ""
+								a.markModalDirty()
+							}
+						})
+						kitToggleChip("action-exp-fmt-xlsx", a.t("actions_export.format_xlsx"), "", a.actionExportFormat == exporter.ActionExportExcel, nil).OnClick(func() {
+							if !isRunning {
+								a.actionExportFormat = exporter.ActionExportExcel
+								a.actionExportError = ""
+								a.markModalDirty()
+							}
+						})
+						kitToggleChip("action-exp-fmt-both", a.t("actions_export.format_both"), "", a.actionExportFormat == exporter.ActionExportBoth, nil).OnClick(func() {
+							if !isRunning {
+								a.actionExportFormat = exporter.ActionExportBoth
+								a.actionExportError = ""
+								a.markModalDirty()
+							}
+						})
 					})
 				})
 
 				// 格式说明与输出文件预览
-				kitBlock(c, ui.Column(c).FillWidth().Padding(12).Gap(6), toneCard).Children(func() {
+				kitBlock(ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Gap(6)), toneCard).Children(func() {
 					if a.actionExportFormat == exporter.ActionExportImage || a.actionExportFormat == exporter.ActionExportBoth {
-						ui.Text(c, a.t("actions_export.image_desc")).FontSize(t.text.xs).LineHeight(lineProse).TextColor(t.subdued)
+						ui.Text(a.t("actions_export.image_desc")).Style(s.FontSize(t.text.xs), s.LineHeight(lineProse), s.TextColor(t.subdued))
 						fullName := exporter.ActionFullImageFileName(baseName, a.Language())
 						splitPattern := exporter.ActionSliceImageFileName(baseName, 1, 10)
-						numText(c, a.tf("actions_export.image_preview_full", "name", fullName)).FontSize(t.text.xs).TextColor(t.foreground)
-						numText(c, a.tf("actions_export.image_preview_split", "pattern", splitPattern)).FontSize(t.text.xs).TextColor(t.foreground)
+						numText(a.tf("actions_export.image_preview_full", "name", fullName)).Style(s.FontSize(t.text.xs), s.TextColor(t.foreground))
+						numText(a.tf("actions_export.image_preview_split", "pattern", splitPattern)).Style(s.FontSize(t.text.xs), s.TextColor(t.foreground))
 					}
 					if a.actionExportFormat == exporter.ActionExportCompactImage || a.actionExportFormat == exporter.ActionExportBoth {
 						if a.actionExportFormat == exporter.ActionExportCompactImage {
-							ui.Text(c, a.t("actions_export.compact_desc")).FontSize(t.text.xs).LineHeight(lineProse).TextColor(t.subdued)
+							ui.Text(a.t("actions_export.compact_desc")).Style(s.FontSize(t.text.xs), s.LineHeight(lineProse), s.TextColor(t.subdued))
 						}
 						compactName := exporter.ActionCompactImageFileName(baseName, a.Language())
-						numText(c, a.tf("actions_export.compact_preview", "name", compactName)).FontSize(t.text.xs).TextColor(t.foreground)
+						numText(a.tf("actions_export.compact_preview", "name", compactName)).Style(s.FontSize(t.text.xs), s.TextColor(t.foreground))
 					}
 					if a.actionExportFormat == exporter.ActionExportExcel || a.actionExportFormat == exporter.ActionExportBoth {
 						if a.actionExportFormat == exporter.ActionExportExcel {
-							ui.Text(c, a.t("actions_export.xlsx_desc")).FontSize(t.text.xs).LineHeight(lineProse).TextColor(t.subdued)
+							ui.Text(a.t("actions_export.xlsx_desc")).Style(s.FontSize(t.text.xs), s.LineHeight(lineProse), s.TextColor(t.subdued))
 						}
 						xlsxName := exporter.ActionXLSXFileName(baseName, a.Language())
-						numText(c, a.tf("actions_export.xlsx_preview", "name", xlsxName)).FontSize(t.text.xs).TextColor(t.foreground)
+						numText(a.tf("actions_export.xlsx_preview", "name", xlsxName)).Style(s.FontSize(t.text.xs), s.TextColor(t.foreground))
 					}
 				})
 
 				// 多文件导出时展示本地输出目录选择
 				if !isSingleFile {
-					ui.Column(c).FillWidth().Gap(6).Children(func() {
-						ui.Text(c, a.t("actions_export.output_dir")).FontSize(t.text.xs).FontWeight(500).TextColor(t.subdued)
-						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-							ui.Box(c).Grow(1).Shrink(1).Children(func() {
-								kitInput(c, "action-exp-dir-input", &a.actionExportDirDraft, kitInputOpts{
+					ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+						ui.Text(a.t("actions_export.output_dir")).Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(t.subdued))
+						ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+							ui.Box().Style(s.Grow(1), s.Shrink(1)).Children(func() {
+								kitInput("action-exp-dir-input", &a.actionExportDirDraft, kitInputOpts{
 									placeholder: a.t("actions_export.output_placeholder"),
 									label:       a.t("actions_export.output_dir"),
 									size:        btnSizeMd,
@@ -359,25 +390,26 @@ func (a *App) renderActionExportModal(c *ui.Context) {
 									clearable:   true,
 								})
 							})
-							if kitButton(c, "action-exp-dir-browse", a.t("common.browse_short"), btnOpts{
+							kitButton("action-exp-dir-browse", a.t("common.browse_short"), btnOpts{
 								variant:  btnOutline,
 								size:     btnSizeMd,
 								icon:     icoFolder,
 								disabled: isRunning,
-							}) {
+							}).OnClick(func() {
 								cur := a.actionExportDirDraft
 								a.pickDirectoryAsync(a.t("actions_export.dialog_dir_title"), cur, func(picked string) {
 									a.actionExportDirDraft = picked
 									a.persistActionExportDir(picked)
 								})
-							}
+								a.markDirty()
+							})
 						})
-						ui.Text(c, a.t("actions_export.dir_hint")).FontSize(t.text.micro).TextColor(t.muted)
+						ui.Text(a.t("actions_export.dir_hint")).Style(s.FontSize(t.text.micro), s.TextColor(t.muted))
 					})
 				}
 
 				if a.actionExportError != "" {
-					kitAlert(c, toneDanger, a.actionExportError)
+					kitAlert(toneDanger, a.actionExportError)
 				}
 			})
 		})
@@ -385,9 +417,8 @@ func (a *App) renderActionExportModal(c *ui.Context) {
 		// 3. 实时进度与结果摘要栏
 		if a.actionExportProgress != nil {
 			p := a.actionExportProgress
-			ui.Column(c).FillWidth().Padding(10, 20).Gap(6).Background(t.card).
-				BorderWidth(hairline, 0, 0, 0).BorderColor(t.border).Children(func() {
-				ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(10, 20), s.Gap(6), s.Background(t.card), s.BorderColor(t.border), s.BorderWidth(hairline, 0, 0, 0)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(8)).Children(func() {
 					statusTxt := a.t("actions_export.status_running")
 					statusCol := t.primary
 					switch {
@@ -405,8 +436,8 @@ func (a *App) renderActionExportModal(c *ui.Context) {
 						statusTxt = p.ErrorMessage
 						statusCol = t.dangerText
 					}
-					ui.Text(c, statusTxt).FontSize(t.text.xs).FontWeight(600).TextColor(statusCol).SingleLine().Grow(1).Shrink(1)
-					numTextf(c, "%d%%", min(max(p.Percent, 0), 100)).FontSize(t.text.xs).FontWeight(600).TextColor(t.foreground).Shrink(0)
+					ui.Text(statusTxt).Style(s.FontSize(t.text.xs), s.FontWeight(600), s.TextColor(statusCol), s.SingleLine(true), s.Grow(1), s.Shrink(1))
+					numTextf("%d%%", min(max(p.Percent, 0), 100)).Style(s.FontSize(t.text.xs), s.FontWeight(600), s.TextColor(t.foreground), s.NoShrink(true))
 				})
 
 				pct := min(max(p.Percent, 0), 100)
@@ -414,10 +445,10 @@ func (a *App) renderActionExportModal(c *ui.Context) {
 				if p.IsRunning && done < 2 {
 					done = 2
 				}
-				kitProgressBar(c, done)
+				kitProgressBar(done)
 
 				if p.IsRunning && p.CurrentItem != "" {
-					ui.Text(c, p.CurrentItem).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+					ui.Text(p.CurrentItem).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true))
 				}
 				if p.IsCompleted {
 					var summary string
@@ -443,72 +474,72 @@ func (a *App) renderActionExportModal(c *ui.Context) {
 						summary = a.tf("actions_export.summary_xlsx", "count", formatInt(p.TotalItems))
 					}
 					if summary != "" {
-						numText(c, summary).FontSize(t.text.micro).TextColor(t.muted)
+						numText(summary).Style(s.FontSize(t.text.micro), s.TextColor(t.muted))
 					}
 				}
 			})
 		}
 
 		// 4. 底部操作栏
-		ui.Row(c).FillWidth().Padding(12, 20).Background(t.sidebar).
-			BorderWidth(hairline, 0, 0, 0).BorderColor(t.border).
-			Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Padding(12, 20), s.Background(t.sidebar), s.BorderColor(t.border), s.Justify(s.SpaceBetween), s.Align(s.Center), s.BorderWidth(hairline, 0, 0, 0)).Children(func() {
 			if isRunning {
-				if kitButton(c, "action-exp-cancel-btn", a.t("actions_export.cancel_task"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
+				kitButton("action-exp-cancel-btn", a.t("actions_export.cancel_task"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
 					if a.actionExporterSvc != nil {
 						a.actionExporterSvc.Cancel()
 					}
-				}
+					a.markDirty()
+				})
 			} else {
-				if kitButton(c, "action-exp-close-bottom", a.t("common.close"), btnOpts{variant: btnGhost, size: btnSizeSm}) {
+				kitButton("action-exp-close-bottom", a.t("common.close"), btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
 					a.actionExportOpen = false
-				}
+					a.markDirty()
+				})
 			}
 
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 				canExport := !isRunning && total > 0 && a.actionExporterSvc != nil
 				switch a.actionExportFormat {
 				case exporter.ActionExportExcel:
-					if kitButton(c, "action-exp-save-xlsx", a.t("actions_export.save_xlsx_btn"), btnOpts{
+					kitButton("action-exp-save-xlsx", a.t("actions_export.save_xlsx_btn"), btnOpts{
 						variant:  btnDefault,
 						size:     btnSizeSm,
 						icon:     icoDownload,
 						disabled: !canExport,
-					}) {
+					}).OnClick(func() {
 						a.startActionXLSXExportFlow()
-					}
+						a.markDirty()
+					})
 				case exporter.ActionExportCompactImage:
-					if kitButton(c, "action-exp-save-compact", a.t("actions_export.save_compact_btn"), btnOpts{
+					kitButton("action-exp-save-compact", a.t("actions_export.save_compact_btn"), btnOpts{
 						variant:  btnDefault,
 						size:     btnSizeSm,
 						icon:     icoDownload,
 						disabled: !canExport,
-					}) {
+					}).OnClick(func() {
 						a.startActionCompactImageExportFlow()
-					}
+						a.markDirty()
+					})
 				default:
-					if kitButton(c, "action-exp-zip-btn", a.t("actions_export.zip_btn"), btnOpts{
+					kitButton("action-exp-zip-btn", a.t("actions_export.zip_btn"), btnOpts{
 						variant:  btnOutline,
 						size:     btnSizeSm,
 						disabled: !canExport,
-					}) {
+					}).OnClick(func() {
 						a.startActionZipExportFlow()
-					}
+						a.markDirty()
+					})
 					canLocal := canExport && strings.TrimSpace(a.actionExportDirDraft) != ""
-					if kitButton(c, "action-exp-local-btn", a.t("actions_export.local_btn"), btnOpts{
+					kitButton("action-exp-local-btn", a.t("actions_export.local_btn"), btnOpts{
 						variant:  btnDefault,
 						size:     btnSizeSm,
 						icon:     icoDownload,
 						disabled: !canLocal,
-					}) {
+					}).OnClick(func() {
 						a.startActionLocalExportFlow()
-					}
+						a.markDirty()
+					})
 				}
 			})
 		})
 	})
-
-	if isRunning && !a.actionExportOpen {
-		a.actionExportOpen = true
-	}
 }

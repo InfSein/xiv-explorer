@@ -3,6 +3,7 @@ package uiapp
 import (
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -232,9 +233,9 @@ func splitOrderedListItem(trimmed string) (marker, body string, ok bool) {
 }
 
 // parseInlineMarkdownSpans 解析行内 **加粗** 与 `代码` 片段用于原生 RichText 渲染。
-func parseInlineMarkdownSpans(text string, t uiTokens, baseColor ui.Color, baseSize float32) []ui.Span {
+func parseInlineMarkdownSpans(text string, t uiTokens, baseColor style.Color, baseSize float32) []ui.Span {
 	if !strings.Contains(text, "**") && !strings.Contains(text, "`") {
-		return []ui.Span{{Text: text, Color: baseColor, Size: baseSize}}
+		return []ui.Span{{Text: text, Style: style.Of(style.TextColor(baseColor), style.FontSize(baseSize))}}
 	}
 	var spans []ui.Span
 	i := 0
@@ -242,7 +243,7 @@ func parseInlineMarkdownSpans(text string, t uiTokens, baseColor ui.Color, baseS
 	var plain strings.Builder
 	flushPlain := func() {
 		if plain.Len() > 0 {
-			spans = append(spans, ui.Span{Text: plain.String(), Color: baseColor, Size: baseSize})
+			spans = append(spans, ui.Span{Text: plain.String(), Style: style.Of(style.TextColor(baseColor), style.FontSize(baseSize))})
 			plain.Reset()
 		}
 	}
@@ -252,10 +253,10 @@ func parseInlineMarkdownSpans(text string, t uiTokens, baseColor ui.Color, baseS
 			if end > 0 {
 				flushPlain()
 				spans = append(spans, ui.Span{
-					Text:   text[i+2 : i+2+end],
-					Color:  t.foreground,
-					Weight: 600,
-					Size:   baseSize,
+					Text: text[i+2 : i+2+end],
+					Style: style.Of(style.TextColor(t.foreground),
+						style.FontWeight(600),
+						style.FontSize(baseSize)),
 				})
 				i = i + 2 + end + 2
 				continue
@@ -266,14 +267,8 @@ func parseInlineMarkdownSpans(text string, t uiTokens, baseColor ui.Color, baseS
 			if end > 0 {
 				flushPlain()
 				spans = append(spans, ui.Span{
-					Text:       text[i+1 : i+1+end],
-					Color:      t.infoText,
-					Background: t.accentSoft,
-					Radius:     t.radius.sm,
-					PaddingX:   4,
-					PaddingY:   1,
-					Weight:     500,
-					Size:       max(t.text.micro, baseSize-0.5),
+					Text:  text[i+1 : i+1+end],
+					Style: style.Of(style.TextColor(t.infoText), style.Background(t.accentSoft), style.Radius(t.radius.sm), style.FontWeight(500), style.FontSize(max(t.text.micro, baseSize-0.5)), style.Padding(1, 4)),
 				})
 				i = i + 1 + end + 1
 				continue
@@ -284,29 +279,29 @@ func parseInlineMarkdownSpans(text string, t uiTokens, baseColor ui.Color, baseS
 	}
 	flushPlain()
 	if len(spans) == 0 {
-		return []ui.Span{{Text: text, Color: baseColor, Size: baseSize}}
+		return []ui.Span{{Text: text, Style: style.Of(style.TextColor(baseColor), style.FontSize(baseSize))}}
 	}
 	return spans
 }
 
-func renderMarkdownInlineText(c *ui.Context, text string, t uiTokens, baseColor ui.Color, baseSize float32) {
+func renderMarkdownInlineText(text string, t uiTokens, baseColor style.Color, baseSize float32) {
 	spans := parseInlineMarkdownSpans(text, t, baseColor, baseSize)
-	if len(spans) == 1 && spans[0].Weight == 0 && spans[0].Background.A == 0 {
-		ui.Text(c, spans[0].Text).FontSize(baseSize).LineHeight(lineProse).TextColor(baseColor).FontFeatures("tnum").FillWidth()
+	if len(spans) == 1 && !strings.Contains(text, "**") && !strings.Contains(text, "`") {
+		ui.Text(spans[0].Text).Style(style.FontSize(baseSize), style.LineHeight(lineProse), style.TextColor(baseColor), style.FontFeatures("tnum"), style.Width(style.Fill))
 		return
 	}
-	ui.RichText(c, spans...).FontSize(baseSize).LineHeight(lineProse).FontFeatures("tnum").FillWidth()
+	ui.Spans(spans).Style(style.FontSize(baseSize), style.LineHeight(lineProse), style.FontFeatures("tnum"), style.Width(style.Fill))
 }
 
 // renderAssistantMarkdownBlocks 使用已解析好的 Markdown 块列表执行原生渲染（供缓存复用，零重复解析开销）。
-func renderAssistantMarkdownBlocks(c *ui.Context, raw string, blocks []mdBlock) {
-	t := themeOf(c)
+func renderAssistantMarkdownBlocks(raw string, blocks []mdBlock) {
+	t := themeOf()
 	if len(blocks) == 0 {
-		ui.Text(c, raw).FontSize(t.text.sm).LineHeight(lineProse).TextColor(t.foreground).FillWidth()
+		ui.Text(raw).Style(style.FontSize(t.text.sm), style.LineHeight(lineProse), style.TextColor(t.foreground), style.Width(style.Fill))
 		return
 	}
 
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
+	ui.Column().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
 		for _, blk := range blocks {
 			switch blk.kind {
 			case mdHeading:
@@ -319,55 +314,55 @@ func renderAssistantMarkdownBlocks(c *ui.Context, raw string, blocks []mdBlock) 
 					fs = t.text.sm
 					padTop = 4
 				}
-				ui.Box(c).FillWidth().Padding(padTop, 0, 0, 0).Children(func() {
-					renderMarkdownInlineText(c, blk.text, t, t.foreground, fs)
+				ui.Box().Style(style.Width(style.Fill), style.Padding(padTop, 0, 0, 0)).Children(func() {
+					renderMarkdownInlineText(blk.text, t, t.foreground, fs)
 				})
 
 			case mdRule:
-				kitSeparator(c, false).Margin(4, 0)
+				kitSeparator(false).Style(style.Margin(4, 0))
 
 			case mdQuote:
-				kitBlock(c, ui.Column(c).FillWidth().Padding(8, 12).Border(hairline, t.border), toneCard).Children(func() {
-					renderMarkdownInlineText(c, blk.text, t, t.subdued, t.text.xs)
+				kitBlock(ui.Column().Style(style.Width(style.Fill), style.Padding(8, 12), style.BorderWidth(hairline), style.BorderColor(t.border)), toneCard).Children(func() {
+					renderMarkdownInlineText(blk.text, t, t.subdued, t.text.xs)
 				})
 
 			case mdCode:
-				kitCard(c, ui.Column(c).FillWidth().Padding(10, 12).Gap(4), toneCard).Children(func() {
+				kitCard(ui.Column().Style(style.Width(style.Fill), style.Padding(10, 12), style.Gap(4)), toneCard).Children(func() {
 					if blk.lang != "" {
-						ui.Text(c, blk.lang).FontSize(t.text.micro).FontWeight(500).TextColor(t.muted)
+						ui.Text(blk.lang).Style(style.FontSize(t.text.micro), style.FontWeight(500), style.TextColor(t.muted))
 					}
-					ui.Text(c, blk.text).FontSize(t.text.xs).LineHeight(lineProse).TextColor(t.foreground).FontFeatures("tnum").FillWidth()
+					ui.Text(blk.text).Style(style.FontSize(t.text.xs), style.LineHeight(lineProse), style.TextColor(t.foreground), style.FontFeatures("tnum"), style.Width(style.Fill))
 				})
 
 			case mdBullet:
-				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Start).Padding(0, 0, 0, 4).Children(func() {
-					ui.Box(c).Padding(7, 0, 0, 0).Shrink(0).Children(func() {
-						ui.Box(c).Size(4, 4).Radius(t.radius.full).Background(t.muted)
+				ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Start), style.Padding(0, 0, 0, 4)).Children(func() {
+					ui.Box().Style(style.Padding(7, 0, 0, 0), style.NoShrink(true)).Children(func() {
+						ui.Box().Style(style.Width(4), style.Height(4), style.Radius(t.radius.full), style.Background(t.muted))
 					})
-					ui.Box(c).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-						renderMarkdownInlineText(c, blk.text, t, t.foreground, t.text.sm)
+					ui.Box().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0)).Children(func() {
+						renderMarkdownInlineText(blk.text, t, t.foreground, t.text.sm)
 					})
 				})
 
 			case mdOrdered:
-				ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Start).Padding(0, 0, 0, 2).Children(func() {
-					numText(c, blk.marker).FontSize(t.text.xs).FontWeight(600).TextColor(t.muted).Padding(2, 0, 0, 0).Shrink(0)
-					ui.Box(c).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-						renderMarkdownInlineText(c, blk.text, t, t.foreground, t.text.sm)
+				ui.Row().Style(style.Width(style.Fill), style.Gap(7), style.Align(style.Start), style.Padding(0, 0, 0, 2)).Children(func() {
+					numText(blk.marker).Style(style.FontSize(t.text.xs), style.FontWeight(600), style.TextColor(t.muted), style.Padding(2, 0, 0, 0), style.NoShrink(true))
+					ui.Box().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0)).Children(func() {
+						renderMarkdownInlineText(blk.text, t, t.foreground, t.text.sm)
 					})
 				})
 
 			case mdTable:
-				renderMarkdownTable(c, blk.rows, t)
+				renderMarkdownTable(blk.rows, t)
 
 			default:
-				renderMarkdownInlineText(c, blk.text, t, t.foreground, t.text.sm)
+				renderMarkdownInlineText(blk.text, t, t.foreground, t.text.sm)
 			}
 		}
 	})
 }
 
-func renderMarkdownTable(c *ui.Context, rows [][]string, t uiTokens) {
+func renderMarkdownTable(rows [][]string, t uiTokens) {
 	if len(rows) == 0 {
 		return
 	}
@@ -384,10 +379,10 @@ func renderMarkdownTable(c *ui.Context, rows [][]string, t uiTokens) {
 		colCount = 12
 	}
 
-	kitCard(c, ui.Column(c).FillWidth().Clip(), toneOutline).Children(func() {
+	kitCard(ui.Column().Style(style.Width(style.Fill), style.Overflow(style.Clip)), toneOutline).Children(func() {
 		for ri, row := range rows {
 			if ri > 0 {
-				kitSeparator(c, false)
+				kitSeparator(false)
 			}
 			bg := t.background
 			fg := t.foreground
@@ -397,17 +392,17 @@ func renderMarkdownTable(c *ui.Context, rows [][]string, t uiTokens) {
 				fg = t.subdued
 				fw = 600
 			}
-			ui.Row(c).FillWidth().Background(bg).Padding(7, 10).Gap(10).AlignItems(ui.Start).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Background(bg), style.Padding(7, 10), style.Gap(10), style.Align(style.Start)).Children(func() {
 				for ci := 0; ci < colCount; ci++ {
 					cell := ""
 					if ci < len(row) {
 						cell = row[ci]
 					}
-					ui.Box(c).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+					ui.Box().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0)).Children(func() {
 						if ri == 0 {
-							ui.Text(c, cell).FontSize(t.text.xs).FontWeight(fw).TextColor(fg).FontFeatures("tnum").FillWidth()
+							ui.Text(cell).Style(style.FontSize(t.text.xs), style.FontWeight(style.Weight(fw)), style.TextColor(fg), style.FontFeatures("tnum"), style.Width(style.Fill))
 						} else {
-							renderMarkdownInlineText(c, cell, t, fg, t.text.xs)
+							renderMarkdownInlineText(cell, t, fg, t.text.xs)
 						}
 					})
 				}

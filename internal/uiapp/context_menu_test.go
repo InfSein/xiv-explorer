@@ -299,7 +299,7 @@ func TestContextMenuUIInteractionAcrossPages(t *testing.T) {
 	if !ok {
 		t.Fatalf("未找到物品列表行「黄金灵砂」")
 	}
-	tt.RightClickAt(itemRect.X+20, itemRect.Y+itemRect.H/2)
+	tt.RightClickAt(ui.Point{X: itemRect.X + 20, Y: itemRect.Y + itemRect.H/2})
 	for _, want := range []string{"复制物品名", "复制...", "加入收藏", "在灰机维基中打开", "打开于..."} {
 		if !tt.HasText(want) {
 			t.Fatalf("物品右键菜单缺少「%s」，当前文本: %v", want, tt.Texts())
@@ -313,7 +313,7 @@ func TestContextMenuUIInteractionAcrossPages(t *testing.T) {
 	}
 
 	// 2. 物品页：再次右键 -> 点击加入收藏 -> 验证收藏状态变更
-	tt.RightClickAt(itemRect.X+20, itemRect.Y+itemRect.H/2)
+	tt.RightClickAt(ui.Point{X: itemRect.X + 20, Y: itemRect.Y + itemRect.H/2})
 	if err := tt.Click("加入收藏"); err != nil {
 		t.Fatalf("点击加入收藏失败: %v", err)
 	}
@@ -322,7 +322,7 @@ func TestContextMenuUIInteractionAcrossPages(t *testing.T) {
 	}
 
 	// 3. 物品页：再次右键 -> 点击「在灰机维基中打开」 -> 验证打开外部链接
-	tt.RightClickAt(itemRect.X+20, itemRect.Y+itemRect.H/2)
+	tt.RightClickAt(ui.Point{X: itemRect.X + 20, Y: itemRect.Y + itemRect.H/2})
 	if !tt.HasText("取消收藏") {
 		t.Fatalf("已收藏物品右键菜单应切换为「取消收藏」")
 	}
@@ -341,7 +341,7 @@ func TestContextMenuUIInteractionAcrossPages(t *testing.T) {
 	if !ok {
 		t.Fatalf("未找到任务列表行「海之都与森之都」")
 	}
-	tt.RightClickAt(questRect.X+20, questRect.Y+questRect.H/2)
+	tt.RightClickAt(ui.Point{X: questRect.X + 20, Y: questRect.Y + questRect.H/2})
 	if !tt.HasText("在灰机维基中打开") {
 		t.Fatalf("任务右键菜单未展示「在灰机维基中打开」")
 	}
@@ -360,7 +360,7 @@ func TestContextMenuUIInteractionAcrossPages(t *testing.T) {
 	if !ok {
 		t.Fatalf("未找到成就表格行「踏遍沙斯塔夏溶洞」")
 	}
-	tt.RightClickAt(achRect.X+20, achRect.Y+achRect.H/2)
+	tt.RightClickAt(ui.Point{X: achRect.X + 20, Y: achRect.Y + achRect.H/2})
 	if !tt.HasText("在灰机维基中搜索") {
 		t.Fatalf("成就右键菜单未展示「在灰机维基中搜索」，当前文本: %v", tt.Texts())
 	}
@@ -378,7 +378,7 @@ func TestContextMenuUIInteractionAcrossPages(t *testing.T) {
 	if !ok {
 		t.Fatalf("未找到技能卡片「先锋剑」")
 	}
-	tt.RightClickAt(actRect.X+16, actRect.Y+actRect.H/2)
+	tt.RightClickAt(ui.Point{X: actRect.X + 16, Y: actRect.Y + actRect.H/2})
 	if err := tt.Click("在灰机维基中打开"); err != nil {
 		t.Fatalf("技能右键打开灰机维基失败: %v", err)
 	}
@@ -387,12 +387,13 @@ func TestContextMenuUIInteractionAcrossPages(t *testing.T) {
 	}
 
 	app.actionPvESubTab = "trait"
+	app.SyncUI()
 	tt.Frame()
 	trRect, ok := tt.Find("忠义精通")
 	if !ok {
 		t.Fatalf("未找到特性卡片「忠义精通」")
 	}
-	tt.RightClickAt(trRect.X+16, trRect.Y+trRect.H/2)
+	tt.RightClickAt(ui.Point{X: trRect.X + 16, Y: trRect.Y + trRect.H/2})
 	if err := tt.Click("在灰机维基中打开"); err != nil {
 		t.Fatalf("特性右键打开灰机维基失败: %v", err)
 	}

@@ -6,6 +6,7 @@ import (
 
 	"github.com/InfSein/xiv-explorer/internal/config"
 	"github.com/InfSein/xiv-explorer/internal/gamedata"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,10 +21,10 @@ func (a *App) companionScopeFilters() []itemScopeDef {
 	}
 }
 
-func (a *App) renderCompanionsView(c *ui.Context) {
-	kitResizer(c, "comp-split", &a.listW, itemListMinWidth, itemListMaxWidth, 8, a.t("shell.resize_companion_list"),
-		func() { a.renderCompanionListPane(c) },
-		func() { a.renderCompanionDetailPane(c) },
+func (a *App) renderCompanionsView() {
+	kitResizer("comp-split", &a.listW, itemListMinWidth, itemListMaxWidth, 8, a.t("shell.resize_companion_list"),
+		func() { a.renderCompanionListPane() },
+		func() { a.renderCompanionDetailPane() },
 	)
 }
 
@@ -44,22 +45,27 @@ func (a *App) resetCompanionFilters() {
 	a.refreshCompanions()
 }
 
-func (a *App) renderCompanionListPane(c *ui.Context) {
-	t := themeOf(c)
-	kitPanel(c, a.panelRadius(c)).Fill().Children(func() {
-		ui.Column(c).FillWidth().Padding(10, 12, 10, 12).Gap(8).
-			BorderWidth(0, 0, hairline, 0).BorderColor(t.border).Children(func() {
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(6).Children(func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Baseline).Grow(1).Shrink(1).Children(func() {
-					ui.Text(c, a.t("companions.title")).FontSize(t.text.base).FontWeight(600).TextColor(t.foreground).SingleLine()
-					numText(c, a.tf("common.items_count", "count", formatInt(a.companionRes.Total))).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
+func (a *App) renderCompanionListPane() {
+	t := themeOf()
+	kitPanel(a.panelRadius()).Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Padding(10, 12, 10, 12), style.Gap(8), style.BorderColor(t.border), style.BorderWidth(0, 0, hairline, 0)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Gap(6)).Children(func() {
+				ui.Row().Style(style.Gap(6), style.Align(style.Baseline), style.Grow(1), style.Shrink(1)).Children(func() {
+					ui.Text(a.t("companions.title")).Style(style.FontSize(t.text.base), style.FontWeight(600), style.TextColor(t.foreground), style.SingleLine(true))
+					ui.Text(func() string {
+						_ = a.rx.searchRev.Get()
+						return a.tf("common.items_count", "count", formatInt(a.companionRes.Total))
+					}).Style(style.FontFeatures("tnum"), style.FontSize(t.text.xs), style.TextColor(t.muted), style.SingleLine(true))
 				})
-				ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-					if a.hasCompanionFilter() {
-						if kitButton(c, "comp-reset", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}) {
-							a.resetCompanionFilters()
+				ui.Row().Style(style.Gap(4), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+					ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+						if a.hasCompanionFilter() {
+							kitButton("comp-reset", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
+								a.resetCompanionFilters()
+								a.markDirty()
+							})
 						}
-					}
+					})
 					raceOpts := []selectOption[int]{{value: 0, label: a.t("companions.all_races")}}
 					if a.status != nil {
 						for _, r := range a.status.CompanionRaces {
@@ -69,26 +75,28 @@ func (a *App) renderCompanionListPane(c *ui.Context) {
 							})
 						}
 					}
-					if kitSelect(c, "comp-race-select", &a.companionQuery.RaceID, raceOpts, 118, 200, true) {
+					kitSelect("comp-race-select", &a.companionQuery.RaceID, raceOpts, 118, 200, true, func() {
 						a.companionQuery.Page = 1
 						a.refreshCompanions()
-					}
+						a.markDirty()
+					})
 				})
 			})
 
-			a.renderPageSearchInput(c, "comp-page-search", &a.companionQuery.Q, a.t("search.companion_placeholder"), a.t("search.companion_label"), func() {
+			a.renderPageSearchInput("comp-page-search", &a.companionQuery.Q, a.t("search.companion_placeholder"), a.t("search.companion_label"), func() {
 				a.companionQuery.Page = 1
 				a.refreshCompanions()
 			})
 
-			ui.Row(c).FillWidth().Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Gap(4), style.Wrap(true), style.Align(style.Center)).Children(func() {
 				for _, f := range a.companionScopeFilters() {
 					active := a.companionQuery.Filter == f.mode
-					if kitToggleChip(c, "c-scope-"+f.mode, f.label, "", active, nil) {
+					kitToggleChip("c-scope-"+f.mode, f.label, "", active, nil).OnClick(func() {
 						a.companionQuery.Filter = f.mode
 						a.companionQuery.Page = 1
 						a.refreshCompanions()
-					}
+						a.markDirty()
+					})
 				}
 				if a.status != nil && len(a.status.CompanionBehaviors) > 0 {
 					behOpts := []selectOption[int]{{value: 0, label: a.t("companions.all_behaviors")}}
@@ -98,50 +106,57 @@ func (a *App) renderCompanionListPane(c *ui.Context) {
 							label: fmt.Sprintf("%s (%d)", b.Name, b.Count),
 						})
 					}
-					if kitSelect(c, "comp-beh-select", &a.companionQuery.BehaviorID, behOpts, 110, 180, true) {
+					kitSelect("comp-beh-select", &a.companionQuery.BehaviorID, behOpts, 110, 180, true, func() {
 						a.companionQuery.Page = 1
 						a.refreshCompanions()
-					}
+						a.markDirty()
+					})
 				}
-				if a.renderLatestFilterChip(c, "c-scope-latest-new", a.latestCompanionCount(), a.companionQuery.NewOnly) {
+				a.renderLatestFilterChip("c-scope-latest-new", a.latestCompanionCount(), a.companionQuery.NewOnly, func() {
 					a.companionQuery.NewOnly = !a.companionQuery.NewOnly
 					a.companionQuery.Page = 1
 					a.refreshCompanions()
-				}
+				})
 			})
 		})
 
-		if len(a.companionRes.Items) == 0 {
-			kitEmpty(c, icoCompanion, a.t("companions.empty_title"), a.t("companions.empty_desc"), func() {
-				if kitButton(c, "comp-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
-					a.resetCompanionFilters()
+		ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+			ui.Column().Style(style.Grow(1), style.Shrink(1), style.Width(style.Fill), style.MinHeight(0)).Children(func() {
+				if len(a.companionRes.Items) == 0 {
+					kitEmpty(icoCompanion, a.t("companions.empty_title"), a.t("companions.empty_desc"), func() {
+						kitButton("comp-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
+							a.resetCompanionFilters()
+							a.markDirty()
+						})
+					})
+				} else {
+					ui.ScrollView().Key("comp-list-scroll").TrackScroll(a.companionListScroll).Style(style.Grow(1), style.Shrink(1)).Children(func() {
+						ui.Column().Style(style.Width(style.Fill), style.Padding(6, 8), style.Gap(2)).Children(func() {
+							for _, comp := range a.companionRes.Items {
+								isSel := comp.ID == a.selectedCompanionID
+								fav := a.isFavorite(config.RecordKindCompanion, comp.ID)
+								cid := comp.ID
+								a.renderCompanionListRow(fmt.Sprintf("comp-row-%d", cid), comp, isSel, fav, &a.scrollCompanionListToID).OnClick(func() {
+									a.selectCompanion(cid)
+									a.markDirty()
+								})
+							}
+						})
+					})
 				}
-			})
-		} else {
-			ui.Scroll(c.Key("comp-list-scroll")).TrackScroll(&a.companionListScroll).Grow(1).Shrink(1).Children(func() {
-				ui.Column(c).FillWidth().Padding(6, 8).Gap(2).Children(func() {
-					for _, comp := range a.companionRes.Items {
-						isSel := comp.ID == a.selectedCompanionID
-						fav := a.isFavorite(config.RecordKindCompanion, comp.ID)
-						if a.renderCompanionListRow(c, fmt.Sprintf("comp-row-%d", comp.ID), comp, isSel, fav, &a.scrollCompanionListToID) {
-							a.selectCompanion(comp.ID)
-						}
-					}
-				})
-			})
-		}
 
-		a.renderPaginationBar(
-			c,
-			"comp-pg",
-			a.companionRes.Page,
-			a.companionRes.TotalPages,
-			&a.companionPageStr,
-			func(next int) {
-				a.companionQuery.Page = next
-				a.refreshCompanions()
-			},
-		)
+				a.renderPaginationBar(
+					"comp-pg",
+					a.companionRes.Page,
+					a.companionRes.TotalPages,
+					&a.companionPageStr,
+					func(next int) {
+						a.companionQuery.Page = next
+						a.refreshCompanions()
+					},
+				)
+			})
+		})
 	})
 }
 
@@ -171,58 +186,50 @@ func formatCompanionRowMeta(comp gamedata.CompanionEntry) string {
 }
 
 // renderCompanionListRow 绘制单条宠物列表行（供「宠物」页面与「收藏」宠物标签页复用）。
-func (a *App) renderCompanionListRow(c *ui.Context, key string, comp gamedata.CompanionEntry, isSel, favorited bool, scrollToID *int) bool {
-	t := themeOf(c)
-	row := ui.ButtonBase(c.Key(key)).
-		FillWidth().Padding(8, 10).Gap(10).Radius(t.radius.lg).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
-	switch {
-	case isSel && row.Hovered():
-		row.Background(t.tint(2.25))
-	case isSel:
-		row.Background(t.tint(1.75))
-	case row.Hovered():
-		row.Background(t.tint(1))
-	}
+func (a *App) renderCompanionListRow(key string, comp gamedata.CompanionEntry, isSel, favorited bool, scrollToID *int) ui.Element {
+	t := themeOf()
+	row := ui.ButtonBase().Key(key).
+		Style(style.Width(style.Fill), style.Padding(8, 10), style.Gap(10), style.Radius(t.radius.lg), style.Align(style.Center), style.Cursor(style.CursorPointer)).Style(colorTransition(motionFast))
+	row.Style(kitListRowStyle(isSel))
 	row.Children(func() {
 		if comp.IconID > 0 {
-			a.drawGameIcon(c, comp.IconID, false, 32, t.radius.md)
+			a.drawGameIcon(comp.IconID, false, 32, t.radius.md)
 		} else {
-			ui.Box(c).Size(32, 32).Radius(t.radius.md).Background(t.tint(1)).Border(hairline, t.border).Center().Shrink(0).Children(func() {
-				ui.Icon(c, icoCompanion).Size(15, 15).TextColor(t.muted)
+			ui.Box().Style(style.Width(32), style.Height(32), style.Radius(t.radius.md), style.Background(t.tint(1)), style.BorderWidth(hairline), style.BorderColor(t.border), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+				ui.Icon(icoCompanion).Style(style.Width(15), style.Height(15), style.TextColor(t.muted))
 			})
 		}
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(3).Children(func() {
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(6).Children(func() {
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(3)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Gap(6)).Children(func() {
 				fw := 500
 				if isSel {
 					fw = 600
 				}
-				ui.Text(c, comp.NameCn).FontSize(t.text.sm).FontWeight(fw).TextColor(t.foreground).SingleLine().Grow(1).Shrink(1)
-				ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+				ui.Text(comp.NameCn).Style(style.FontSize(t.text.sm), style.FontWeight(style.Weight(fw)), style.TextColor(t.foreground), style.SingleLine(true), style.Grow(1), style.Shrink(1))
+				ui.Row().Style(style.Gap(4), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 					if a.isNewCompanion(comp.ID) {
-						a.drawLatestBadge(c)
+						a.drawLatestBadge()
 					}
 					if favorited {
-						ui.Icon(c, icoStarFill).Size(11, 11).TextColor(t.attention)
+						ui.Icon(icoStarFill).Style(style.Width(11), style.Height(11), style.TextColor(t.attention))
 					}
-					numTextf(c, "#%d", comp.ID).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+					numTextf("#%d", comp.ID).Style(style.FontSize(t.text.micro), style.TextColor(t.muted), style.SingleLine(true))
 				})
 			})
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Text(c, a.formatCompanionRowSubtitle(comp)).FontSize(t.text.xs).TextColor(t.muted).SingleLine().Grow(1).Shrink(1)
+			ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Gap(8)).Children(func() {
+				ui.Text(a.formatCompanionRowSubtitle(comp)).Style(style.FontSize(t.text.xs), style.TextColor(t.muted), style.SingleLine(true), style.Grow(1), style.Shrink(1))
 				if meta := formatCompanionRowMeta(comp); meta != "" {
-					numText(c, meta).FontSize(t.text.micro).TextColor(t.muted).SingleLine().Shrink(0)
+					numText(meta).Style(style.FontSize(t.text.micro), style.TextColor(t.muted), style.SingleLine(true), style.NoShrink(true))
 				}
 			})
 		})
 	})
-	a.attachCompanionContextMenu(c, row, comp)
+	a.attachCompanionContextMenu(row, comp)
 	if scrollToID != nil && comp.ID == *scrollToID {
-		row.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollCenter})
+		row.ScrollIntoView(ui.ScrollIntoViewOptions{Align: style.Center})
 		*scrollToID = 0
 	}
-	return row.Clicked()
+	return row
 }
 
 type companionDetailPaneOpts struct {
@@ -233,21 +240,21 @@ type companionDetailPaneOpts struct {
 	onJumpItem     func(int)
 }
 
-func (a *App) renderCompanionDetailPane(c *ui.Context) {
-	a.renderCompanionDetailWithOpts(c, companionDetailPaneOpts{
+func (a *App) renderCompanionDetailPane() {
+	a.renderCompanionDetailWithOpts(companionDetailPaneOpts{
 		keyPrefix:  "wb-comp",
 		companion:  a.selectedCompanion,
-		scroll:     &a.companionDetailScroll,
+		scroll:     a.companionDetailScroll,
 		onJumpItem: a.inspectItemFromOtherTab,
 	})
 }
 
-func (a *App) renderCompanionDetailWithOpts(c *ui.Context, opts companionDetailPaneOpts) {
-	t := themeOf(c)
-	kitPanel(c, a.panelRadius(c)).Grow(1).Shrink(1).FillHeight().Children(func() {
+func (a *App) renderCompanionDetailWithOpts(opts companionDetailPaneOpts) {
+	t := themeOf()
+	kitPanel(a.panelRadius()).Style(style.Grow(1), style.Shrink(1), style.Height(style.Fill)).Children(func() {
 		comp := opts.companion
 		if comp == nil {
-			kitEmpty(c, icoCompanion, a.t("companions.detail_empty_title"), a.t("companions.detail_empty_desc"), nil)
+			kitEmpty(icoCompanion, a.t("companions.detail_empty_title"), a.t("companions.detail_empty_desc"), nil)
 			return
 		}
 
@@ -257,110 +264,118 @@ func (a *App) renderCompanionDetailWithOpts(c *ui.Context, opts companionDetailP
 		}
 		scroll := opts.scroll
 		if scroll == nil {
-			scroll = &a.companionDetailScroll
+			scroll = a.companionDetailScroll
 		}
 
 		// 顶部固定条
-		ui.Row(c).FillWidth().Height(42).Padding(0, 16).Gap(10).
-			BorderWidth(0, 0, hairline, 0).BorderColor(t.border).
-			Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-				numText(c, a.tf("companions.id_header", "id", fmt.Sprintf("%d", comp.ID))).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
+		ui.Row().Style(style.Width(style.Fill), style.Height(42), style.Padding(0, 16), style.Gap(10), style.BorderColor(t.border), style.Justify(style.SpaceBetween), style.Align(style.Center), style.BorderWidth(0, 0, hairline, 0)).Children(func() {
+			ui.Row().Style(style.Gap(6), style.Align(style.Center), style.Grow(1), style.Shrink(1), style.MinWidth(0)).Children(func() {
+				numText(a.tf("companions.id_header", "id", fmt.Sprintf("%d", comp.ID))).Style(style.FontSize(t.text.xs), style.TextColor(t.muted), style.SingleLine(true))
 				if opts.showOpenInMain {
-					if kitIconButton(c, opts.keyPrefix+"-open-main", icoExternalLink, a.t("recent.open_in_companions"), btnOpts{variant: btnGhost, size: btnSizeXs}) {
+					kitIconButton(opts.keyPrefix+"-open-main", icoExternalLink, a.t("recent.open_in_companions"), btnOpts{variant: btnGhost, size: btnSizeXs}).OnClick(func() {
 						a.inspectCompanionFromOtherTab(comp.ID)
-					}
+						a.markDirty()
+					})
 				}
 			})
 
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
+			ui.Row().Style(style.Gap(8), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 				fav := a.isFavorite(config.RecordKindCompanion, comp.ID)
-				if kitFavoriteToggleButton(c, opts.keyPrefix+"-fav-btn", a.t("favorites.add_btn"), a.t("favorites.added_btn"), fav) {
+				kitFavoriteToggleButton(opts.keyPrefix+"-fav-btn", a.t("favorites.add_btn"), a.t("favorites.added_btn"), fav).OnClick(func() {
 					a.toggleFavorite(config.RecordKindCompanion, comp.ID)
-				}
+					a.markDirty()
+				})
 			})
 		})
 
-		ui.Scroll(c.Key(opts.keyPrefix + "-scroll")).TrackScroll(scroll).Grow(1).Shrink(1).FillWidth().Children(func() {
-			ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(20, 24, 32, 24).Children(func() {
-				ui.Column(c).FillWidth().MaxWidth(880).Gap(18).Children(func() {
-					a.renderCompanionHero(c, opts.keyPrefix, comp)
+		ui.ScrollView().Key(opts.keyPrefix+"-scroll").TrackScroll(scroll).Style(style.Grow(1), style.Shrink(1), style.Width(style.Fill)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Align(style.Center), style.Padding(20, 24, 32, 24)).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.MaxWidth(880), style.Gap(18)).Children(func() {
+					a.renderCompanionHero(opts.keyPrefix, comp)
 					if spec := a.service.GetCompanionModelSpec(comp.ID); spec != nil {
-						a.renderModelPreviewSection(c, opts.keyPrefix+"-m3d", fmt.Sprintf("comp:%d", comp.ID), comp.NameCn, spec)
+						a.renderModelPreviewSection(opts.keyPrefix+"-m3d", fmt.Sprintf("comp:%d", comp.ID), comp.NameCn, spec)
 					}
-					a.renderCompanionVerminionSection(c, comp)
-					a.renderCompanionSkillSection(c, comp)
-					a.renderCompanionLoreSection(c, comp)
-					a.renderCompanionItemSection(c, opts.keyPrefix, comp, onJumpItem)
+					a.renderCompanionVerminionSection(comp)
+					a.renderCompanionSkillSection(comp)
+					a.renderCompanionLoreSection(comp)
+					a.renderCompanionItemSection(opts.keyPrefix, comp, onJumpItem)
 				})
 			})
 		})
 	})
 }
 
-func (a *App) renderCompanionHero(c *ui.Context, keyPrefix string, comp *gamedata.CompanionEntry) {
-	t := themeOf(c)
-	ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Start).Children(func() {
+func (a *App) renderCompanionHero(keyPrefix string, comp *gamedata.CompanionEntry) {
+	t := themeOf()
+	ui.Row().Style(style.Width(style.Fill), style.Gap(16), style.Align(style.Start)).Children(func() {
 		if comp.PortraitIconID > 0 {
-			if bmp := a.bitmaps.GetIcon(a.service, a.win, comp.PortraitIconID, false); bmp != nil {
-				ui.Box(c).Size(128, 128).Radius(t.radius.xl).Background(t.card).Border(hairline, t.border).Center().Shrink(0).Clip().Children(func() {
-					ui.Image(c, bmp).Fill().Fit(ui.Contain)
-				})
-			} else if comp.IconID > 0 {
-				a.drawGameIcon(c, comp.IconID, false, 56, t.radius.xl)
-			}
+			portraitSig := a.bitmaps.GetIconSignal(a.service, a.win, comp.PortraitIconID, false)
+			ui.DynamicOn(func() *ui.Bitmap {
+				if portraitSig == nil {
+					return nil
+				}
+				return portraitSig.Get()
+			}, func(bmp *ui.Bitmap) {
+				if bmp != nil {
+					ui.Box().Style(style.Width(128), style.Height(128), style.Radius(t.radius.xl), style.Background(t.card), style.BorderWidth(hairline), style.BorderColor(t.border), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true), style.Overflow(style.Clip)).Children(func() {
+						ui.Image(bmp).Fit(ui.Contain).Style(style.Width(style.Fill), style.Height(style.Fill))
+					})
+				} else if comp.IconID > 0 {
+					a.drawGameIcon(comp.IconID, false, 56, t.radius.xl)
+				}
+			})
 		} else if comp.IconID > 0 {
-			a.drawGameIcon(c, comp.IconID, false, 56, t.radius.xl)
+			a.drawGameIcon(comp.IconID, false, 56, t.radius.xl)
 		} else {
-			ui.Box(c).Size(56, 56).Radius(t.radius.xl).Background(t.card).Border(hairline, t.border).Center().Shrink(0).Children(func() {
-				ui.Icon(c, icoCompanion).Size(24, 24).TextColor(t.muted)
+			ui.Box().Style(style.Width(56), style.Height(56), style.Radius(t.radius.xl), style.Background(t.card), style.BorderWidth(hairline), style.BorderColor(t.border), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+				ui.Icon(icoCompanion).Style(style.Width(24), style.Height(24), style.TextColor(t.muted))
 			})
 		}
 
-		ui.Column(c).Gap(6).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-				a.renderDetailPrimaryNameWithCopy(c, keyPrefix, comp.ID, comp.NameCn)
+		ui.Column().Style(style.Gap(6), style.Grow(1), style.Shrink(1), style.MinWidth(0)).Children(func() {
+			ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Wrap(true)).Children(func() {
+				a.renderDetailPrimaryNameWithCopy(keyPrefix, comp.ID, comp.NameCn)
 				if a.isNewCompanion(comp.ID) {
-					a.drawLatestBadge(c)
+					a.drawLatestBadge()
 				}
-				numTextf(c, "#%d", comp.ID).FontSize(t.text.xs).TextColor(t.muted).Selectable()
+				numTextf("#%d", comp.ID).Style(style.FontSize(t.text.xs), style.TextColor(t.muted)).Selectable()
 			})
 
-			a.renderDetailSecondaryNamesWithCopy(c, keyPrefix, comp.ID, comp.NameCn, comp.NameJa, comp.NameEn)
+			a.renderDetailSecondaryNamesWithCopy(keyPrefix, comp.ID, comp.NameCn, comp.NameJa, comp.NameEn)
 
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+			ui.Row().Style(style.Gap(6), style.Align(style.Center), style.Wrap(true)).Children(func() {
 				if comp.RaceName != "" {
-					drawPill(c, comp.RaceName, pillNeutral)
+					drawPill(comp.RaceName, pillNeutral)
 				}
 				if comp.BehaviorName != "" {
-					drawPill(c, comp.BehaviorName, pillOutline)
+					drawPill(comp.BehaviorName, pillOutline)
 				}
 				if comp.HasAreaAttack {
-					drawPill(c, a.t("companions.tag_aoe"), pillAccent)
+					drawPill(a.t("companions.tag_aoe"), pillAccent)
 				} else if comp.HP > 0 {
-					drawPill(c, a.t("companions.tag_single"), pillOutline)
+					drawPill(a.t("companions.tag_single"), pillOutline)
 				}
 			})
 		})
 	})
 }
 
-func (a *App) renderCompanionVerminionSection(c *ui.Context, comp *gamedata.CompanionEntry) {
+func (a *App) renderCompanionVerminionSection(comp *gamedata.CompanionEntry) {
 	if comp.HP <= 0 && comp.Cost <= 0 && comp.Attack <= 0 && comp.Defense <= 0 && comp.Speed <= 0 {
 		return
 	}
-	drawDetailSection(c, a.t("companions.section_verminion"), "", nil, func() {
-		ui.Column(c).FillWidth().Gap(10).Children(func() {
-			kitBlock(c, ui.Row(c).FillWidth().Clip(), toneCard).Children(func() {
-				drawMetricSplitCell(c, a.t("companions.kpi_cost"), formatInt(comp.Cost), false)
-				drawMetricSplitCell(c, a.t("companions.kpi_hp"), formatInt(comp.HP), true)
-				drawMetricSplitCell(c, a.t("companions.kpi_atk"), formatInt(comp.Attack), true)
-				drawMetricSplitCell(c, a.t("companions.kpi_def"), formatInt(comp.Defense), true)
+	drawDetailSection(a.t("companions.section_verminion"), "", nil, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Gap(10)).Children(func() {
+			kitBlock(ui.Row().Style(style.Width(style.Fill), style.Overflow(style.Clip)), toneCard).Children(func() {
+				drawMetricSplitCell(a.t("companions.kpi_cost"), formatInt(comp.Cost), false)
+				drawMetricSplitCell(a.t("companions.kpi_hp"), formatInt(comp.HP), true)
+				drawMetricSplitCell(a.t("companions.kpi_atk"), formatInt(comp.Attack), true)
+				drawMetricSplitCell(a.t("companions.kpi_def"), formatInt(comp.Defense), true)
 				spdVal := emptyPlaceholder
 				if comp.Speed > 0 {
 					spdVal = strings.Repeat("★", comp.Speed)
 				}
-				drawMetricSplitCell(c, a.t("companions.kpi_spd"), spdVal, true)
+				drawMetricSplitCell(a.t("companions.kpi_spd"), spdVal, true)
 			})
 
 			var strengths []string
@@ -377,9 +392,9 @@ func (a *App) renderCompanionVerminionSection(c *ui.Context, comp *gamedata.Comp
 				strengths = append(strengths, a.t("companions.str_arcana"))
 			}
 			if len(strengths) > 0 {
-				ui.Row(c).FillWidth().Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Gap(6), style.Wrap(true), style.Align(style.Center)).Children(func() {
 					for _, s := range strengths {
-						drawPill(c, s, pillPositive)
+						drawPill(s, pillPositive)
 					}
 				})
 			}
@@ -387,92 +402,94 @@ func (a *App) renderCompanionVerminionSection(c *ui.Context, comp *gamedata.Comp
 	})
 }
 
-func (a *App) renderCompanionSkillSection(c *ui.Context, comp *gamedata.CompanionEntry) {
+func (a *App) renderCompanionSkillSection(comp *gamedata.CompanionEntry) {
 	if comp.SpecialActionName == "" && comp.SpecialActionDescription == "" {
 		return
 	}
-	t := themeOf(c)
-	drawDetailSection(c, a.t("companions.section_skill"), "", nil, func() {
-		kitBlock(c, ui.Column(c).FillWidth().Padding(12, 14).Gap(6), toneCard).Children(func() {
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-				ui.Text(c, comp.SpecialActionName).FontSize(t.text.sm).FontWeight(600).TextColor(t.foreground).Selectable()
+	t := themeOf()
+	drawDetailSection(a.t("companions.section_skill"), "", nil, func() {
+		kitBlock(ui.Column().Style(style.Width(style.Fill), style.Padding(12, 14), style.Gap(6)), toneCard).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center), style.Wrap(true)).Children(func() {
+				ui.Text(comp.SpecialActionName).Style(style.FontSize(t.text.sm), style.FontWeight(600), style.TextColor(t.foreground)).Selectable()
 				if comp.SkillTypeName != "" {
-					drawPill(c, comp.SkillTypeName, pillAccent)
+					drawPill(comp.SkillTypeName, pillAccent)
 				}
 				if comp.SkillCost > 0 {
-					drawPill(c, a.tf("companions.skill_cost", "cost", formatInt(comp.SkillCost)), pillOutline)
+					drawPill(a.tf("companions.skill_cost", "cost", formatInt(comp.SkillCost)), pillOutline)
 				}
 			})
 			if comp.SpecialActionDescription != "" {
-				ui.Text(c, comp.SpecialActionDescription).FontSize(t.text.xs).LineHeight(lineProse).TextColor(t.subdued).Selectable()
+				ui.Text(comp.SpecialActionDescription).Style(style.FontSize(t.text.xs), style.LineHeight(lineProse), style.TextColor(t.subdued)).Selectable()
 			}
 		})
 	})
 }
 
-func (a *App) renderCompanionLoreSection(c *ui.Context, comp *gamedata.CompanionEntry) {
+func (a *App) renderCompanionLoreSection(comp *gamedata.CompanionEntry) {
 	if comp.Description == "" && comp.DescriptionEnhanced == "" && comp.Tooltip == "" {
 		return
 	}
-	t := themeOf(c)
-	drawDetailSection(c, a.t("companions.section_lore"), "", nil, func() {
-		ui.Column(c).FillWidth().Gap(10).Children(func() {
+	t := themeOf()
+	drawDetailSection(a.t("companions.section_lore"), "", nil, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Gap(10)).Children(func() {
 			// 基础说明与风味引言并排展示，风味引言宽度较小、位于右侧
 			switch {
 			case comp.Description != "" && comp.Tooltip != "":
-				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Stretch).Children(func() {
-					kitBlock(c, ui.Column(c).Grow(5).Shrink(1).MinWidth(0).Padding(10, 14).Gap(4), toneCard).Children(func() {
-						ui.Text(c, a.t("companions.lore_desc")).FontSize(t.text.micro).FontWeight(600).TextColor(t.muted)
-						ui.Text(c, comp.Description).FontSize(t.text.sm).LineHeight(lineProse).TextColor(t.foreground).Selectable()
+				ui.Row().Style(style.Width(style.Fill), style.Gap(10), style.Align(style.Stretch)).Children(func() {
+					kitBlock(ui.Column().Style(style.Grow(5), style.Shrink(1), style.MinWidth(0), style.Padding(10, 14), style.Gap(4)), toneCard).Children(func() {
+						ui.Text(a.t("companions.lore_desc")).Style(style.FontSize(t.text.micro), style.FontWeight(600), style.TextColor(t.muted))
+						ui.Text(comp.Description).Style(style.FontSize(t.text.sm), style.LineHeight(lineProse), style.TextColor(t.foreground)).Selectable()
 					})
-					kitBlock(c, ui.Column(c).Grow(2).Shrink(1).MinWidth(180).Padding(10, 14).Gap(4), toneCard).Children(func() {
-						ui.Text(c, a.t("companions.lore_tooltip")).FontSize(t.text.micro).FontWeight(600).TextColor(t.muted)
-						ui.Text(c, comp.Tooltip).FontSize(t.text.xs).LineHeight(lineProse).TextColor(t.muted).Selectable()
+					kitBlock(ui.Column().Style(style.Grow(2), style.Shrink(1), style.MinWidth(180), style.Padding(10, 14), style.Gap(4)), toneCard).Children(func() {
+						ui.Text(a.t("companions.lore_tooltip")).Style(style.FontSize(t.text.micro), style.FontWeight(600), style.TextColor(t.muted))
+						ui.Text(comp.Tooltip).Style(style.FontSize(t.text.xs), style.LineHeight(lineProse), style.TextColor(t.muted)).Selectable()
 					})
 				})
 			case comp.Description != "":
-				kitBlock(c, ui.Column(c).FillWidth().Padding(10, 14).Gap(4), toneCard).Children(func() {
-					ui.Text(c, a.t("companions.lore_desc")).FontSize(t.text.micro).FontWeight(600).TextColor(t.muted)
-					ui.Text(c, comp.Description).FontSize(t.text.sm).LineHeight(lineProse).TextColor(t.foreground).Selectable()
+				kitBlock(ui.Column().Style(style.Width(style.Fill), style.Padding(10, 14), style.Gap(4)), toneCard).Children(func() {
+					ui.Text(a.t("companions.lore_desc")).Style(style.FontSize(t.text.micro), style.FontWeight(600), style.TextColor(t.muted))
+					ui.Text(comp.Description).Style(style.FontSize(t.text.sm), style.LineHeight(lineProse), style.TextColor(t.foreground)).Selectable()
 				})
 			case comp.Tooltip != "":
-				kitBlock(c, ui.Column(c).FillWidth().Padding(10, 14).Gap(4), toneCard).Children(func() {
-					ui.Text(c, a.t("companions.lore_tooltip")).FontSize(t.text.micro).FontWeight(600).TextColor(t.muted)
-					ui.Text(c, comp.Tooltip).FontSize(t.text.xs).LineHeight(lineProse).TextColor(t.muted).Selectable()
+				kitBlock(ui.Column().Style(style.Width(style.Fill), style.Padding(10, 14), style.Gap(4)), toneCard).Children(func() {
+					ui.Text(a.t("companions.lore_tooltip")).Style(style.FontSize(t.text.micro), style.FontWeight(600), style.TextColor(t.muted))
+					ui.Text(comp.Tooltip).Style(style.FontSize(t.text.xs), style.LineHeight(lineProse), style.TextColor(t.muted)).Selectable()
 				})
 			}
 			if comp.DescriptionEnhanced != "" && comp.DescriptionEnhanced != comp.Description {
-				kitBlock(c, ui.Column(c).FillWidth().Padding(10, 14).Gap(4), toneCard).Children(func() {
-					ui.Text(c, a.t("companions.lore_enhanced")).FontSize(t.text.micro).FontWeight(600).TextColor(t.muted)
-					ui.Text(c, comp.DescriptionEnhanced).FontSize(t.text.sm).LineHeight(lineProse).TextColor(t.subdued).Selectable()
+				kitBlock(ui.Column().Style(style.Width(style.Fill), style.Padding(10, 14), style.Gap(4)), toneCard).Children(func() {
+					ui.Text(a.t("companions.lore_enhanced")).Style(style.FontSize(t.text.micro), style.FontWeight(600), style.TextColor(t.muted))
+					ui.Text(comp.DescriptionEnhanced).Style(style.FontSize(t.text.sm), style.LineHeight(lineProse), style.TextColor(t.subdued)).Selectable()
 				})
 			}
 		})
 	})
 }
 
-func (a *App) renderCompanionItemSection(c *ui.Context, keyPrefix string, comp *gamedata.CompanionEntry, onJumpItem func(int)) {
+func (a *App) renderCompanionItemSection(keyPrefix string, comp *gamedata.CompanionEntry, onJumpItem func(int)) {
 	if comp.ItemID <= 0 || comp.ItemName == "" {
 		return
 	}
-	t := themeOf(c)
-	drawDetailSection(c, a.t("companions.section_item"), "", nil, func() {
-		btn := kitLinkSurface(c, ui.ButtonBase(c.Key(fmt.Sprintf("%s-item-%d", keyPrefix, comp.ItemID))).
-			Label(comp.ItemName).FillWidth().Padding(8, 12).Radius(t.radius.md).
-			Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(10))
+	t := themeOf()
+	drawDetailSection(a.t("companions.section_item"), "", nil, func() {
+		btn := kitLinkSurface(ui.ButtonBase().Key(fmt.Sprintf("%s-item-%d", keyPrefix, comp.ItemID)).
+			Label(comp.ItemName).Style(style.Width(style.Fill), style.Padding(8, 12), style.Radius(t.radius.md), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Gap(10)))
 		btn.Children(func() {
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-				a.drawGameIcon(c, comp.ItemIconID, false, 28, t.radius.md)
-				ui.Text(c, comp.ItemName).FontSize(t.text.sm).FontWeight(500).TextColor(t.foreground).SingleLine().Shrink(1)
-				numTextf(c, "#%d", comp.ItemID).FontSize(t.text.micro).TextColor(t.muted).SingleLine().Shrink(0)
+			ui.Row().Style(style.Gap(10), style.Align(style.Center), style.Grow(1), style.Shrink(1), style.MinWidth(0)).Children(func() {
+				a.drawGameIcon(comp.ItemIconID, false, 28, t.radius.md)
+				ui.Text(comp.ItemName).Style(style.FontSize(t.text.sm), style.FontWeight(500), style.TextColor(t.foreground), style.SingleLine(true), style.Shrink(1))
+				numTextf("#%d", comp.ItemID).Style(style.FontSize(t.text.micro), style.TextColor(t.muted), style.SingleLine(true), style.NoShrink(true))
 			})
-			ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-				ui.Text(c, a.t("companions.open_item")).FontSize(t.text.xs).TextColor(t.primary).SingleLine()
-				ui.Icon(c, icoArrowRight).Size(12, 12).TextColor(t.primary)
+			ui.Row().Style(style.Gap(4), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+				ui.Text(a.t("companions.open_item")).Style(style.FontSize(t.text.xs), style.TextColor(t.primary), style.SingleLine(true))
+				ui.Icon(icoArrowRight).Style(style.Width(12), style.Height(12), style.TextColor(t.primary))
 			})
 		})
-		if btn.Clicked() && onJumpItem != nil {
-			onJumpItem(comp.ItemID)
-		}
+		btn.OnClick(func() {
+			if onJumpItem != nil {
+				onJumpItem(comp.ItemID)
+				a.markDirty()
+			}
+		})
 	})
 }

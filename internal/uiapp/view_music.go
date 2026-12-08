@@ -13,6 +13,7 @@ import (
 	"github.com/InfSein/xiv-explorer/internal/gamedata"
 	"github.com/InfSein/xiv-explorer/internal/sqpack"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -56,7 +57,8 @@ func (a *App) refreshMusicList() {
 	a.musicRes = a.service.SearchMusic(a.musicQuery)
 	a.musicQuery.Page = a.musicRes.Page
 	a.musicPageStr = strconv.Itoa(a.musicRes.Page)
-	a.musicListScroll.Y = 0
+	resetScroll(a.musicListScroll)
+	a.markSearchDirty()
 }
 
 func (a *App) hasMusicFilter() bool {
@@ -99,7 +101,7 @@ func (a *App) selectMusicInternal(kind string, id int, record bool) {
 	a.selectedMusicKind = detail.Kind
 	a.selectedMusicID = detail.ID
 	a.musicDetail = detail
-	a.musicDetailScroll.Y = 0
+	resetScroll(a.musicDetailScroll)
 	if record {
 		recKind := config.MusicRecordKind(detail.Kind)
 		cur := a.records.LastVisited.Music
@@ -154,7 +156,7 @@ func (a *App) prepareMusicQuestsSlot(slot *musicAudioSlot, entry *gamedata.Music
 	id := entry.ID
 	go func() {
 		refs := svc.GetMusicQuests(kind, id)
-		a.win.Update(func() {
+		a.dispatchUI(func() {
 			still := isStillSelected == nil || isStillSelected()
 			if slot.questsSeq != seq || !still || a.service != svc {
 				return
@@ -238,7 +240,7 @@ func (a *App) loadMusicAudioSlotAsync(slot *musicAudioSlot, entry *gamedata.Musi
 	id := entry.ID
 	go func() {
 		detail, err := svc.LoadMusicAudio(kind, id)
-		a.win.Update(func() {
+		a.dispatchUI(func() {
 			still := isStillSelected == nil || isStillSelected()
 			if slot.seq != seq || !still {
 				return
@@ -320,7 +322,7 @@ func (a *App) locateMusicInList(kind string, id int) {
 	}
 	if ok {
 		if a.musicQuery.Page != res.Page {
-			a.musicListScroll.Y = 0
+			resetScroll(a.musicListScroll)
 		}
 		a.musicQuery.Page = res.Page
 		a.musicPageStr = strconv.Itoa(res.Page)
@@ -395,7 +397,7 @@ func (a *App) exportMusicSlotAudio(slot *musicAudioSlot, entry *gamedata.MusicEn
 			}},
 		})
 		if err != nil {
-			a.win.Update(func() {
+			a.dispatchUI(func() {
 				if isStillSelected == nil || isStillSelected() {
 					slot.exportMsg = a.tf("music.export_fail", "err", err.Error())
 					slot.exportIsErr = true
@@ -411,7 +413,10 @@ func (a *App) exportMusicSlotAudio(slot *musicAudioSlot, entry *gamedata.MusicEn
 			outPath += "." + ext
 		}
 		writeErr := os.WriteFile(outPath, payload, 0o644)
-		a.win.Update(func() {
+		a.dispatchUI(func() {
+			if writeErr == nil {
+				a.revealExportedPath(outPath, true)
+			}
 			if isStillSelected != nil && !isStillSelected() {
 				return
 			}
@@ -524,6 +529,9 @@ func (a *App) exportMusicEntryAudio(entry gamedata.MusicEntry, asOGG bool) {
 		}
 		writeErr := os.WriteFile(outPath, payload, 0o644)
 		a.dispatchUI(func() {
+			if writeErr == nil {
+				a.revealExportedPath(outPath, true)
+			}
 			if a.musicAudioSlot.key != entry.Key {
 				return
 			}
@@ -538,15 +546,15 @@ func (a *App) exportMusicEntryAudio(entry gamedata.MusicEntry, asOGG bool) {
 	}()
 }
 
-func (a *App) renderMusicView(c *ui.Context) {
-	kitResizer(c, "music-split", &a.listW, itemListMinWidth, itemListMaxWidth, 8, a.t("shell.resize_music_list"),
-		func() { a.renderMusicListPane(c) },
-		func() { a.renderMusicDetailPane(c) },
+func (a *App) renderMusicView() {
+	kitResizer("music-split", &a.listW, itemListMinWidth, itemListMaxWidth, 8, a.t("shell.resize_music_list"),
+		func() { a.renderMusicListPane() },
+		func() { a.renderMusicDetailPane() },
 	)
 }
 
-func (a *App) renderMusicListPane(c *ui.Context) {
-	t := themeOf(c)
+func (a *App) renderMusicListPane() {
+	t := themeOf()
 	bgmCount := 0
 	orchCount := 0
 	if a.status != nil {
@@ -555,34 +563,40 @@ func (a *App) renderMusicListPane(c *ui.Context) {
 	}
 	totalAll := bgmCount + orchCount
 
-	kitPanel(c, a.panelRadius(c)).Fill().Children(func() {
-		ui.Column(c).FillWidth().Padding(10, 12, 10, 12).Gap(8).
-			BorderWidth(0, 0, hairline, 0).BorderColor(t.border).Children(func() {
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(6).Children(func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Baseline).Grow(1).Shrink(1).Children(func() {
-					ui.Text(c, a.t("music.title")).FontSize(t.text.base).FontWeight(600).TextColor(t.foreground).SingleLine()
-					numText(c, a.tf("common.items_count", "count", formatInt(a.musicRes.Total))).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
+	kitPanel(a.panelRadius()).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12, 10, 12), s.Gap(8), s.BorderColor(t.border), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(6)).Children(func() {
+				ui.Row().Style(s.Gap(6), s.Align(s.Baseline), s.Grow(1), s.Shrink(1)).Children(func() {
+					ui.Text(a.t("music.title")).Style(s.FontSize(t.text.base), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true))
+					ui.Text(func() string {
+						_ = a.rx.searchRev.Get()
+						return a.tf("common.items_count", "count", formatInt(a.musicRes.Total))
+					}).Style(s.FontFeatures("tnum"), s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
 				})
-				ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-					if a.hasMusicFilter() {
-						if kitButton(c, "music-reset", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}) {
-							a.resetMusicFilters()
+				ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+					ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+						if a.hasMusicFilter() {
+							kitButton("music-reset", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
+								a.resetMusicFilters()
+								a.markDirty()
+							})
 						}
-					}
+					})
 					expOpts := []selectOption[int]{{value: -1, label: a.t("music.exp_all")}}
 					if a.status != nil {
 						for _, exp := range a.status.MusicExpansions {
 							expOpts = append(expOpts, selectOption[int]{value: exp.ID, label: exp.Name})
 						}
 					}
-					if kitSelect(c, "music-exp-sel", &a.musicQuery.ExpansionID, expOpts, 128, 180, true) {
+					kitSelect("music-exp-sel", &a.musicQuery.ExpansionID, expOpts, 128, 180, true, func() {
 						a.musicQuery.Page = 1
 						a.refreshMusicList()
-					}
+						a.markDirty()
+					})
 				})
 			})
 
-			a.renderPageSearchInput(c, "music-search", &a.musicQuery.Q, a.t("search.music_placeholder"), a.t("search.music_label"), func() {
+			a.renderPageSearchInput("music-search", &a.musicQuery.Q, a.t("search.music_placeholder"), a.t("search.music_label"), func() {
 				a.musicQuery.Page = 1
 				a.refreshMusicList()
 			})
@@ -599,7 +613,7 @@ func (a *App) renderMusicListPane(c *ui.Context) {
 				a.t("music.filter_bgm"),
 				a.t("music.filter_orch"),
 			}
-			if next, changed := kitSegmentedTabs(c, "music-kind-tabs", kindIdx, kindLabels); changed {
+			kitSegmentedTabs("music-kind-tabs", kindIdx, kindLabels, func(next int) {
 				switch next {
 				case 1:
 					a.musicQuery.Kind = gamedata.MusicKindBGM
@@ -611,95 +625,96 @@ func (a *App) renderMusicListPane(c *ui.Context) {
 				}
 				a.musicQuery.Page = 1
 				a.refreshMusicList()
-			}
+				a.markDirty()
+			})
 
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(6).Wrap().Children(func() {
-				ui.Row(c).Gap(4).AlignItems(ui.Center).Wrap().Children(func() {
-					if kitToggleChip(c, "music-usage-only", a.t("music.filter_usage_only"), "", a.musicQuery.WithUsageOnly, nil) {
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(6), s.Wrap(true)).Children(func() {
+				ui.Row().Style(s.Gap(4), s.Align(s.Center), s.Wrap(true)).Children(func() {
+					kitToggleChip("music-usage-only", a.t("music.filter_usage_only"), "", a.musicQuery.WithUsageOnly, nil).OnClick(func() {
 						a.musicQuery.WithUsageOnly = !a.musicQuery.WithUsageOnly
 						a.musicQuery.Page = 1
 						a.refreshMusicList()
-					}
-					if a.renderLatestFilterChip(c, "music-latest-new", a.latestMusicCount(), a.musicQuery.NewOnly) {
+						a.markDirty()
+					})
+					a.renderLatestFilterChip("music-latest-new", a.latestMusicCount(), a.musicQuery.NewOnly, func() {
 						a.musicQuery.NewOnly = !a.musicQuery.NewOnly
 						a.musicQuery.Page = 1
 						a.refreshMusicList()
-					}
+					})
 				})
 				if a.musicQuery.Kind != gamedata.MusicKindBGM && a.status != nil && len(a.status.MusicCategories) > 0 {
 					catOpts := []selectOption[int]{{value: 0, label: a.t("music.cat_all")}}
 					for _, cat := range a.status.MusicCategories {
 						catOpts = append(catOpts, selectOption[int]{value: cat.ID, label: cat.Name})
 					}
-					if kitSelect(c, "music-cat-sel", &a.musicQuery.CategoryID, catOpts, 128, 190, true) {
+					kitSelect("music-cat-sel", &a.musicQuery.CategoryID, catOpts, 128, 190, true, func() {
 						if a.musicQuery.CategoryID > 0 {
 							a.musicQuery.Kind = gamedata.MusicKindOrchestrion
 						}
 						a.musicQuery.Page = 1
 						a.refreshMusicList()
-					}
+						a.markDirty()
+					})
 				}
 			})
 		})
 
-		if len(a.musicRes.Items) == 0 {
-			kitEmpty(c, icoMusic, a.t("music.empty_title"), a.t("music.empty_desc"), func() {
-				if a.hasMusicFilter() {
-					if kitButton(c, "music-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
-						a.resetMusicFilters()
-					}
-				}
-			})
-		} else {
-			var snap musicPlayerSnapshot
-			if a.musicPlayer != nil {
-				snap = a.musicPlayer.Snapshot()
-			}
-			ui.Scroll(c.Key("music-list-scroll")).TrackScroll(&a.musicListScroll).Grow(1).Shrink(1).Children(func() {
-				ui.Column(c).FillWidth().Padding(6, 8).Gap(2).Children(func() {
-					for _, m := range a.musicRes.Items {
-						isSel := m.Key == a.selectedMusicKey
-						isPlaying := snap.TrackKey == m.Key && snap.Playing
-						fav := a.isFavorite(config.MusicRecordKind(m.Kind), m.ID)
-						if a.renderMusicListRow(c, "music-row-"+m.Key, m, isSel, isPlaying, fav, &a.scrollMusicListKey) {
-							a.selectMusic(m.Kind, m.ID)
+		ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+			ui.Column().Style(s.Grow(1), s.Shrink(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+				if len(a.musicRes.Items) == 0 {
+					kitEmpty(icoMusic, a.t("music.empty_title"), a.t("music.empty_desc"), func() {
+						if a.hasMusicFilter() {
+							kitButton("music-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
+								a.resetMusicFilters()
+								a.markDirty()
+							})
 						}
+					})
+				} else {
+					var snap musicPlayerSnapshot
+					if a.musicPlayer != nil {
+						snap = a.musicPlayer.Snapshot()
 					}
-				})
-			})
-		}
+					ui.ScrollView().Key("music-list-scroll").TrackScroll(a.musicListScroll).Style(s.Grow(1), s.Shrink(1)).Children(func() {
+						ui.Column().Style(s.Width(s.Fill), s.Padding(6, 8), s.Gap(2)).Children(func() {
+							for _, m := range a.musicRes.Items {
+								isSel := m.Key == a.selectedMusicKey
+								isPlaying := snap.TrackKey == m.Key && snap.Playing
+								fav := a.isFavorite(config.MusicRecordKind(m.Kind), m.ID)
+								mk, mid := m.Kind, m.ID
+								a.renderMusicListRow("music-row-"+m.Key, m, isSel, isPlaying, fav, &a.scrollMusicListKey).OnClick(func() {
+									a.selectMusic(mk, mid)
+									a.markDirty()
+								})
+							}
+						})
+					})
+				}
 
-		a.renderPaginationBar(
-			c,
-			"music-pg",
-			a.musicRes.Page,
-			a.musicRes.TotalPages,
-			&a.musicPageStr,
-			func(p int) {
-				a.musicQuery.Page = p
-				a.refreshMusicList()
-			},
-		)
+				a.renderPaginationBar(
+					"music-pg",
+					a.musicRes.Page,
+					a.musicRes.TotalPages,
+					&a.musicPageStr,
+					func(p int) {
+						a.musicQuery.Page = p
+						a.refreshMusicList()
+					},
+				)
+			})
+		})
 	})
 }
 
-func (a *App) renderMusicListRow(c *ui.Context, key string, m gamedata.MusicEntry, isSel, isPlaying, favorited bool, scrollToKey *string) bool {
-	t := themeOf(c)
-	row := ui.ButtonBase(c.Key(key)).
-		FillWidth().Padding(8, 10).Gap(10).Radius(t.radius.lg).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
-	switch {
-	case isSel && row.Hovered():
-		row.Background(t.tint(2.25))
-	case isSel:
-		row.Background(t.tint(1.75))
-	case row.Hovered():
-		row.Background(t.tint(1))
-	}
+func (a *App) renderMusicListRow(key string, m gamedata.MusicEntry, isSel, isPlaying, favorited bool, scrollToKey *string) ui.Element {
+	t := themeOf()
+	row := ui.ButtonBase().Key(key).
+		Style(s.Width(s.Fill), s.Padding(8, 10), s.Gap(10), s.Radius(t.radius.lg), s.Align(s.Center), s.Cursor(s.CursorPointer)).Style(colorTransition(motionFast))
+	row.Style(kitListRowStyle(isSel))
 
 	row.Children(func() {
 		if m.ItemIconID > 0 {
-			a.drawGameIcon(c, m.ItemIconID, false, 32, t.radius.md)
+			a.drawGameIcon(m.ItemIconID, false, 32, t.radius.md)
 		} else {
 			icoCol := t.muted
 			bg := t.card
@@ -707,52 +722,52 @@ func (a *App) renderMusicListRow(c *ui.Context, key string, m gamedata.MusicEntr
 				icoCol = t.primary
 				bg = t.accentSoft
 			}
-			ui.Box(c).Size(32, 32).Radius(t.radius.md).Background(bg).Border(hairline, t.border).Center().Shrink(0).Children(func() {
-				ui.Icon(c, icoMusic).Size(15, 15).TextColor(icoCol)
+			ui.Box().Style(s.Width(32), s.Height(32), s.Radius(t.radius.md), s.Background(bg), s.BorderWidth(hairline), s.BorderColor(t.border), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+				ui.Icon(icoMusic).Style(s.Width(15), s.Height(15), s.TextColor(icoCol))
 			})
 		}
 
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(3).Children(func() {
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(6).Children(func() {
+		ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(6)).Children(func() {
 				fw := 500
 				if isSel {
 					fw = 600
 				}
 				title := nonEmptyMusicText(m.Title, m.FileStem, fmt.Sprintf("#%d", m.ID))
-				ui.Text(c, title).FontSize(t.text.sm).FontWeight(fw).TextColor(t.foreground).SingleLine().Grow(1).Shrink(1)
-				ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+				ui.Text(title).Style(s.FontSize(t.text.sm), s.FontWeight(s.Weight(fw)), s.TextColor(t.foreground), s.SingleLine(true), s.Grow(1), s.Shrink(1))
+				ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 					if a.isNewMusic(m.Kind, m.ID) {
-						a.drawLatestBadge(c)
+						a.drawLatestBadge()
 					}
 					if favorited {
-						ui.Icon(c, icoStarFill).Size(11, 11).TextColor(t.attention)
+						ui.Icon(icoStarFill).Style(s.Width(11), s.Height(11), s.TextColor(t.attention))
 					}
 					if isPlaying {
-						renderAudioPlaybackIndicatorKeyed(c, key+"-playing", true)
+						renderAudioPlaybackIndicatorKeyed(key+"-playing", true)
 					}
-					numText(c, fmt.Sprintf("#%d", m.ID)).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+					numText(fmt.Sprintf("#%d", m.ID)).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true))
 				})
 			})
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(8)).Children(func() {
 				sub := a.formatMusicRowSubtitle(m)
-				ui.Text(c, sub).FontSize(t.text.xs).TextColor(t.muted).SingleLine().Grow(1).Shrink(1)
+				ui.Text(sub).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true), s.Grow(1), s.Shrink(1))
 				kindLbl := a.t("music.kind_bgm")
 				kindCol := t.muted
 				if m.Kind == gamedata.MusicKindOrchestrion {
 					kindLbl = a.t("music.kind_orch")
 					kindCol = t.infoText
 				}
-				ui.Text(c, kindLbl).FontSize(t.text.micro).TextColor(kindCol).SingleLine().Shrink(0)
+				ui.Text(kindLbl).Style(s.FontSize(t.text.micro), s.TextColor(kindCol), s.SingleLine(true), s.NoShrink(true))
 			})
 		})
 	})
 
-	a.attachMusicContextMenu(c, row, m)
+	a.attachMusicContextMenu(row, m)
 	if scrollToKey != nil && *scrollToKey != "" && m.Key == *scrollToKey {
-		row.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollCenter})
+		row.ScrollIntoView(ui.ScrollIntoViewOptions{Align: s.Center})
 		*scrollToKey = ""
 	}
-	return row.Clicked()
+	return row
 }
 
 func (a *App) formatMusicRowSubtitle(m gamedata.MusicEntry) string {
@@ -773,73 +788,73 @@ func (a *App) formatMusicRowSubtitle(m gamedata.MusicEntry) string {
 	return strings.Join(parts, " · ")
 }
 
-func (a *App) renderMusicDetailPane(c *ui.Context) {
+func (a *App) renderMusicDetailPane() {
 	targetKey := a.selectedMusicKey
-	a.renderMusicDetailWithOpts(c, musicDetailPaneOpts{
+	a.renderMusicDetailWithOpts(musicDetailPaneOpts{
 		keyPrefix:      "wb-music",
 		entry:          a.musicDetail,
 		slot:           &a.musicAudioSlot,
-		scroll:         &a.musicDetailScroll,
+		scroll:         a.musicDetailScroll,
 		isStillCurrent: func() bool { return a.selectedMusicKey == targetKey },
 		onJumpQuest:    a.inspectQuestFromOtherTab,
 	})
 }
 
-func (a *App) renderMusicDetailWithOpts(c *ui.Context, opts musicDetailPaneOpts) {
-	t := themeOf(c)
-	kitPanel(c, a.panelRadius(c)).Grow(1).Shrink(1).FillHeight().Children(func() {
+func (a *App) renderMusicDetailWithOpts(opts musicDetailPaneOpts) {
+	t := themeOf()
+	kitPanel(a.panelRadius()).Style(s.Grow(1), s.Shrink(1), s.Height(s.Fill)).Children(func() {
 		m := opts.entry
 		if m == nil {
-			kitEmpty(c, icoMusic, a.t("music.detail_empty_title"), a.t("music.detail_empty_desc"), nil)
+			kitEmpty(icoMusic, a.t("music.detail_empty_title"), a.t("music.detail_empty_desc"), nil)
 			return
 		}
 
 		scroll := opts.scroll
 		if scroll == nil {
-			scroll = &a.musicDetailScroll
+			scroll = a.musicDetailScroll
 		}
 		slot := opts.slot
 		if slot == nil {
 			slot = &a.musicAudioSlot
 		}
 
-		ui.Row(c).FillWidth().Height(42).Padding(0, 16).Gap(10).
-			BorderWidth(0, 0, hairline, 0).BorderColor(t.border).
-			Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-				numText(c, a.tf("music.id_header", "id", fmt.Sprintf("%d", m.ID))).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
+		ui.Row().Style(s.Width(s.Fill), s.Height(42), s.Padding(0, 16), s.Gap(10), s.BorderColor(t.border), s.Justify(s.SpaceBetween), s.Align(s.Center), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
+			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
+				numText(a.tf("music.id_header", "id", fmt.Sprintf("%d", m.ID))).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
 				if opts.showOpenInMain {
-					if kitIconButton(c, opts.keyPrefix+"-open-main", icoExternalLink, a.t("recent.open_in_music"), btnOpts{variant: btnGhost, size: btnSizeXs}) {
+					kitIconButton(opts.keyPrefix+"-open-main", icoExternalLink, a.t("recent.open_in_music"), btnOpts{variant: btnGhost, size: btnSizeXs}).OnClick(func() {
 						a.inspectMusicFromOtherTab(m.Kind, m.ID)
-					}
+						a.markDirty()
+					})
 				}
 			})
 
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-				a.renderMusicAddToPlaylistButton(c, opts.keyPrefix, m)
+			ui.Row().Style(s.Gap(8), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+				a.renderMusicAddToPlaylistButton(opts.keyPrefix, m)
 				recKind := config.MusicRecordKind(m.Kind)
 				fav := a.isFavorite(recKind, m.ID)
-				if kitFavoriteToggleButton(c, opts.keyPrefix+"-fav-btn", a.t("favorites.add_btn"), a.t("favorites.added_btn"), fav) {
+				kitFavoriteToggleButton(opts.keyPrefix+"-fav-btn", a.t("favorites.add_btn"), a.t("favorites.added_btn"), fav).OnClick(func() {
 					a.toggleFavorite(recKind, m.ID)
-				}
+					a.markDirty()
+				})
 			})
 		})
 
-		ui.Scroll(c.Key(opts.keyPrefix + "-scroll")).TrackScroll(scroll).Grow(1).Shrink(1).FillWidth().Children(func() {
-			ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(20, 24, 32, 24).Children(func() {
-				contentCol := ui.Column(c.Key(opts.keyPrefix + "-content")).FillWidth().MaxWidth(880).Gap(18)
+		ui.ScrollView().Key(opts.keyPrefix+"-scroll").TrackScroll(scroll).Style(s.Grow(1), s.Shrink(1), s.Width(s.Fill)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(20, 24, 32, 24)).Children(func() {
+				contentCol := ui.Column().Key(opts.keyPrefix+"-content").Style(s.Width(s.Fill), s.MaxWidth(880), s.Gap(18))
 				contentW := contentCol.Bounds().W
 				contentCol.Children(func() {
 					a.ensureSyncMusicQuestsIfHeadless(slot, m)
-					a.renderMusicHero(c, slot, m)
-					a.renderMusicPlayerSection(c, opts.keyPrefix, slot, m, opts.isStillCurrent)
+					a.renderMusicHero(slot, m)
+					a.renderMusicPlayerSection(opts.keyPrefix, slot, m, opts.isStillCurrent)
 					if m.Kind == gamedata.MusicKindOrchestrion && (m.ItemID > 0 || m.Description != "") {
-						a.renderMusicOrchestrionSection(c, opts.keyPrefix, m)
+						a.renderMusicOrchestrionSection(opts.keyPrefix, m)
 					}
-					a.renderMusicMetadataSection(c, slot, m)
-					a.renderMusicUsagesSection(c, opts.keyPrefix, slot, m)
+					a.renderMusicMetadataSection(slot, m)
+					a.renderMusicUsagesSection(opts.keyPrefix, slot, m)
 					if !m.IsPlaceholder {
-						a.renderMusicQuestsSection(c, opts.keyPrefix, contentW, slot, m, opts.onJumpQuest)
+						a.renderMusicQuestsSection(opts.keyPrefix, contentW, slot, m, opts.onJumpQuest)
 					}
 				})
 			})
@@ -847,8 +862,8 @@ func (a *App) renderMusicDetailWithOpts(c *ui.Context, opts musicDetailPaneOpts)
 	})
 }
 
-func (a *App) renderMusicHero(c *ui.Context, slot *musicAudioSlot, m *gamedata.MusicEntry) {
-	t := themeOf(c)
+func (a *App) renderMusicHero(slot *musicAudioSlot, m *gamedata.MusicEntry) {
+	t := themeOf()
 	var snap musicPlayerSnapshot
 	if a.musicPlayer != nil {
 		snap = a.musicPlayer.Snapshot()
@@ -856,9 +871,9 @@ func (a *App) renderMusicHero(c *ui.Context, slot *musicAudioSlot, m *gamedata.M
 	isPlaying := snap.TrackKey == m.Key && snap.Playing
 
 	title := nonEmptyMusicText(m.Title, m.FileStem, fmt.Sprintf("#%d", m.ID))
-	ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Start).Children(func() {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(16), s.Align(s.Start)).Children(func() {
 		if m.ItemIconID > 0 {
-			a.drawGameIcon(c, m.ItemIconID, false, 52, t.radius.xl)
+			a.drawGameIcon(m.ItemIconID, false, 52, t.radius.xl)
 		} else {
 			bg := t.tint(1)
 			icoCol := t.subdued
@@ -866,26 +881,26 @@ func (a *App) renderMusicHero(c *ui.Context, slot *musicAudioSlot, m *gamedata.M
 				icoCol = t.primary
 				bg = t.tint(2)
 			}
-			ui.Box(c).Size(52, 52).Radius(t.radius.xl).Background(bg).Border(hairline, t.border).Center().Shrink(0).Children(func() {
-				ui.Icon(c, icoMusicFill).Size(24, 24).TextColor(icoCol)
+			ui.Box().Style(s.Width(52), s.Height(52), s.Radius(t.radius.xl), s.Background(bg), s.BorderWidth(hairline), s.BorderColor(t.border), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+				ui.Icon(icoMusicFill).Style(s.Width(24), s.Height(24), s.TextColor(icoCol))
 			})
 		}
 
-		ui.Column(c).Gap(6).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Baseline).Wrap().Children(func() {
-				ui.Text(c, title).FontSize(t.text.xl).FontWeight(600).LetterSpacing(-0.3).TextColor(t.foreground).Selectable()
+		ui.Column().Style(s.Gap(6), s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Baseline), s.Wrap(true)).Children(func() {
+				ui.Text(title).Style(s.FontSize(t.text.xl), s.FontWeight(600), s.LetterSpacing(-0.3), s.TextColor(t.foreground)).Selectable()
 				if a.isNewMusic(m.Kind, m.ID) {
-					a.drawLatestBadge(c)
+					a.drawLatestBadge()
 				}
-				numText(c, fmt.Sprintf("#%d", m.ID)).FontSize(t.text.xs).TextColor(t.muted).Selectable()
+				numText(fmt.Sprintf("#%d", m.ID)).Style(s.FontSize(t.text.xs), s.TextColor(t.muted)).Selectable()
 			})
 			if m.FileStem != "" && m.FileStem != title {
-				ui.Text(c, m.FileStem).FontSize(t.text.xs).TextColor(t.subdued).Selectable()
+				ui.Text(m.FileStem).Style(s.FontSize(t.text.xs), s.TextColor(t.subdued)).Selectable()
 			}
 			if secLines := a.secondaryDataLines(title, m.NameJa, m.NameEn); len(secLines) > 0 {
-				ui.Row(c).Gap(12).Wrap().Children(func() {
+				ui.Row().Style(s.Gap(12), s.Wrap(true)).Children(func() {
 					for _, sec := range secLines {
-						ui.Textf(c, "%s  %s", sec.badge, sec.text).FontSize(t.text.xs).TextColor(t.muted).Selectable()
+						ui.Textf("%s  %s", sec.badge, sec.text).Style(s.FontSize(t.text.xs), s.TextColor(t.muted)).Selectable()
 					}
 				})
 			}
@@ -905,14 +920,14 @@ func (a *App) renderMusicHero(c *ui.Context, slot *musicAudioSlot, m *gamedata.M
 				metaParts = append(metaParts, a.tf("music.quest_count", "count", formatInt(len(slot.quests))))
 			}
 			if len(metaParts) > 0 || m.IsPlaceholder || !m.FileExists {
-				ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+				ui.Row().Style(s.Gap(6), s.Wrap(true), s.Align(s.Center)).Children(func() {
 					if len(metaParts) > 0 {
-						numText(c, strings.Join(metaParts, " · ")).FontSize(t.text.xs).TextColor(t.subdued)
+						numText(strings.Join(metaParts, " · ")).Style(s.FontSize(t.text.xs), s.TextColor(t.subdued))
 					}
 					if m.IsPlaceholder {
-						drawPill(c, a.t("music.audio_placeholder"), pillNeutral)
+						drawPill(a.t("music.audio_placeholder"), pillNeutral)
 					} else if !m.FileExists {
-						drawPill(c, a.t("music.audio_missing"), pillWarning)
+						drawPill(a.t("music.audio_missing"), pillWarning)
 					}
 				})
 			}
@@ -920,8 +935,8 @@ func (a *App) renderMusicHero(c *ui.Context, slot *musicAudioSlot, m *gamedata.M
 	})
 }
 
-func (a *App) renderMusicPlayerSection(c *ui.Context, keyPrefix string, slot *musicAudioSlot, m *gamedata.MusicEntry, isStillSelected func() bool) {
-	t := themeOf(c)
+func (a *App) renderMusicPlayerSection(keyPrefix string, slot *musicAudioSlot, m *gamedata.MusicEntry, isStillSelected func() bool) {
+	t := themeOf()
 	var snap musicPlayerSnapshot
 	if a.musicPlayer != nil {
 		snap = a.musicPlayer.Snapshot()
@@ -932,27 +947,27 @@ func (a *App) renderMusicPlayerSection(c *ui.Context, keyPrefix string, slot *mu
 		slot.seekPos = snap.Position.Seconds()
 	}
 
-	drawDetailSection(c, a.t("music.player_section"), m.File, nil, func() {
+	drawDetailSection(a.t("music.player_section"), m.File, nil, func() {
 		if m.IsPlaceholder {
-			kitAlert(c, toneInfo, a.t("music.audio_placeholder"))
+			kitAlert(toneInfo, a.t("music.audio_placeholder"))
 			return
 		}
 		if !m.FileExists {
-			kitAlert(c, toneWarning, a.t("music.audio_missing"))
+			kitAlert(toneWarning, a.t("music.audio_missing"))
 			return
 		}
 		if slot.loading && slot.key == m.Key {
-			kitAlert(c, toneInfo, a.t("music.audio_loading"))
+			kitAlert(toneInfo, a.t("music.audio_loading"))
 			return
 		}
 		if slot.err != "" && slot.key == m.Key {
-			kitAlert(c, toneDanger, a.tf("music.audio_error", "err", slot.err))
+			kitAlert(toneDanger, a.tf("music.audio_error", "err", slot.err))
 			return
 		}
 
-		kitBlock(c, ui.Column(c).FillWidth().Padding(14, 16).Gap(12), toneCard).Children(func() {
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Wrap().Gap(8).Children(func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+		kitBlock(ui.Column().Style(s.Width(s.Fill), s.Padding(14, 16), s.Gap(12)), toneCard).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Wrap(true), s.Gap(8)).Children(func() {
+				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
 					canPlay := !audioReady || slot.detail.Playable
 					playLabel := a.t("music.btn_play")
 					playIcon := icoPlay
@@ -962,23 +977,25 @@ func (a *App) renderMusicPlayerSection(c *ui.Context, keyPrefix string, slot *mu
 					} else if isCurrentTrack && snap.Paused {
 						playLabel = a.t("music.btn_resume")
 					}
-					if kitButton(c, keyPrefix+"-play-btn", playLabel, btnOpts{
+					kitButton(keyPrefix+"-play-btn", playLabel, btnOpts{
 						variant:  btnDefault,
 						size:     btnSizeSm,
 						icon:     playIcon,
 						disabled: !canPlay,
-					}) {
+					}).OnClick(func() {
 						a.startMusicSlotPlayback(slot, m, isStillSelected)
-					}
-					if kitButton(c, keyPrefix+"-stop-btn", a.t("music.btn_stop"), btnOpts{
+						a.markDirty()
+					})
+					kitButton(keyPrefix+"-stop-btn", a.t("music.btn_stop"), btnOpts{
 						variant:  btnOutline,
 						size:     btnSizeSm,
 						icon:     icoStop,
 						disabled: !isCurrentTrack,
-					}) {
+					}).OnClick(func() {
 						a.stopMusicPlayback()
 						slot.seekPos = 0
-					}
+						a.markDirty()
+					})
 
 					loopVar := btnOutline
 					loopLabel := a.t("music.loop_off")
@@ -986,11 +1003,11 @@ func (a *App) renderMusicPlayerSection(c *ui.Context, keyPrefix string, slot *mu
 						loopVar = btnSecondary
 						loopLabel = a.t("music.loop_on")
 					}
-					if kitButton(c, keyPrefix+"-loop-btn", loopLabel, btnOpts{
+					kitButton(keyPrefix+"-loop-btn", loopLabel, btnOpts{
 						variant: loopVar,
 						size:    btnSizeSm,
 						icon:    icoRepeat,
-					}) {
+					}).OnClick(func() {
 						if a.musicPlayer != nil {
 							a.musicPlayer.ToggleLoop()
 							nextLoop := a.musicPlayer.Snapshot().Loop
@@ -1004,34 +1021,37 @@ func (a *App) renderMusicPlayerSection(c *ui.Context, keyPrefix string, slot *mu
 								a.standaloneMusicLoop = nextLoop
 							}
 						}
-					}
+						a.markDirty()
+					})
 					if audioReady && slot.detail.HasLoop {
-						drawPill(c, a.t("music.loop_point_tag"), pillPositive)
+						drawPill(a.t("music.loop_point_tag"), pillPositive)
 					}
 				})
 
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					if kitButton(c, keyPrefix+"-export-ogg", a.t("music.export_ogg"), btnOpts{
+				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+					kitButton(keyPrefix+"-export-ogg", a.t("music.export_ogg"), btnOpts{
 						variant:  btnOutline,
 						size:     btnSizeSm,
 						icon:     icoDownload,
 						disabled: !audioReady || !slot.detail.Playable,
-					}) {
+					}).OnClick(func() {
 						a.exportMusicSlotAudio(slot, m, true, isStillSelected)
-					}
-					if kitButton(c, keyPrefix+"-export-scd", a.t("music.export_scd"), btnOpts{
+						a.markDirty()
+					})
+					kitButton(keyPrefix+"-export-scd", a.t("music.export_scd"), btnOpts{
 						variant:  btnOutline,
 						size:     btnSizeSm,
 						icon:     icoDownload,
 						disabled: !audioReady || len(slot.detail.RawSCD) == 0,
-					}) {
+					}).OnClick(func() {
 						a.exportMusicSlotAudio(slot, m, false, isStillSelected)
-					}
+						a.markDirty()
+					})
 				})
 			})
 
 			if audioReady && !slot.detail.Playable {
-				kitInlineNotice(c, toneInfo, a.tf("music.audio_unsupported", "format", slot.detail.FormatName))
+				kitInlineNotice(toneInfo, a.tf("music.audio_unsupported", "format", slot.detail.FormatName))
 			} else {
 				maxSec := 1.0
 				if isCurrentTrack && snap.Duration > 0 {
@@ -1046,25 +1066,32 @@ func (a *App) renderMusicPlayerSection(c *ui.Context, keyPrefix string, slot *mu
 					slot.seekPos = maxSec
 				}
 
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-					curLabel := formatAudioSec(slot.seekPos)
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
 					durLabel := formatAudioSec(maxSec)
 					if !audioReady {
 						durLabel = "--:--"
 					}
-					numText(c, curLabel).FontSize(t.text.xs).TextColor(t.subdued).Width(42).Shrink(0)
+					seekSig := ui.NewSignal(slot.seekPos)
+					dragging := false
 
-					seekSlider := ui.SliderBase(c.Key(keyPrefix+"-seek-slider"), &slot.seekPos, 0, maxSec).
-						Grow(1).Shrink(1).Height(22).Padding(0, 8)
+					ui.Text(func() string {
+						return formatAudioSec(seekSig.Get())
+					}).Style(s.FontFeatures("tnum"), s.FontSize(t.text.xs), s.TextColor(t.subdued), s.Width(42), s.NoShrink(true))
+
+					seekSlider := ui.SliderBase(seekSig, 0, maxSec).Key(keyPrefix+"-seek-slider").
+						Style(s.Grow(1), s.Shrink(1), s.Height(22), s.Padding(0, 8))
 					if isCurrentTrack {
-						seekSlider.Cursor(ui.CursorPointer)
+						seekSlider.Style(s.Cursor(s.CursorPointer))
 					}
+					seekSlider.OnPress(func(down bool) {
+						dragging = down
+					})
 					seekSlider.Draw(func(p *ui.Painter, r ui.Rect) {
 						trackW := r.W - 16
 						if trackW < 1 {
 							return
 						}
-						ratio := float32(slot.seekPos / maxSec)
+						ratio := float32(seekSig.Peek() / maxSec)
 						if ratio < 0 {
 							ratio = 0
 						}
@@ -1081,11 +1108,29 @@ func (a *App) renderMusicPlayerSection(c *ui.Context, keyPrefix string, slot *mu
 							p.Fill(ui.Rect{X: thumbX, Y: r.Y + (r.H-12)/2, W: 12, H: 12}, t.primary, 6)
 						}
 					})
-					if seekSlider.Changed() && isCurrentTrack && a.musicPlayer != nil {
-						a.musicPlayer.Seek(time.Duration(slot.seekPos * float64(time.Second)))
-					}
+					ui.Effect(func() { seekSig.Get(); seekSlider.Repaint() })
+					ui.Watch(a.rx.tickRev.Get, func(_, _ uint64) {
+						if dragging || !isCurrentTrack || a.musicPlayer == nil {
+							return
+						}
+						live := a.musicPlayer.Snapshot()
+						if live.TrackKey != m.Key || !live.HasTrack {
+							return
+						}
+						pos := min(max(live.Position.Seconds(), 0), maxSec)
+						slot.seekPos = pos
+						if seekSig.Peek() != pos {
+							seekSig.Set(pos)
+						}
+					})
+					seekSlider.OnChange(func() {
+						slot.seekPos = seekSig.Peek()
+						if isCurrentTrack && a.musicPlayer != nil {
+							a.musicPlayer.Seek(time.Duration(slot.seekPos * float64(time.Second)))
+						}
+					})
 
-					numText(c, durLabel).FontSize(t.text.xs).TextColor(t.muted).Width(42).TextAlign(ui.End).Shrink(0)
+					numText(durLabel).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.Width(42), s.TextAlign(s.End), s.NoShrink(true))
 
 					volIco := icoVolume
 					volTip := a.t("music.mute")
@@ -1093,19 +1138,21 @@ func (a *App) renderMusicPlayerSection(c *ui.Context, keyPrefix string, slot *mu
 						volIco = icoVolumeMute
 						volTip = a.t("music.unmute")
 					}
-					if kitIconButton(c, keyPrefix+"-mute-btn", volIco, volTip, btnOpts{variant: btnGhost, size: btnSizeXs}) {
+					kitIconButton(keyPrefix+"-mute-btn", volIco, volTip, btnOpts{variant: btnGhost, size: btnSizeXs}).OnClick(func() {
 						if a.musicPlayer != nil {
 							a.musicPlayer.ToggleMute()
 						}
-					}
-					volSlider := ui.SliderBase(c.Key(keyPrefix+"-vol-slider"), &a.musicVolume, 0, 100).
-						Width(86).Height(22).Padding(0, 7).Cursor(ui.CursorPointer)
+						a.markDirty()
+					})
+					volSig := a.floatSig(&a.musicVolume)
+					volSlider := ui.SliderBase(volSig, 0, 100).Key(keyPrefix+"-vol-slider").
+						Style(s.Width(86), s.Height(22), s.Padding(0, 7), s.Cursor(s.CursorPointer))
 					volSlider.Draw(func(p *ui.Painter, r ui.Rect) {
 						trackW := r.W - 14
 						if trackW < 1 {
 							return
 						}
-						effPct := a.musicVolume
+						effPct := volSig.Peek()
 						if snap.Muted {
 							effPct = 0
 						}
@@ -1124,14 +1171,16 @@ func (a *App) renderMusicPlayerSection(c *ui.Context, keyPrefix string, slot *mu
 						thumbX := r.X + 7 + trackW*ratio - 5
 						p.Fill(ui.Rect{X: thumbX, Y: r.Y + (r.H-10)/2, W: 10, H: 10}, t.primary, 5)
 					})
-					if volSlider.Changed() {
-						a.setMusicVolume(a.musicVolume)
-					}
+					ui.Effect(func() { volSig.Get(); volSlider.Repaint() })
+					volSlider.OnChange(func() {
+						a.setMusicVolume(volSig.Peek())
+						a.markDirty()
+					})
 					dispPct := int(a.musicVolume + 0.5)
 					if snap.Muted {
 						dispPct = 0
 					}
-					numText(c, fmt.Sprintf("%d%%", dispPct)).FontSize(t.text.micro).TextColor(t.muted).Width(34).TextAlign(ui.End).Shrink(0)
+					numText(fmt.Sprintf("%d%%", dispPct)).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.Width(34), s.TextAlign(s.End), s.NoShrink(true))
 				})
 			}
 
@@ -1140,45 +1189,45 @@ func (a *App) renderMusicPlayerSection(c *ui.Context, keyPrefix string, slot *mu
 				if slot.exportIsErr {
 					tone = toneDanger
 				}
-				kitInlineNotice(c, tone, slot.exportMsg)
+				kitInlineNotice(tone, slot.exportMsg)
 			}
 		})
 	})
 }
 
-func (a *App) renderMusicOrchestrionSection(c *ui.Context, keyPrefix string, m *gamedata.MusicEntry) {
-	t := themeOf(c)
-	drawDetailSection(c, a.t("music.orch_section"), "", nil, func() {
-		ui.Column(c).FillWidth().Gap(10).Children(func() {
+func (a *App) renderMusicOrchestrionSection(keyPrefix string, m *gamedata.MusicEntry) {
+	t := themeOf()
+	drawDetailSection(a.t("music.orch_section"), "", nil, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
 			if m.Description != "" {
-				kitBlock(c, ui.Box(c).FillWidth().Padding(10, 14), toneCard).Children(func() {
-					ui.Text(c, m.Description).FontSize(t.text.sm).TextColor(t.subdued).LineHeight(lineProse).Selectable()
+				kitBlock(ui.Box().Style(s.Width(s.Fill), s.Padding(10, 14)), toneCard).Children(func() {
+					ui.Text(m.Description).Style(s.FontSize(t.text.sm), s.TextColor(t.subdued), s.LineHeight(lineProse)).Selectable()
 				})
 			}
 			if m.ItemID > 0 {
-				row := kitLinkSurface(c, ui.ButtonBase(c.Key(keyPrefix+"-orch-item")).
-					FillWidth().Padding(8, 12).Gap(10).Radius(t.radius.lg).AlignItems(ui.Center))
+				row := kitLinkSurface(ui.ButtonBase().Key(keyPrefix+"-orch-item").
+					Style(s.Width(s.Fill), s.Padding(8, 12), s.Gap(10), s.Radius(t.radius.lg), s.Align(s.Center)))
 				row.Children(func() {
-					a.drawGameIcon(c, m.ItemIconID, false, 28, t.radius.md)
-					ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, a.t("music.orch_roll_item")).FontSize(t.text.micro).TextColor(t.muted)
-						ui.Text(c, m.ItemName).FontSize(t.text.sm).FontWeight(500).TextColor(t.foreground).SingleLine().Shrink(1)
+					a.drawGameIcon(m.ItemIconID, false, 28, t.radius.md)
+					ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+						ui.Text(a.t("music.orch_roll_item")).Style(s.FontSize(t.text.micro), s.TextColor(t.muted))
+						ui.Text(m.ItemName).Style(s.FontSize(t.text.sm), s.FontWeight(500), s.TextColor(t.foreground), s.SingleLine(true), s.Shrink(1))
 					})
-					ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-						ui.Text(c, a.t("music.orch_open_item")).FontSize(t.text.xs).TextColor(t.primary)
-						ui.Icon(c, icoArrowRight).Size(12, 12).TextColor(t.primary)
+					ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+						ui.Text(a.t("music.orch_open_item")).Style(s.FontSize(t.text.xs), s.TextColor(t.primary))
+						ui.Icon(icoArrowRight).Style(s.Width(12), s.Height(12), s.TextColor(t.primary))
 					})
 				})
-				if row.Clicked() {
+				row.OnClick(func() {
 					a.inspectItemFromOtherTab(m.ItemID)
-				}
+				})
 			}
 		})
 	})
 }
 
-func (a *App) renderMusicMetadataSection(c *ui.Context, slot *musicAudioSlot, m *gamedata.MusicEntry) {
-	t := themeOf(c)
+func (a *App) renderMusicMetadataSection(slot *musicAudioSlot, m *gamedata.MusicEntry) {
+	t := themeOf()
 	type metaKV struct {
 		label string
 		val   string
@@ -1230,15 +1279,15 @@ func (a *App) renderMusicMetadataSection(c *ui.Context, slot *musicAudioSlot, m 
 		return
 	}
 
-	drawDetailSection(c, a.t("music.meta_section"), "", nil, func() {
-		ui.Column(c).FillWidth().Children(func() {
+	drawDetailSection(a.t("music.meta_section"), "", nil, func() {
+		ui.Column().Style(s.Width(s.Fill)).Children(func() {
 			for i, kv := range kvs {
 				if i > 0 {
-					kitSeparator(c, false)
+					kitSeparator(false)
 				}
-				ui.Row(c).FillWidth().Padding(8, 2).Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(12).Children(func() {
-					ui.Text(c, kv.label).FontSize(t.text.xs).TextColor(t.muted).Shrink(0)
-					numText(c, kv.val).FontSize(t.text.xs).TextColor(t.foreground).Selectable()
+				ui.Row().Style(s.Width(s.Fill), s.Padding(8, 2), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(12)).Children(func() {
+					ui.Text(kv.label).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.NoShrink(true))
+					numText(kv.val).Style(s.FontSize(t.text.xs), s.TextColor(t.foreground)).Selectable()
 				})
 			}
 		})
@@ -1252,54 +1301,51 @@ func syncMusicFoldState(initKey *string, open *bool, trackKey string, count int)
 	}
 }
 
-func (a *App) renderMusicMaybeCollapsibleSection(c *ui.Context, foldKey, title string, itemCount int, open *bool, body func()) {
+func (a *App) renderMusicMaybeCollapsibleSection(foldKey, title string, itemCount int, open *bool, body func()) {
 	if itemCount > musicAutoCollapseLimit {
 		drawCollapsibleDetailSection(
-			c,
+
 			foldKey,
 			title,
 			"",
 			open,
 			a.tf("music.collapse_hint_collapsed", "limit", formatInt(musicAutoCollapseLimit)),
 			a.t("music.collapse_hint_expanded"),
+			a.markContentDirty,
 			body,
 		)
 		return
 	}
-	drawDetailSection(c, title, "", nil, body)
+	drawDetailSection(title, "", nil, body)
 }
 
-func (a *App) renderMusicUsagesSection(c *ui.Context, keyPrefix string, slot *musicAudioSlot, m *gamedata.MusicEntry) {
-	t := themeOf(c)
+func (a *App) renderMusicUsagesSection(keyPrefix string, slot *musicAudioSlot, m *gamedata.MusicEntry) {
+	t := themeOf()
 	countStr := formatInt(len(m.Usages))
 	title := a.tf("music.usages_section", "count", countStr)
 
 	renderBody := func() {
 		if len(m.Usages) == 0 {
-			ui.Text(c, a.t("music.usages_empty")).FontSize(t.text.xs).TextColor(t.muted).LineHeight(lineProse)
+			ui.Text(a.t("music.usages_empty")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.LineHeight(lineProse))
 			return
 		}
 
-		ui.Column(c).FillWidth().Children(func() {
+		ui.Column().Style(s.Width(s.Fill)).Children(func() {
 			for i, u := range m.Usages {
 				if i > 0 {
-					kitSeparator(c, false)
+					kitSeparator(false)
 				}
 				rowKey := fmt.Sprintf("%s-usage-%s-%d-%d", keyPrefix, u.Kind, u.RefID, i)
 				canJumpLeve := u.Kind == "leve" && u.RefID > 0
 				canJumpDuty := u.Kind == "duty" && u.RefID > 0 && a.service != nil && a.service.GetDutyDetail(u.RefID) != nil
 				canJumpMount := u.Kind == "mount" && u.RefID > 0 && a.service != nil && a.service.GetMountDetail(u.RefID) != nil
 				if canJumpLeve || canJumpDuty || canJumpMount {
-					btn := ui.ButtonBase(c.Key(rowKey)).
-						FillWidth().Padding(8, 4).Gap(8).Radius(t.radius.md).
-						AlignItems(ui.Center).Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
-					if btn.Hovered() {
-						btn.Background(t.tint(1))
-					}
+					btn := ui.ButtonBase().Key(rowKey).
+						Style(s.Width(s.Fill), s.Padding(8, 4), s.Gap(8), s.Radius(t.radius.md), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(t.tint(1))), colorTransition(motionFast))
 					btn.Children(func() {
-						a.renderMusicUsageRowContent(c, u, true)
+						a.renderMusicUsageRowContent(u, true)
 					})
-					if btn.Clicked() {
+					btn.OnClick(func() {
 						if canJumpDuty {
 							a.inspectDutyFromOtherTab(u.RefID)
 						} else if canJumpMount {
@@ -1307,10 +1353,11 @@ func (a *App) renderMusicUsagesSection(c *ui.Context, keyPrefix string, slot *mu
 						} else {
 							a.inspectLeveFromOtherTab(u.RefID)
 						}
-					}
+						a.markDirty()
+					})
 				} else {
-					ui.Row(c).FillWidth().Padding(8, 4).Gap(8).AlignItems(ui.Center).Children(func() {
-						a.renderMusicUsageRowContent(c, u, false)
+					ui.Row().Style(s.Width(s.Fill), s.Padding(8, 4), s.Gap(8), s.Align(s.Center)).Children(func() {
+						a.renderMusicUsageRowContent(u, false)
 					})
 				}
 			}
@@ -1319,20 +1366,20 @@ func (a *App) renderMusicUsagesSection(c *ui.Context, keyPrefix string, slot *mu
 
 	if slot != nil {
 		syncMusicFoldState(&slot.usagesInitKey, &slot.usagesOpen, m.Key, len(m.Usages))
-		a.renderMusicMaybeCollapsibleSection(c, fmt.Sprintf("%s-usages-fold-%s", keyPrefix, m.Key), title, len(m.Usages), &slot.usagesOpen, renderBody)
+		a.renderMusicMaybeCollapsibleSection(fmt.Sprintf("%s-usages-fold-%s", keyPrefix, m.Key), title, len(m.Usages), &slot.usagesOpen, renderBody)
 		return
 	}
-	drawDetailSection(c, title, "", nil, renderBody)
+	drawDetailSection(title, "", nil, renderBody)
 }
 
-func (a *App) renderMusicQuestsSection(c *ui.Context, keyPrefix string, contentW float32, slot *musicAudioSlot, m *gamedata.MusicEntry, onJumpQuest func(int)) {
-	t := themeOf(c)
+func (a *App) renderMusicQuestsSection(keyPrefix string, contentW float32, slot *musicAudioSlot, m *gamedata.MusicEntry, onJumpQuest func(int)) {
+	t := themeOf()
 	loading := slot != nil && slot.questsLoading && slot.questsKey == m.Key
 	if loading {
-		drawDetailSection(c, a.t("music.quests_title_loading"), "", nil, func() {
-			ui.Row(c).FillWidth().Padding(4, 0).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Spinner(c).FontSize(spinnerSizeMd).TextColor(t.primary).Label(a.t("music.quests_loading"))
-				ui.Text(c, a.t("music.quests_loading")).FontSize(t.text.xs).TextColor(t.muted)
+		drawDetailSection(a.t("music.quests_title_loading"), "", nil, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Padding(4, 0), s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Spinner().Style(s.FontSize(spinnerSizeMd), s.TextColor(t.primary)).Label(a.t("music.quests_loading"))
+				ui.Text(a.t("music.quests_loading")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted))
 			})
 		})
 		return
@@ -1345,49 +1392,51 @@ func (a *App) renderMusicQuestsSection(c *ui.Context, keyPrefix string, contentW
 	title := a.tf("music.quests_section", "count", formatInt(len(quests)))
 	renderBody := func() {
 		if len(quests) == 0 {
-			ui.Text(c, a.t("music.quests_empty")).FontSize(t.text.xs).TextColor(t.muted).LineHeight(lineProse)
+			ui.Text(a.t("music.quests_empty")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.LineHeight(lineProse))
 			return
 		}
 
-		renderAlignedCardGrid(c, fmt.Sprintf("%s-mq-grid-%s", keyPrefix, m.Key), contentW, len(quests), 260, 8, 2, func(idx int) {
+		renderAlignedCardGrid(fmt.Sprintf("%s-mq-grid-%s", keyPrefix, m.Key), contentW, len(quests), 260, 8, 2, func(idx int) {
 			qr := quests[idx]
 			qTitle := gamedata.CleanQuestTitle(qr.NameCn)
 			if qTitle == "" {
 				qTitle = fmt.Sprintf("#%d", qr.QuestID)
 			}
-			btn := kitLinkSurface(c, ui.ButtonBase(c.Key(fmt.Sprintf("%s-mq-%d-%d", keyPrefix, qr.QuestID, idx))).
+			btn := kitLinkSurface(ui.ButtonBase().Key(fmt.Sprintf("%s-mq-%d-%d", keyPrefix, qr.QuestID, idx)).
 				Label(fmt.Sprintf("%s #%d", qTitle, qr.QuestID)).
-				FillWidth().Grow(1).MinWidth(0).Padding(8, 12).Radius(t.radius.lg).
-				Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8))
+				Style(s.Width(s.Fill), s.Grow(1), s.MinWidth(0), s.Padding(8, 12), s.Radius(t.radius.lg), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(8)))
 			btn.Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+				ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
 					if qr.TypeIconID > 0 {
-						a.drawGameIcon(c, qr.TypeIconID, false, 24, t.radius.sm)
+						a.drawGameIcon(qr.TypeIconID, false, 24, t.radius.sm)
 					}
-					ui.Column(c).Gap(2).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-						ui.Row(c).Gap(6).AlignItems(ui.Center).FillWidth().Children(func() {
-							ui.Text(c, qTitle).FontSize(t.text.sm).FontWeight(500).TextColor(t.foreground).SingleLine().Shrink(1)
-							numTextf(c, "#%d", qr.QuestID).FontSize(t.text.micro).TextColor(t.muted).SingleLine().Shrink(0)
+					ui.Column().Style(s.Gap(2), s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
+						ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Width(s.Fill)).Children(func() {
+							ui.Text(qTitle).Style(s.FontSize(t.text.sm), s.FontWeight(500), s.TextColor(t.foreground), s.SingleLine(true), s.Shrink(1))
+							numTextf("#%d", qr.QuestID).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true), s.NoShrink(true))
 						})
 						if sub := a.formatMusicQuestSource(qr); sub != "" {
-							numText(c, sub).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+							numText(sub).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true))
 						}
 					})
 				})
-				ui.Icon(c, icoArrowRight).Size(12, 12).Shrink(0).TextColor(t.primary)
+				ui.Icon(icoArrowRight).Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(t.primary))
 			})
-			if btn.Clicked() && onJumpQuest != nil && qr.QuestID > 0 {
-				onJumpQuest(qr.QuestID)
-			}
+			btn.OnClick(func() {
+				if onJumpQuest != nil && qr.QuestID > 0 {
+					onJumpQuest(qr.QuestID)
+					a.markDirty()
+				}
+			})
 		})
 	}
 
 	if slot != nil {
 		syncMusicFoldState(&slot.questsInitKey, &slot.questsOpen, m.Key, len(quests))
-		a.renderMusicMaybeCollapsibleSection(c, fmt.Sprintf("%s-quests-fold-%s", keyPrefix, m.Key), title, len(quests), &slot.questsOpen, renderBody)
+		a.renderMusicMaybeCollapsibleSection(fmt.Sprintf("%s-quests-fold-%s", keyPrefix, m.Key), title, len(quests), &slot.questsOpen, renderBody)
 		return
 	}
-	drawDetailSection(c, title, "", nil, renderBody)
+	drawDetailSection(title, "", nil, renderBody)
 }
 
 func (a *App) formatMusicQuestSource(q gamedata.MusicQuestRef) string {
@@ -1416,15 +1465,15 @@ func (a *App) formatMusicQuestSource(q gamedata.MusicQuestRef) string {
 	return strings.Join(parts, " · ")
 }
 
-func (a *App) renderMusicUsageRowContent(c *ui.Context, u gamedata.MusicUsage, jumpable bool) {
-	t := themeOf(c)
+func (a *App) renderMusicUsageRowContent(u gamedata.MusicUsage, jumpable bool) {
+	t := themeOf()
 	kindLabel, pillK := a.musicUsageKindBadge(u.Kind)
-	drawPill(c, kindLabel, pillK)
+	drawPill(kindLabel, pillK)
 	if u.IconID > 0 {
-		a.drawGameIcon(c, u.IconID, false, 20, t.radius.sm)
+		a.drawGameIcon(u.IconID, false, 20, t.radius.sm)
 	}
-	ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(1).Children(func() {
-		ui.Text(c, u.Label).FontSize(t.text.sm).FontWeight(500).TextColor(t.foreground).SingleLine().Shrink(1).Selectable()
+	ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(1)).Children(func() {
+		ui.Text(u.Label).Style(s.FontSize(t.text.sm), s.FontWeight(500), s.TextColor(t.foreground), s.SingleLine(true), s.Shrink(1)).Selectable()
 		var sub []string
 		if u.Role != "" {
 			sub = append(sub, u.Role)
@@ -1433,13 +1482,13 @@ func (a *App) renderMusicUsageRowContent(c *ui.Context, u gamedata.MusicUsage, j
 			sub = append(sub, u.SubLabel)
 		}
 		if len(sub) > 0 {
-			ui.Text(c, strings.Join(sub, " · ")).FontSize(t.text.micro).TextColor(t.muted).SingleLine().Shrink(1)
+			ui.Text(strings.Join(sub, " · ")).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true), s.Shrink(1))
 		}
 	})
 	if jumpable {
-		ui.Icon(c, icoArrowRight).Size(12, 12).TextColor(t.primary)
+		ui.Icon(icoArrowRight).Style(s.Width(12), s.Height(12), s.TextColor(t.primary))
 	} else if u.RefID > 0 {
-		numText(c, fmt.Sprintf("#%d", u.RefID)).FontSize(t.text.micro).TextColor(t.muted).Shrink(0)
+		numText(fmt.Sprintf("#%d", u.RefID)).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.NoShrink(true))
 	}
 }
 

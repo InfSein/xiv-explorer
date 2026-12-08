@@ -8,6 +8,7 @@ import (
 
 	"github.com/InfSein/xiv-explorer/internal/config"
 	"github.com/InfSein/xiv-explorer/internal/gamedata"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -379,7 +380,7 @@ func (a *App) selectFavoriteMusic(kind string, id int, record bool) {
 	}
 	a.favSelectedMusicKey = detail.Key
 	a.favMusicDetail = detail
-	a.favMusicDetailScroll.Y = 0
+	resetScroll(a.favMusicDetailScroll)
 	if record {
 		recKind := config.MusicRecordKind(detail.Kind)
 		cur := a.records.LastVisited.FavMusic
@@ -406,7 +407,7 @@ func (a *App) selectFavoriteItem(itemID int, record bool) {
 	a.favSelectedItemID = itemID
 	a.favItemDetail = detail
 	a.favItemRecipeIdx = 0
-	a.favItemDetailScroll.Y = 0
+	resetScroll(a.favItemDetailScroll)
 	if record {
 		changed := a.records.LastVisited.FavItemID != itemID
 		a.records.LastVisited.FavItemID = itemID
@@ -431,7 +432,7 @@ func (a *App) selectFavoriteQuest(questID int, record bool) {
 	a.favQuestText = nil
 	a.favQuestCutscenes = nil
 	a.favQuestCutscenesLoading = false
-	a.favQuestDetailScroll.Y = 0
+	resetScroll(a.favQuestDetailScroll)
 	if record {
 		changed := a.records.LastVisited.FavQuestID != questID
 		a.records.LastVisited.FavQuestID = questID
@@ -468,7 +469,7 @@ func (a *App) selectFavoriteLeve(leveID int, record bool) {
 	}
 	a.favSelectedLeveID = leveID
 	a.favLeve = detail
-	a.favLeveDetailScroll.Y = 0
+	resetScroll(a.favLeveDetailScroll)
 	if record {
 		changed := a.records.LastVisited.FavLeveID != leveID
 		a.records.LastVisited.FavLeveID = leveID
@@ -534,7 +535,7 @@ func (a *App) selectFavoriteDuty(dutyID int, record bool) {
 	}
 	a.favSelectedDutyID = dutyID
 	a.favDuty = detail
-	a.favDutyDetailScroll.Y = 0
+	resetScroll(a.favDutyDetailScroll)
 	if record {
 		changed := a.records.LastVisited.FavDutyID != dutyID
 		a.records.LastVisited.FavDutyID = dutyID
@@ -600,7 +601,7 @@ func (a *App) selectFavoriteMount(mountID int, record bool) {
 	}
 	a.favSelectedMountID = mountID
 	a.favMount = detail
-	a.favMountDetailScroll.Y = 0
+	resetScroll(a.favMountDetailScroll)
 	if record {
 		changed := a.records.LastVisited.FavMountID != mountID
 		a.records.LastVisited.FavMountID = mountID
@@ -662,7 +663,7 @@ func (a *App) selectFavoriteCompanion(compID int, record bool) {
 	}
 	a.favSelectedCompanionID = compID
 	a.favCompanion = detail
-	a.favCompanionDetailScroll.Y = 0
+	resetScroll(a.favCompanionDetailScroll)
 	if record {
 		changed := a.records.LastVisited.FavCompanionID != compID
 		a.records.LastVisited.FavCompanionID = compID
@@ -720,7 +721,7 @@ func (a *App) selectFavoriteTripleTriad(cardID int, record bool) {
 	}
 	a.favSelectedTTCardID = cardID
 	a.favTTCard = detail
-	a.favTTDetailScroll.Y = 0
+	resetScroll(a.favTTDetailScroll)
 	if record {
 		changed := a.records.LastVisited.FavTripleTriadCardID != cardID
 		a.records.LastVisited.FavTripleTriadCardID = cardID
@@ -1129,7 +1130,7 @@ func (a *App) ensureFavoriteSelection() {
 	}
 }
 
-func (a *App) renderFavoritesView(c *ui.Context) {
+func (a *App) renderFavoritesView() {
 	if a.favTab == "" {
 		a.favTab = "item"
 	}
@@ -1137,38 +1138,38 @@ func (a *App) renderFavoritesView(c *ui.Context) {
 
 	counts := a.favoriteCounts()
 
-	ui.Column(c).Fill().Gap(8).Children(func() {
-		a.renderFavoritesTabHeader(c, counts)
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8)).Children(func() {
+		a.renderFavoritesTabHeader(counts)
 
-		ui.Column(c).Grow(1).Shrink(1).MinHeight(0).FillWidth().Children(func() {
+		ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
 			switch a.favTab {
 			case "quest":
-				a.renderFavoritesQuestsTab(c)
+				a.renderFavoritesQuestsTab()
 			case "leve":
-				a.renderFavoritesLevesTab(c)
+				a.renderFavoritesLevesTab()
 			case "achievement":
-				a.renderFavoritesAchievementsTab(c)
+				a.renderFavoritesAchievementsTab()
 			case "duty":
-				a.renderFavoritesDutiesTab(c)
+				a.renderFavoritesDutiesTab()
 			case "mount":
-				a.renderFavoritesMountsTab(c)
+				a.renderFavoritesMountsTab()
 			case "companion":
-				a.renderFavoritesCompanionsTab(c)
+				a.renderFavoritesCompanionsTab()
 			case "tripletriad":
-				a.renderFavoritesTripleTriadTab(c)
+				a.renderFavoritesTripleTriadTab()
 			case "action":
-				a.renderFavoritesActionsTab(c)
+				a.renderFavoritesActionsTab()
 			case "music":
-				a.renderFavoritesMusicTab(c)
+				a.renderFavoritesMusicTab()
 			default:
-				a.renderFavoritesItemsTab(c)
+				a.renderFavoritesItemsTab()
 			}
 		})
 	})
 }
 
-func (a *App) renderFavoritesTabHeader(c *ui.Context, counts favoriteTabCounts) {
-	t := themeOf(c)
+func (a *App) renderFavoritesTabHeader(counts favoriteTabCounts) {
+	t := themeOf()
 	type favTabDef struct {
 		id      string
 		label   string
@@ -1190,50 +1191,50 @@ func (a *App) renderFavoritesTabHeader(c *ui.Context, counts favoriteTabCounts) 
 		{"music", a.t("favorites.tab_music"), a.t("favorites.tab_music_a11y"), counts.music, icoMusic, icoMusicFill},
 	}
 
-	kitPanel(c, a.panelRadius(c)).FillWidth().Shrink(0).Padding(8, 16).Children(func() {
-		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Wrap().Gap(10).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Baseline).Children(func() {
-				ui.Text(c, a.t("favorites.title")).FontSize(t.text.base).FontWeight(600).TextColor(t.foreground).SingleLine()
-				numText(c, a.tf("favorites.summary", "count", formatInt(counts.total))).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
+	kitPanel(a.panelRadius()).Style(s.Width(s.Fill), s.NoShrink(true), s.Padding(8, 16)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Wrap(true), s.Gap(10)).Children(func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Baseline)).Children(func() {
+				ui.Text(a.t("favorites.title")).Style(s.FontSize(t.text.base), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true))
+				numText(a.tf("favorites.summary", "count", formatInt(counts.total))).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
 			})
 
-			ui.Row(c.Key("fav-tabs-track")).Padding(3).Gap(2).Radius(t.radius.lg).Background(t.segTrack).AlignItems(ui.Center).Wrap().Children(func() {
+			ui.Row().Key("fav-tabs-track").Style(s.Padding(3), s.Gap(2), s.Radius(t.radius.lg), s.Background(t.segTrack), s.Align(s.Center), s.Wrap(true)).Children(func() {
 				for _, tb := range tabs {
-					active := a.favTab == tb.id
-					btn := ui.ButtonBase(c.Key("fav-tab-" + tb.id)).Role(ui.RoleTab).Label(tb.a11y).Selected(active).
-						Height(28).PaddingX(10).Radius(t.radius.md).Gap(6).
-						Justify(ui.Center).AlignItems(ui.Center).
-						Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
+					tabItem := tb
+					active := a.favTab == tabItem.id
+					btn := ui.ButtonBase().Key("fav-tab-"+tabItem.id).Role(ui.RoleTab).Label(tabItem.a11y).AccessSelected(active).Group().
+						Style(s.Height(28), s.Padding(0, 10, 0, 10), s.Radius(t.radius.md), s.Gap(6), s.Justify(s.Center), s.Align(s.Center), s.Cursor(s.CursorPointer), colorTransition(motionFast))
 					if active {
-						btn.Background(t.segActive).Border(hairline, t.border)
-					} else if btn.Hovered() {
-						btn.Background(t.tint(0.75))
+						btn.Style(s.Background(t.segActive), s.BorderWidth(hairline), s.BorderColor(t.border))
+					} else {
+						btn.Style(s.Hover(s.Background(t.tint(0.75))))
 					}
 					btn.Children(func() {
-						ico := tb.icoLine
+						ico := tabItem.icoLine
 						icoCol := t.muted
-						fg := t.muted
-						fw := 500
 						cntCol := t.muted
+						var textAttr s.Attr
 						if active {
-							ico = tb.icoFill
+							ico = tabItem.icoFill
 							icoCol = t.primary
-							fg = t.foreground
-							fw = 600
 							cntCol = t.infoText
-						} else if btn.Hovered() {
-							fg = t.subdued
+							textAttr = s.Of(s.FontWeight(600), s.TextColor(t.foreground))
+						} else {
+							textAttr = s.Of(s.FontWeight(500), s.TextColor(t.muted), s.GroupHover(s.TextColor(t.subdued)))
 						}
-						ui.Icon(c, ico).Size(iconSm, iconSm).Shrink(0).TextColor(icoCol)
-						ui.Text(c, tb.label).FontSize(t.text.xs).FontWeight(fw).TextColor(fg).SingleLine()
-						numText(c, formatInt(tb.count)).FontSize(t.text.micro).FontWeight(500).TextColor(cntCol).SingleLine()
+						ui.Icon(ico).Style(s.Width(iconSm), s.Height(iconSm), s.NoShrink(true), s.TextColor(icoCol))
+						ui.Text(tabItem.label).Style(s.FontSize(t.text.xs), textAttr, s.SingleLine(true))
+						numText(formatInt(tabItem.count)).Style(s.FontSize(t.text.micro), s.FontWeight(500), s.TextColor(cntCol), s.SingleLine(true))
 					})
-					if btn.Clicked() && !active {
-						a.favTab = tb.id
-						a.focusPageSearch = false
-						a.persistLastVisitedFavTab(tb.id)
-						a.ensureFavoriteSelection()
-					}
+					btn.OnClick(func() {
+						if !active {
+							a.favTab = tabItem.id
+							a.focusPageSearch = false
+							a.persistLastVisitedFavTab(tabItem.id)
+							a.ensureFavoriteSelection()
+							a.markDirty()
+						}
+					})
 				}
 			})
 		})
@@ -1258,96 +1259,109 @@ func (a *App) resetFavItemFilters() {
 	a.favItemSort = "added"
 	a.favItemPage = 1
 	a.favItemPageStr = "1"
-	a.favItemScroll.Y = 0
+	resetScroll(a.favItemScroll)
 }
 
-func (a *App) renderFavoritesItemsTab(c *ui.Context) {
-	t := themeOf(c)
-	filtered, totalAll := a.filteredFavoriteItems()
-	page, totalPages, start, end := paginateListRange(len(filtered), a.favItemPage, 30)
-	if page != a.favItemPage {
-		a.favItemPage = page
-		a.favItemPageStr = strconv.Itoa(page)
-	}
-	pageItems := filtered[start:end]
+func (a *App) renderFavoritesItemsTab() {
+	t := themeOf()
 
-	kitResizer(c, "fav-item-split", &a.listW, itemListMinWidth, itemListMaxWidth, 8, a.t("shell.resize_item_list"),
+	kitResizer("fav-item-split", &a.listW, itemListMinWidth, itemListMaxWidth, 8, a.t("shell.resize_item_list"),
 		func() {
-			kitPanel(c, a.panelRadius(c)).Fill().Children(func() {
-				ui.Column(c).FillWidth().Padding(10, 12, 10, 12).Gap(8).
-					BorderWidth(0, 0, hairline, 0).BorderColor(t.border).Children(func() {
-					ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(6).Children(func() {
-						ui.Row(c).Gap(6).AlignItems(ui.Baseline).Grow(1).Shrink(1).Children(func() {
-							ui.Text(c, a.t("items.title")).FontSize(t.text.base).FontWeight(600).TextColor(t.foreground).SingleLine()
-							numText(c, a.tf("common.items_count", "count", formatInt(len(filtered)))).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
+			kitPanel(a.panelRadius()).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12, 10, 12), s.Gap(8), s.BorderColor(t.border), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(6)).Children(func() {
+						ui.Row().Style(s.Gap(6), s.Align(s.Baseline), s.Grow(1), s.Shrink(1)).Children(func() {
+							ui.Text(a.t("items.title")).Style(s.FontSize(t.text.base), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true))
+							ui.Text(func() string {
+								_ = a.rx.searchRev.Get()
+								f, _ := a.filteredFavoriteItems()
+								return a.tf("common.items_count", "count", formatInt(len(f)))
+							}).Style(s.FontFeatures("tnum"), s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
 						})
-						ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-							if a.hasFavItemFilter() {
-								if kitButton(c, "fav-item-reset", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}) {
-									a.resetFavItemFilters()
+						ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+							ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+								if a.hasFavItemFilter() {
+									kitButton("fav-item-reset", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
+										a.resetFavItemFilters()
+										a.markDirty()
+									})
 								}
-							}
-							if kitSelect(c, "fav-item-sort", &a.favItemSort, a.favItemSortOptions(), 126, 176, true) {
+							})
+							kitSelect("fav-item-sort", &a.favItemSort, a.favItemSortOptions(), 126, 176, true, func() {
 								a.favItemPage = 1
 								a.favItemPageStr = "1"
-								a.favItemScroll.Y = 0
-							}
+								resetScroll(a.favItemScroll)
+								a.markDirty()
+							})
 						})
 					})
 
-					a.renderPageSearchInput(c, "fav-item-search", &a.favItemQ, a.t("search.item_placeholder"), a.t("search.item_label"), func() {
+					a.renderPageSearchInput("fav-item-search", &a.favItemQ, a.t("search.item_placeholder"), a.t("search.item_label"), func() {
 						a.favItemPage = 1
 						a.favItemPageStr = "1"
-						a.favItemScroll.Y = 0
+						resetScroll(a.favItemScroll)
 					})
 				})
 
-				if totalAll == 0 {
-					kitEmpty(c, icoStar, a.t("favorites.empty_item_title"), a.t("favorites.empty_item_desc"), func() {
-						if kitButton(c, "fav-go-items", a.t("favorites.browse_items"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
-							a.navigateTab(tabWorkbench)
+				ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+					filtered, totalAll := a.filteredFavoriteItems()
+					page, totalPages, start, end := paginateListRange(len(filtered), a.favItemPage, 30)
+					if page != a.favItemPage {
+						a.favItemPage = page
+						a.favItemPageStr = strconv.Itoa(page)
+					}
+					pageItems := filtered[start:end]
+					ui.Column().Style(s.Grow(1), s.Shrink(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+						if totalAll == 0 {
+							kitEmpty(icoStar, a.t("favorites.empty_item_title"), a.t("favorites.empty_item_desc"), func() {
+								kitButton("fav-go-items", a.t("favorites.browse_items"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
+									a.navigateTab(tabWorkbench)
+									a.markDirty()
+								})
+							})
+						} else if len(pageItems) == 0 {
+							kitEmpty(icoSearch, a.t("items.empty_title"), a.t("items.empty_desc"), func() {
+								kitButton("fav-item-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
+									a.resetFavItemFilters()
+									a.markDirty()
+								})
+							})
+						} else {
+							ui.ScrollView().Key("fav-item-list-scroll").TrackScroll(a.favItemScroll).Style(s.Grow(1), s.Shrink(1)).Children(func() {
+								ui.Column().Style(s.Width(s.Fill), s.Padding(6, 8), s.Gap(2)).Children(func() {
+									for _, item := range pageItems {
+										isSel := item.ID == a.favSelectedItemID
+										a.renderItemListRow(fmt.Sprintf("fav-item-row-%d", item.ID), item, isSel, true, &a.scrollFavItemListToID).OnClick(func() {
+											a.selectFavoriteItem(item.ID, true)
+											a.markDirty()
+										})
+									}
+								})
+							})
 						}
-					})
-				} else if len(pageItems) == 0 {
-					kitEmpty(c, icoSearch, a.t("items.empty_title"), a.t("items.empty_desc"), func() {
-						if kitButton(c, "fav-item-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
-							a.resetFavItemFilters()
-						}
-					})
-				} else {
-					ui.Scroll(c.Key("fav-item-list-scroll")).TrackScroll(&a.favItemScroll).Grow(1).Shrink(1).Children(func() {
-						ui.Column(c).FillWidth().Padding(6, 8).Gap(2).Children(func() {
-							for _, item := range pageItems {
-								isSel := item.ID == a.favSelectedItemID
-								if a.renderItemListRow(c, fmt.Sprintf("fav-item-row-%d", item.ID), item, isSel, true, &a.scrollFavItemListToID) {
-									a.selectFavoriteItem(item.ID, true)
-								}
-							}
-						})
-					})
-				}
 
-				a.renderPaginationBar(
-					c,
-					"fav-item-pg",
-					page,
-					totalPages,
-					&a.favItemPageStr,
-					func(next int) {
-						a.favItemPage = next
-						a.favItemPageStr = strconv.Itoa(next)
-						a.favItemScroll.Y = 0
-					},
-				)
+						a.renderPaginationBar(
+							"fav-item-pg",
+							page,
+							totalPages,
+							&a.favItemPageStr,
+							func(next int) {
+								a.favItemPage = next
+								a.favItemPageStr = strconv.Itoa(next)
+								resetScroll(a.favItemScroll)
+							},
+						)
+					})
+				})
 			})
 		},
 		func() {
-			a.renderItemDetailWithOpts(c, itemDetailPaneOpts{
+			a.renderItemDetailWithOpts(itemDetailPaneOpts{
 				keyPrefix:       "fav-item",
 				showOpenInMain:  true,
 				detail:          a.favItemDetail,
 				activeRecipeIdx: &a.favItemRecipeIdx,
-				scroll:          &a.favItemDetailScroll,
+				scroll:          a.favItemDetailScroll,
 				onJumpItem:      a.inspectItemFromOtherTab,
 				onJumpQuest:     a.inspectQuestFromOtherTab,
 				onJumpLeve:      a.inspectLeveFromOtherTab,
@@ -1365,96 +1379,106 @@ func (a *App) resetFavQuestFilters() {
 	a.favQuestFilter = "all"
 	a.favQuestPage = 1
 	a.favQuestPageStr = "1"
-	a.favQuestScroll.Y = 0
+	resetScroll(a.favQuestScroll)
 }
 
-func (a *App) renderFavoritesQuestsTab(c *ui.Context) {
-	t := themeOf(c)
-	filtered, totalAll := a.filteredFavoriteQuests()
-	page, totalPages, start, end := paginateListRange(len(filtered), a.favQuestPage, 30)
-	if page != a.favQuestPage {
-		a.favQuestPage = page
-		a.favQuestPageStr = strconv.Itoa(page)
-	}
-	pageItems := filtered[start:end]
+func (a *App) renderFavoritesQuestsTab() {
+	t := themeOf()
 
-	kitResizer(c, "fav-quest-split", &a.listW, itemListMinWidth, itemListMaxWidth, 8, a.t("shell.resize_quest_list"),
+	kitResizer("fav-quest-split", &a.listW, itemListMinWidth, itemListMaxWidth, 8, a.t("shell.resize_quest_list"),
 		func() {
-			kitPanel(c, a.panelRadius(c)).Fill().Children(func() {
-				ui.Column(c).FillWidth().Padding(10, 12, 10, 12).Gap(8).
-					BorderWidth(0, 0, hairline, 0).BorderColor(t.border).Children(func() {
-					ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(6).Children(func() {
-						ui.Row(c).Gap(6).AlignItems(ui.Baseline).Grow(1).Shrink(1).Children(func() {
-							ui.Text(c, a.t("quests.title")).FontSize(t.text.base).FontWeight(600).TextColor(t.foreground).SingleLine()
-							numText(c, a.tf("common.items_count", "count", formatInt(len(filtered)))).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
-						})
-						if a.hasFavQuestFilter() {
-							if kitButton(c, "fav-quest-reset", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}) {
-								a.resetFavQuestFilters()
+			kitPanel(a.panelRadius()).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12, 10, 12), s.Gap(8), s.BorderColor(t.border), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
+					ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+						f, _ := a.filteredFavoriteQuests()
+						ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(6)).Children(func() {
+							ui.Row().Style(s.Gap(6), s.Align(s.Baseline), s.Grow(1), s.Shrink(1)).Children(func() {
+								ui.Text(a.t("quests.title")).Style(s.FontSize(t.text.base), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true))
+								numText(a.tf("common.items_count", "count", formatInt(len(f)))).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
+							})
+							if a.hasFavQuestFilter() {
+								kitButton("fav-quest-reset", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
+									a.resetFavQuestFilters()
+									a.markDirty()
+								})
 							}
-						}
+						})
 					})
 
-					a.renderPageSearchInput(c, "fav-quest-search", &a.favQuestQ, a.t("search.quest_placeholder"), a.t("search.quest_label"), func() {
+					a.renderPageSearchInput("fav-quest-search", &a.favQuestQ, a.t("search.quest_placeholder"), a.t("search.quest_label"), func() {
 						a.favQuestPage = 1
 						a.favQuestPageStr = "1"
-						a.favQuestScroll.Y = 0
+						resetScroll(a.favQuestScroll)
 					})
 
-					ui.Row(c).FillWidth().Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Wrap(true), s.Align(s.Center)).Children(func() {
 						for _, f := range a.questScopeFilters() {
 							active := a.favQuestFilter == f.mode
-							if kitToggleChip(c, "fav-q-scope-"+f.mode, f.label, "", active, nil) {
+							kitToggleChip("fav-q-scope-"+f.mode, f.label, "", active, nil).OnClick(func() {
 								a.favQuestFilter = f.mode
 								a.favQuestPage = 1
 								a.favQuestPageStr = "1"
-								a.favQuestScroll.Y = 0
-							}
+								resetScroll(a.favQuestScroll)
+								a.markDirty()
+							})
 						}
 					})
 				})
 
-				if totalAll == 0 {
-					kitEmpty(c, icoStar, a.t("favorites.empty_quest_title"), a.t("favorites.empty_quest_desc"), func() {
-						if kitButton(c, "fav-go-quests", a.t("favorites.browse_quests"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
-							a.navigateTab(tabQuests)
+				ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+					filtered, totalAll := a.filteredFavoriteQuests()
+					page, totalPages, start, end := paginateListRange(len(filtered), a.favQuestPage, 30)
+					if page != a.favQuestPage {
+						a.favQuestPage = page
+						a.favQuestPageStr = strconv.Itoa(page)
+					}
+					pageItems := filtered[start:end]
+					ui.Column().Style(s.Grow(1), s.Shrink(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+						if totalAll == 0 {
+							kitEmpty(icoStar, a.t("favorites.empty_quest_title"), a.t("favorites.empty_quest_desc"), func() {
+								kitButton("fav-go-quests", a.t("favorites.browse_quests"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
+									a.navigateTab(tabQuests)
+									a.markDirty()
+								})
+							})
+						} else if len(pageItems) == 0 {
+							kitEmpty(icoSearch, a.t("quests.empty_title"), a.t("quests.empty_desc"), func() {
+								kitButton("fav-quest-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
+									a.resetFavQuestFilters()
+									a.markDirty()
+								})
+							})
+						} else {
+							ui.ScrollView().Key("fav-quest-list-scroll").TrackScroll(a.favQuestScroll).Style(s.Grow(1), s.Shrink(1)).Children(func() {
+								ui.Column().Style(s.Width(s.Fill), s.Padding(6, 8), s.Gap(2)).Children(func() {
+									for _, q := range pageItems {
+										isSel := q.ID == a.favSelectedQuestID
+										a.renderQuestListRow(fmt.Sprintf("fav-quest-row-%d", q.ID), q, isSel, true, &a.scrollFavQuestListToID).OnClick(func() {
+											a.selectFavoriteQuest(q.ID, true)
+											a.markDirty()
+										})
+									}
+								})
+							})
 						}
-					})
-				} else if len(pageItems) == 0 {
-					kitEmpty(c, icoSearch, a.t("quests.empty_title"), a.t("quests.empty_desc"), func() {
-						if kitButton(c, "fav-quest-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
-							a.resetFavQuestFilters()
-						}
-					})
-				} else {
-					ui.Scroll(c.Key("fav-quest-list-scroll")).TrackScroll(&a.favQuestScroll).Grow(1).Shrink(1).Children(func() {
-						ui.Column(c).FillWidth().Padding(6, 8).Gap(2).Children(func() {
-							for _, q := range pageItems {
-								isSel := q.ID == a.favSelectedQuestID
-								if a.renderQuestListRow(c, fmt.Sprintf("fav-quest-row-%d", q.ID), q, isSel, true, &a.scrollFavQuestListToID) {
-									a.selectFavoriteQuest(q.ID, true)
-								}
-							}
-						})
-					})
-				}
 
-				a.renderPaginationBar(
-					c,
-					"fav-quest-pg",
-					page,
-					totalPages,
-					&a.favQuestPageStr,
-					func(next int) {
-						a.favQuestPage = next
-						a.favQuestPageStr = strconv.Itoa(next)
-						a.favQuestScroll.Y = 0
-					},
-				)
+						a.renderPaginationBar(
+							"fav-quest-pg",
+							page,
+							totalPages,
+							&a.favQuestPageStr,
+							func(next int) {
+								a.favQuestPage = next
+								a.favQuestPageStr = strconv.Itoa(next)
+								resetScroll(a.favQuestScroll)
+							},
+						)
+					})
+				})
 			})
 		},
 		func() {
-			a.renderQuestDetailWithOpts(c, questDetailPaneOpts{
+			a.renderQuestDetailWithOpts(questDetailPaneOpts{
 				keyPrefix:        "fav-quest",
 				showOpenInMain:   true,
 				quest:            a.favQuest,
@@ -1464,7 +1488,7 @@ func (a *App) renderFavoritesQuestsTab(c *ui.Context) {
 				cutscenesLoading: a.favQuestCutscenesLoading,
 				summaryOpen:      &a.favQuestSummaryOpen,
 				dialogueOpen:     &a.favQuestDialogueOpen,
-				scroll:           &a.favQuestDetailScroll,
+				scroll:           a.favQuestDetailScroll,
 				onJumpItem:       a.inspectItemFromOtherTab,
 				onJumpQuest:      a.inspectQuestFromOtherTab,
 				onJumpBGM:        a.inspectBGMFromOtherTab,
@@ -1482,100 +1506,110 @@ func (a *App) resetFavLeveFilters() {
 	a.favLeveKind = "all"
 	a.favLevePage = 1
 	a.favLevePageStr = "1"
-	a.favLeveScroll.Y = 0
+	resetScroll(a.favLeveScroll)
 }
 
-func (a *App) renderFavoritesLevesTab(c *ui.Context) {
-	t := themeOf(c)
-	filtered, totalAll := a.filteredFavoriteLeves()
-	page, totalPages, start, end := paginateListRange(len(filtered), a.favLevePage, 30)
-	if page != a.favLevePage {
-		a.favLevePage = page
-		a.favLevePageStr = strconv.Itoa(page)
-	}
-	pageItems := filtered[start:end]
+func (a *App) renderFavoritesLevesTab() {
+	t := themeOf()
 
-	kitResizer(c, "fav-leve-split", &a.listW, itemListMinWidth, itemListMaxWidth, 8, a.t("shell.resize_leve_list"),
+	kitResizer("fav-leve-split", &a.listW, itemListMinWidth, itemListMaxWidth, 8, a.t("shell.resize_leve_list"),
 		func() {
-			kitPanel(c, a.panelRadius(c)).Fill().Children(func() {
-				ui.Column(c).FillWidth().Padding(10, 12, 10, 12).Gap(8).
-					BorderWidth(0, 0, hairline, 0).BorderColor(t.border).Children(func() {
-					ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(6).Children(func() {
-						ui.Row(c).Gap(6).AlignItems(ui.Baseline).Grow(1).Shrink(1).Children(func() {
-							ui.Text(c, a.t("leves.title")).FontSize(t.text.base).FontWeight(600).TextColor(t.foreground).SingleLine()
-							numText(c, a.tf("common.items_count", "count", formatInt(len(filtered)))).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
-						})
-						if a.hasFavLeveFilter() {
-							if kitButton(c, "fav-leve-reset", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}) {
-								a.resetFavLeveFilters()
+			kitPanel(a.panelRadius()).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12, 10, 12), s.Gap(8), s.BorderColor(t.border), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
+					ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+						f, _ := a.filteredFavoriteLeves()
+						ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(6)).Children(func() {
+							ui.Row().Style(s.Gap(6), s.Align(s.Baseline), s.Grow(1), s.Shrink(1)).Children(func() {
+								ui.Text(a.t("leves.title")).Style(s.FontSize(t.text.base), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true))
+								numText(a.tf("common.items_count", "count", formatInt(len(f)))).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
+							})
+							if a.hasFavLeveFilter() {
+								kitButton("fav-leve-reset", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
+									a.resetFavLeveFilters()
+									a.markDirty()
+								})
 							}
-						}
+						})
 					})
 
-					a.renderPageSearchInput(c, "fav-leve-search", &a.favLeveQ, a.t("search.leve_placeholder"), a.t("search.leve_label"), func() {
+					a.renderPageSearchInput("fav-leve-search", &a.favLeveQ, a.t("search.leve_placeholder"), a.t("search.leve_label"), func() {
 						a.favLevePage = 1
 						a.favLevePageStr = "1"
-						a.favLeveScroll.Y = 0
+						resetScroll(a.favLeveScroll)
 					})
 
-					ui.Row(c).FillWidth().Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Wrap(true), s.Align(s.Center)).Children(func() {
 						for _, f := range a.leveScopeFilters() {
 							active := a.favLeveKind == f.mode
-							if kitToggleChip(c, "fav-l-scope-"+f.mode, f.label, "", active, nil) {
+							kitToggleChip("fav-l-scope-"+f.mode, f.label, "", active, nil).OnClick(func() {
 								a.favLeveKind = f.mode
 								a.favLevePage = 1
 								a.favLevePageStr = "1"
-								a.favLeveScroll.Y = 0
-							}
+								resetScroll(a.favLeveScroll)
+								a.markDirty()
+							})
 						}
 					})
 				})
 
-				if totalAll == 0 {
-					kitEmpty(c, icoStar, a.t("favorites.empty_leve_title"), a.t("favorites.empty_leve_desc"), func() {
-						if kitButton(c, "fav-go-leves", a.t("favorites.browse_leves"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
-							a.navigateTab(tabLeves)
+				ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+					filtered, totalAll := a.filteredFavoriteLeves()
+					page, totalPages, start, end := paginateListRange(len(filtered), a.favLevePage, 30)
+					if page != a.favLevePage {
+						a.favLevePage = page
+						a.favLevePageStr = strconv.Itoa(page)
+					}
+					pageItems := filtered[start:end]
+					ui.Column().Style(s.Grow(1), s.Shrink(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+						if totalAll == 0 {
+							kitEmpty(icoStar, a.t("favorites.empty_leve_title"), a.t("favorites.empty_leve_desc"), func() {
+								kitButton("fav-go-leves", a.t("favorites.browse_leves"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
+									a.navigateTab(tabLeves)
+									a.markDirty()
+								})
+							})
+						} else if len(pageItems) == 0 {
+							kitEmpty(icoSearch, a.t("leves.empty_title"), a.t("leves.empty_desc"), func() {
+								kitButton("fav-leve-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
+									a.resetFavLeveFilters()
+									a.markDirty()
+								})
+							})
+						} else {
+							ui.ScrollView().Key("fav-leve-list-scroll").TrackScroll(a.favLeveScroll).Style(s.Grow(1), s.Shrink(1)).Children(func() {
+								ui.Column().Style(s.Width(s.Fill), s.Padding(6, 8), s.Gap(2)).Children(func() {
+									for _, lv := range pageItems {
+										isSel := lv.ID == a.favSelectedLeveID
+										a.renderLeveListRow(fmt.Sprintf("fav-leve-row-%d", lv.ID), lv, isSel, true, &a.scrollFavLeveListToID).OnClick(func() {
+											a.selectFavoriteLeve(lv.ID, true)
+											a.markDirty()
+										})
+									}
+								})
+							})
 						}
-					})
-				} else if len(pageItems) == 0 {
-					kitEmpty(c, icoSearch, a.t("leves.empty_title"), a.t("leves.empty_desc"), func() {
-						if kitButton(c, "fav-leve-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
-							a.resetFavLeveFilters()
-						}
-					})
-				} else {
-					ui.Scroll(c.Key("fav-leve-list-scroll")).TrackScroll(&a.favLeveScroll).Grow(1).Shrink(1).Children(func() {
-						ui.Column(c).FillWidth().Padding(6, 8).Gap(2).Children(func() {
-							for _, lv := range pageItems {
-								isSel := lv.ID == a.favSelectedLeveID
-								if a.renderLeveListRow(c, fmt.Sprintf("fav-leve-row-%d", lv.ID), lv, isSel, true, &a.scrollFavLeveListToID) {
-									a.selectFavoriteLeve(lv.ID, true)
-								}
-							}
-						})
-					})
-				}
 
-				a.renderPaginationBar(
-					c,
-					"fav-leve-pg",
-					page,
-					totalPages,
-					&a.favLevePageStr,
-					func(next int) {
-						a.favLevePage = next
-						a.favLevePageStr = strconv.Itoa(next)
-						a.favLeveScroll.Y = 0
-					},
-				)
+						a.renderPaginationBar(
+							"fav-leve-pg",
+							page,
+							totalPages,
+							&a.favLevePageStr,
+							func(next int) {
+								a.favLevePage = next
+								a.favLevePageStr = strconv.Itoa(next)
+								resetScroll(a.favLeveScroll)
+							},
+						)
+					})
+				})
 			})
 		},
 		func() {
-			a.renderLeveDetailWithOpts(c, leveDetailPaneOpts{
+			a.renderLeveDetailWithOpts(leveDetailPaneOpts{
 				keyPrefix:      "fav-leve",
 				showOpenInMain: true,
 				leve:           a.favLeve,
-				scroll:         &a.favLeveDetailScroll,
+				scroll:         a.favLeveDetailScroll,
 				onJumpItem:     a.inspectItemFromOtherTab,
 			})
 		},
@@ -1591,100 +1625,110 @@ func (a *App) resetFavDutyFilters() {
 	a.favDutyFilter = "all"
 	a.favDutyPage = 1
 	a.favDutyPageStr = "1"
-	a.favDutyScroll.Y = 0
+	resetScroll(a.favDutyScroll)
 }
 
-func (a *App) renderFavoritesDutiesTab(c *ui.Context) {
-	t := themeOf(c)
-	filtered, totalAll := a.filteredFavoriteDuties()
-	page, totalPages, start, end := paginateListRange(len(filtered), a.favDutyPage, 30)
-	if page != a.favDutyPage {
-		a.favDutyPage = page
-		a.favDutyPageStr = strconv.Itoa(page)
-	}
-	pageItems := filtered[start:end]
+func (a *App) renderFavoritesDutiesTab() {
+	t := themeOf()
 
-	kitResizer(c, "fav-duty-split", &a.listW, itemListMinWidth, itemListMaxWidth, 8, a.t("shell.resize_duty_list"),
+	kitResizer("fav-duty-split", &a.listW, itemListMinWidth, itemListMaxWidth, 8, a.t("shell.resize_duty_list"),
 		func() {
-			kitPanel(c, a.panelRadius(c)).Fill().Children(func() {
-				ui.Column(c).FillWidth().Padding(10, 12, 10, 12).Gap(8).
-					BorderWidth(0, 0, hairline, 0).BorderColor(t.border).Children(func() {
-					ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(6).Children(func() {
-						ui.Row(c).Gap(6).AlignItems(ui.Baseline).Grow(1).Shrink(1).Children(func() {
-							ui.Text(c, a.t("duties.title")).FontSize(t.text.base).FontWeight(600).TextColor(t.foreground).SingleLine()
-							numText(c, a.tf("common.items_count", "count", formatInt(len(filtered)))).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
-						})
-						if a.hasFavDutyFilter() {
-							if kitButton(c, "fav-duty-reset", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}) {
-								a.resetFavDutyFilters()
+			kitPanel(a.panelRadius()).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12, 10, 12), s.Gap(8), s.BorderColor(t.border), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
+					ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+						f, _ := a.filteredFavoriteDuties()
+						ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(6)).Children(func() {
+							ui.Row().Style(s.Gap(6), s.Align(s.Baseline), s.Grow(1), s.Shrink(1)).Children(func() {
+								ui.Text(a.t("duties.title")).Style(s.FontSize(t.text.base), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true))
+								numText(a.tf("common.items_count", "count", formatInt(len(f)))).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
+							})
+							if a.hasFavDutyFilter() {
+								kitButton("fav-duty-reset", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
+									a.resetFavDutyFilters()
+									a.markDirty()
+								})
 							}
-						}
+						})
 					})
 
-					a.renderPageSearchInput(c, "fav-duty-search", &a.favDutyQ, a.t("search.duty_placeholder"), a.t("search.duty_label"), func() {
+					a.renderPageSearchInput("fav-duty-search", &a.favDutyQ, a.t("search.duty_placeholder"), a.t("search.duty_label"), func() {
 						a.favDutyPage = 1
 						a.favDutyPageStr = "1"
-						a.favDutyScroll.Y = 0
+						resetScroll(a.favDutyScroll)
 					})
 
-					ui.Row(c).FillWidth().Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Wrap(true), s.Align(s.Center)).Children(func() {
 						for _, f := range a.dutyScopeFilters() {
 							active := a.favDutyFilter == f.mode
-							if kitToggleChip(c, "fav-d-scope-"+f.mode, f.label, "", active, nil) {
+							kitToggleChip("fav-d-scope-"+f.mode, f.label, "", active, nil).OnClick(func() {
 								a.favDutyFilter = f.mode
 								a.favDutyPage = 1
 								a.favDutyPageStr = "1"
-								a.favDutyScroll.Y = 0
-							}
+								resetScroll(a.favDutyScroll)
+								a.markDirty()
+							})
 						}
 					})
 				})
 
-				if totalAll == 0 {
-					kitEmpty(c, icoStar, a.t("favorites.empty_duty_title"), a.t("favorites.empty_duty_desc"), func() {
-						if kitButton(c, "fav-go-duties", a.t("favorites.browse_duties"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
-							a.navigateTab(tabDuties)
+				ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+					filtered, totalAll := a.filteredFavoriteDuties()
+					page, totalPages, start, end := paginateListRange(len(filtered), a.favDutyPage, 30)
+					if page != a.favDutyPage {
+						a.favDutyPage = page
+						a.favDutyPageStr = strconv.Itoa(page)
+					}
+					pageItems := filtered[start:end]
+					ui.Column().Style(s.Grow(1), s.Shrink(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+						if totalAll == 0 {
+							kitEmpty(icoStar, a.t("favorites.empty_duty_title"), a.t("favorites.empty_duty_desc"), func() {
+								kitButton("fav-go-duties", a.t("favorites.browse_duties"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
+									a.navigateTab(tabDuties)
+									a.markDirty()
+								})
+							})
+						} else if len(pageItems) == 0 {
+							kitEmpty(icoSearch, a.t("duties.empty_title"), a.t("duties.empty_desc"), func() {
+								kitButton("fav-duty-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
+									a.resetFavDutyFilters()
+									a.markDirty()
+								})
+							})
+						} else {
+							ui.ScrollView().Key("fav-duty-list-scroll").TrackScroll(a.favDutyScroll).Style(s.Grow(1), s.Shrink(1)).Children(func() {
+								ui.Column().Style(s.Width(s.Fill), s.Padding(6, 8), s.Gap(2)).Children(func() {
+									for _, d := range pageItems {
+										isSel := d.ID == a.favSelectedDutyID
+										a.renderDutyListRow(fmt.Sprintf("fav-duty-row-%d", d.ID), d, isSel, true, &a.scrollFavDutyListToID).OnClick(func() {
+											a.selectFavoriteDuty(d.ID, true)
+											a.markDirty()
+										})
+									}
+								})
+							})
 						}
-					})
-				} else if len(pageItems) == 0 {
-					kitEmpty(c, icoSearch, a.t("duties.empty_title"), a.t("duties.empty_desc"), func() {
-						if kitButton(c, "fav-duty-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
-							a.resetFavDutyFilters()
-						}
-					})
-				} else {
-					ui.Scroll(c.Key("fav-duty-list-scroll")).TrackScroll(&a.favDutyScroll).Grow(1).Shrink(1).Children(func() {
-						ui.Column(c).FillWidth().Padding(6, 8).Gap(2).Children(func() {
-							for _, d := range pageItems {
-								isSel := d.ID == a.favSelectedDutyID
-								if a.renderDutyListRow(c, fmt.Sprintf("fav-duty-row-%d", d.ID), d, isSel, true, &a.scrollFavDutyListToID) {
-									a.selectFavoriteDuty(d.ID, true)
-								}
-							}
-						})
-					})
-				}
 
-				a.renderPaginationBar(
-					c,
-					"fav-duty-pg",
-					page,
-					totalPages,
-					&a.favDutyPageStr,
-					func(next int) {
-						a.favDutyPage = next
-						a.favDutyPageStr = strconv.Itoa(next)
-						a.favDutyScroll.Y = 0
-					},
-				)
+						a.renderPaginationBar(
+							"fav-duty-pg",
+							page,
+							totalPages,
+							&a.favDutyPageStr,
+							func(next int) {
+								a.favDutyPage = next
+								a.favDutyPageStr = strconv.Itoa(next)
+								resetScroll(a.favDutyScroll)
+							},
+						)
+					})
+				})
 			})
 		},
 		func() {
-			a.renderDutyDetailWithOpts(c, dutyDetailPaneOpts{
+			a.renderDutyDetailWithOpts(dutyDetailPaneOpts{
 				keyPrefix:      "fav-duty",
 				showOpenInMain: true,
 				duty:           a.favDuty,
-				scroll:         &a.favDutyDetailScroll,
+				scroll:         a.favDutyDetailScroll,
 				onJumpItem:     a.inspectItemFromOtherTab,
 				onJumpQuest:    a.inspectQuestFromOtherTab,
 				onJumpDuty:     a.inspectDutyFromOtherTab,
@@ -1703,42 +1747,38 @@ func (a *App) resetFavAchFilters() {
 	a.favAchFilter = "all"
 	a.favAchPage = 1
 	a.favAchPageStr = "1"
-	a.favAchScroll.Y = 0
+	resetScroll(a.favAchScroll)
 	a.persistLastVisitedFavAchPage(1)
 }
 
-func (a *App) renderFavoritesAchievementsTab(c *ui.Context) {
-	t := themeOf(c)
-	filtered, totalAll := a.filteredFavoriteAchievements()
-	page, totalPages, start, end := paginateListRange(len(filtered), a.favAchPage, 30)
-	if page != a.favAchPage {
-		a.favAchPage = page
-		a.favAchPageStr = strconv.Itoa(page)
-	}
-	pageItems := filtered[start:end]
+func (a *App) renderFavoritesAchievementsTab() {
+	t := themeOf()
 
-	kitPanel(c, a.panelRadius(c)).Fill().Children(func() {
-		ui.Column(c).FillWidth().Padding(12, 16, 10, 16).Gap(8).
-			BorderWidth(0, 0, hairline, 0).BorderColor(t.border).Children(func() {
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Wrap().Gap(8).Children(func() {
-				ui.Row(c).Gap(10).AlignItems(ui.Baseline).Children(func() {
-					ui.Text(c, a.t("achievements.title")).FontSize(t.text.base).FontWeight(600).TextColor(t.foreground).SingleLine()
-					numText(c, a.tf("common.items_count", "count", formatInt(len(filtered)))).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
-				})
+	kitPanel(a.panelRadius()).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Padding(12, 16, 10, 16), s.Gap(8), s.BorderColor(t.border), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
+			ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+				f, _ := a.filteredFavoriteAchievements()
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Wrap(true), s.Gap(8)).Children(func() {
+					ui.Row().Style(s.Gap(10), s.Align(s.Baseline)).Children(func() {
+						ui.Text(a.t("achievements.title")).Style(s.FontSize(t.text.base), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true))
+						numText(a.tf("common.items_count", "count", formatInt(len(f)))).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
+					})
 
-				if a.hasFavAchFilter() {
-					if kitButton(c, "fav-ach-reset", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}) {
-						a.resetFavAchFilters()
+					if a.hasFavAchFilter() {
+						kitButton("fav-ach-reset", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
+							a.resetFavAchFilters()
+							a.markDirty()
+						})
 					}
-				}
+				})
 			})
 
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Wrap().Gap(8).Children(func() {
-				ui.Box(c).Grow(1).MinWidth(220).MaxWidth(380).Children(func() {
-					a.renderPageSearchInput(c, "fav-ach-search", &a.favAchQ, a.t("search.ach_placeholder"), a.t("search.ach_label"), func() {
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Wrap(true), s.Gap(8)).Children(func() {
+				ui.Box().Style(s.Grow(1), s.MinWidth(220), s.MaxWidth(380)).Children(func() {
+					a.renderPageSearchInput("fav-ach-search", &a.favAchQ, a.t("search.ach_placeholder"), a.t("search.ach_label"), func() {
 						a.favAchPage = 1
 						a.favAchPageStr = "1"
-						a.favAchScroll.Y = 0
+						resetScroll(a.favAchScroll)
 					})
 				})
 
@@ -1749,48 +1789,61 @@ func (a *App) renderFavoritesAchievementsTab(c *ui.Context) {
 						break
 					}
 				}
-				if nextIdx, chg := kitSegmentedTabs(c, "fav-ach-flt", curIdx, a.achFilterLabels()); chg {
+				kitSegmentedTabs("fav-ach-flt", curIdx, a.achFilterLabels(), func(nextIdx int) {
 					a.favAchFilter = achFilterModes[nextIdx]
 					a.favAchPage = 1
 					a.favAchPageStr = "1"
-					a.favAchScroll.Y = 0
-				}
+					resetScroll(a.favAchScroll)
+					a.markDirty()
+				})
 			})
 		})
 
-		a.renderAchievementTableHeader(c)
+		a.renderAchievementTableHeader()
 
-		if totalAll == 0 {
-			kitEmpty(c, icoStar, a.t("favorites.empty_ach_title"), a.t("favorites.empty_ach_desc"), func() {
-				if kitButton(c, "fav-go-ach", a.t("favorites.browse_achievements"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
-					a.navigateTab(tabAchievements)
+		ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+			filtered, totalAll := a.filteredFavoriteAchievements()
+			page, totalPages, start, end := paginateListRange(len(filtered), a.favAchPage, 30)
+			if page != a.favAchPage {
+				a.favAchPage = page
+				a.favAchPageStr = strconv.Itoa(page)
+			}
+			pageItems := filtered[start:end]
+			ui.Column().Style(s.Grow(1), s.Shrink(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+				if totalAll == 0 {
+					kitEmpty(icoStar, a.t("favorites.empty_ach_title"), a.t("favorites.empty_ach_desc"), func() {
+						kitButton("fav-go-ach", a.t("favorites.browse_achievements"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
+							a.navigateTab(tabAchievements)
+							a.markDirty()
+						})
+					})
+				} else if len(pageItems) == 0 {
+					kitEmpty(icoTrophy, a.t("achievements.empty_title"), a.t("achievements.empty_desc"), func() {
+						kitButton("fav-ach-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
+							a.resetFavAchFilters()
+							a.markDirty()
+						})
+					})
+				} else {
+					a.renderAchievementTableRows("fav-ach", pageItems, a.favAchScroll, nil)
 				}
-			})
-		} else if len(pageItems) == 0 {
-			kitEmpty(c, icoTrophy, a.t("achievements.empty_title"), a.t("achievements.empty_desc"), func() {
-				if kitButton(c, "fav-ach-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
-					a.resetFavAchFilters()
-				}
-			})
-		} else {
-			a.renderAchievementTableRows(c, "fav-ach", pageItems, &a.favAchScroll, nil)
-		}
 
-		a.renderWidePaginationBar(
-			c,
-			"fav-ach-pg",
-			page,
-			totalPages,
-			&a.favAchPageStr,
-			func(next int) {
-				a.favAchPage = next
-				a.favAchPageStr = strconv.Itoa(next)
-				a.favAchScroll.Y = 0
-				if !a.hasFavAchFilter() {
-					a.persistLastVisitedFavAchPage(next)
-				}
-			},
-		)
+				a.renderWidePaginationBar(
+					"fav-ach-pg",
+					page,
+					totalPages,
+					&a.favAchPageStr,
+					func(next int) {
+						a.favAchPage = next
+						a.favAchPageStr = strconv.Itoa(next)
+						resetScroll(a.favAchScroll)
+						if !a.hasFavAchFilter() {
+							a.persistLastVisitedFavAchPage(next)
+						}
+					},
+				)
+			})
+		})
 	})
 }
 
@@ -1803,40 +1856,37 @@ func (a *App) resetFavMusicFilters() {
 	a.favMusicKind = "all"
 	a.favMusicPage = 1
 	a.favMusicPageStr = "1"
-	a.favMusicScroll.Y = 0
+	resetScroll(a.favMusicScroll)
 }
 
-func (a *App) renderFavoritesMusicTab(c *ui.Context) {
-	t := themeOf(c)
-	filtered, totalAll := a.filteredFavoriteMusic()
-	page, totalPages, start, end := paginateListRange(len(filtered), a.favMusicPage, 30)
-	if page != a.favMusicPage {
-		a.favMusicPage = page
-		a.favMusicPageStr = strconv.Itoa(page)
-	}
-	pageItems := filtered[start:end]
+func (a *App) renderFavoritesMusicTab() {
+	t := themeOf()
+	_, totalAllInit := a.filteredFavoriteMusic()
 
-	kitResizer(c, "fav-music-split", &a.listW, itemListMinWidth, itemListMaxWidth, 8, a.t("shell.resize_music_list"),
+	kitResizer("fav-music-split", &a.listW, itemListMinWidth, itemListMaxWidth, 8, a.t("shell.resize_music_list"),
 		func() {
-			kitPanel(c, a.panelRadius(c)).Fill().Children(func() {
-				ui.Column(c).FillWidth().Padding(10, 12, 10, 12).Gap(8).
-					BorderWidth(0, 0, hairline, 0).BorderColor(t.border).Children(func() {
-					ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(6).Children(func() {
-						ui.Row(c).Gap(6).AlignItems(ui.Baseline).Grow(1).Shrink(1).Children(func() {
-							ui.Text(c, a.t("music.title")).FontSize(t.text.base).FontWeight(600).TextColor(t.foreground).SingleLine()
-							numText(c, a.tf("common.items_count", "count", formatInt(len(filtered)))).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
-						})
-						if a.hasFavMusicFilter() {
-							if kitButton(c, "fav-music-reset", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}) {
-								a.resetFavMusicFilters()
+			kitPanel(a.panelRadius()).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12, 10, 12), s.Gap(8), s.BorderColor(t.border), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
+					ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+						f, _ := a.filteredFavoriteMusic()
+						ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(6)).Children(func() {
+							ui.Row().Style(s.Gap(6), s.Align(s.Baseline), s.Grow(1), s.Shrink(1)).Children(func() {
+								ui.Text(a.t("music.title")).Style(s.FontSize(t.text.base), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true))
+								numText(a.tf("common.items_count", "count", formatInt(len(f)))).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
+							})
+							if a.hasFavMusicFilter() {
+								kitButton("fav-music-reset", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
+									a.resetFavMusicFilters()
+									a.markDirty()
+								})
 							}
-						}
+						})
 					})
 
-					a.renderPageSearchInput(c, "fav-music-search", &a.favMusicQ, a.t("search.music_placeholder"), a.t("search.music_label"), func() {
+					a.renderPageSearchInput("fav-music-search", &a.favMusicQ, a.t("search.music_placeholder"), a.t("search.music_label"), func() {
 						a.favMusicPage = 1
 						a.favMusicPageStr = "1"
-						a.favMusicScroll.Y = 0
+						resetScroll(a.favMusicScroll)
 					})
 
 					kindIdx := 0
@@ -1847,11 +1897,11 @@ func (a *App) renderFavoritesMusicTab(c *ui.Context) {
 						kindIdx = 2
 					}
 					kindLabels := []string{
-						a.tf("music.filter_all", "count", formatInt(totalAll)),
+						a.tf("music.filter_all", "count", formatInt(totalAllInit)),
 						a.t("music.filter_bgm"),
 						a.t("music.filter_orch"),
 					}
-					if next, changed := kitSegmentedTabs(c, "fav-music-kind-tabs", kindIdx, kindLabels); changed {
+					kitSegmentedTabs("fav-music-kind-tabs", kindIdx, kindLabels, func(next int) {
 						switch next {
 						case 1:
 							a.favMusicKind = gamedata.MusicKindBGM
@@ -1862,62 +1912,76 @@ func (a *App) renderFavoritesMusicTab(c *ui.Context) {
 						}
 						a.favMusicPage = 1
 						a.favMusicPageStr = "1"
-						a.favMusicScroll.Y = 0
-					}
+						resetScroll(a.favMusicScroll)
+						a.markDirty()
+					})
 				})
 
-				if totalAll == 0 {
-					kitEmpty(c, icoStar, a.t("favorites.empty_music_title"), a.t("favorites.empty_music_desc"), func() {
-						if kitButton(c, "fav-go-music", a.t("favorites.browse_music"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
-							a.navigateTab(tabMusic)
-						}
-					})
-				} else if len(pageItems) == 0 {
-					kitEmpty(c, icoSearch, a.t("music.empty_title"), a.t("music.empty_desc"), func() {
-						if kitButton(c, "fav-music-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
-							a.resetFavMusicFilters()
-						}
-					})
-				} else {
-					var snap musicPlayerSnapshot
-					if a.musicPlayer != nil {
-						snap = a.musicPlayer.Snapshot()
+				ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+					filtered, totalAll := a.filteredFavoriteMusic()
+					page, totalPages, start, end := paginateListRange(len(filtered), a.favMusicPage, 30)
+					if page != a.favMusicPage {
+						a.favMusicPage = page
+						a.favMusicPageStr = strconv.Itoa(page)
 					}
-					ui.Scroll(c.Key("fav-music-list-scroll")).TrackScroll(&a.favMusicScroll).Grow(1).Shrink(1).Children(func() {
-						ui.Column(c).FillWidth().Padding(6, 8).Gap(2).Children(func() {
-							for _, m := range pageItems {
-								isSel := m.Key == a.favSelectedMusicKey
-								isPlaying := snap.TrackKey == m.Key && snap.Playing
-								if a.renderMusicListRow(c, "fav-music-row-"+m.Key, m, isSel, isPlaying, true, &a.scrollFavMusicListKey) {
-									a.selectFavoriteMusic(m.Kind, m.ID, true)
-								}
+					pageItems := filtered[start:end]
+					ui.Column().Style(s.Grow(1), s.Shrink(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+						if totalAll == 0 {
+							kitEmpty(icoStar, a.t("favorites.empty_music_title"), a.t("favorites.empty_music_desc"), func() {
+								kitButton("fav-go-music", a.t("favorites.browse_music"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
+									a.navigateTab(tabMusic)
+									a.markDirty()
+								})
+							})
+						} else if len(pageItems) == 0 {
+							kitEmpty(icoSearch, a.t("music.empty_title"), a.t("music.empty_desc"), func() {
+								kitButton("fav-music-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
+									a.resetFavMusicFilters()
+									a.markDirty()
+								})
+							})
+						} else {
+							var snap musicPlayerSnapshot
+							if a.musicPlayer != nil {
+								snap = a.musicPlayer.Snapshot()
 							}
-						})
-					})
-				}
+							ui.ScrollView().Key("fav-music-list-scroll").TrackScroll(a.favMusicScroll).Style(s.Grow(1), s.Shrink(1)).Children(func() {
+								ui.Column().Style(s.Width(s.Fill), s.Padding(6, 8), s.Gap(2)).Children(func() {
+									for _, m := range pageItems {
+										isSel := m.Key == a.favSelectedMusicKey
+										isPlaying := snap.TrackKey == m.Key && snap.Playing
+										a.renderMusicListRow("fav-music-row-"+m.Key, m, isSel, isPlaying, true, &a.scrollFavMusicListKey).OnClick(func() {
+											a.selectFavoriteMusic(m.Kind, m.ID, true)
+											a.markDirty()
+										})
+									}
+								})
+							})
+						}
 
-				a.renderPaginationBar(
-					c,
-					"fav-music-pg",
-					page,
-					totalPages,
-					&a.favMusicPageStr,
-					func(next int) {
-						a.favMusicPage = next
-						a.favMusicPageStr = strconv.Itoa(next)
-						a.favMusicScroll.Y = 0
-					},
-				)
+						a.renderPaginationBar(
+							"fav-music-pg",
+							page,
+							totalPages,
+							&a.favMusicPageStr,
+							func(next int) {
+								a.favMusicPage = next
+								a.favMusicPageStr = strconv.Itoa(next)
+								resetScroll(a.favMusicScroll)
+							},
+						)
+					})
+				})
 			})
 		},
 		func() {
 			targetKey := a.favSelectedMusicKey
-			a.renderMusicDetailWithOpts(c, musicDetailPaneOpts{
+			a.renderMusicDetailWithOpts(musicDetailPaneOpts{
 				keyPrefix:      "fav-music",
 				showOpenInMain: true,
 				entry:          a.favMusicDetail,
 				slot:           &a.favMusicAudioSlot,
-				scroll:         &a.favMusicDetailScroll,
+				scroll:         a.favMusicDetailScroll,
 				isStillCurrent: func() bool { return a.favSelectedMusicKey == targetKey },
 				onJumpQuest:    a.inspectQuestFromOtherTab,
 			})
@@ -1934,40 +1998,36 @@ func (a *App) resetFavMountFilters() {
 	a.favMountFilter = "all"
 	a.favMountPage = 1
 	a.favMountPageStr = "1"
-	a.favMountScroll.Y = 0
+	resetScroll(a.favMountScroll)
 }
 
-func (a *App) renderFavoritesMountsTab(c *ui.Context) {
-	t := themeOf(c)
-	filtered, totalAll := a.filteredFavoriteMounts()
-	page, totalPages, start, end := paginateListRange(len(filtered), a.favMountPage, 30)
-	if page != a.favMountPage {
-		a.favMountPage = page
-		a.favMountPageStr = strconv.Itoa(page)
-	}
-	pageItems := filtered[start:end]
+func (a *App) renderFavoritesMountsTab() {
+	t := themeOf()
 
-	kitResizer(c, "fav-mount-split", &a.listW, itemListMinWidth, itemListMaxWidth, 8, a.t("shell.resize_mount_list"),
+	kitResizer("fav-mount-split", &a.listW, itemListMinWidth, itemListMaxWidth, 8, a.t("shell.resize_mount_list"),
 		func() {
-			kitPanel(c, a.panelRadius(c)).Fill().Children(func() {
-				ui.Column(c).FillWidth().Padding(10, 12, 10, 12).Gap(8).
-					BorderWidth(0, 0, hairline, 0).BorderColor(t.border).Children(func() {
-					ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(6).Children(func() {
-						ui.Row(c).Gap(6).AlignItems(ui.Baseline).Grow(1).Shrink(1).Children(func() {
-							ui.Text(c, a.t("mounts.title")).FontSize(t.text.base).FontWeight(600).TextColor(t.foreground).SingleLine()
-							numText(c, a.tf("common.items_count", "count", formatInt(len(filtered)))).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
-						})
-						if a.hasFavMountFilter() {
-							if kitButton(c, "fav-mount-reset", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}) {
-								a.resetFavMountFilters()
+			kitPanel(a.panelRadius()).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12, 10, 12), s.Gap(8), s.BorderColor(t.border), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
+					ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+						f, _ := a.filteredFavoriteMounts()
+						ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(6)).Children(func() {
+							ui.Row().Style(s.Gap(6), s.Align(s.Baseline), s.Grow(1), s.Shrink(1)).Children(func() {
+								ui.Text(a.t("mounts.title")).Style(s.FontSize(t.text.base), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true))
+								numText(a.tf("common.items_count", "count", formatInt(len(f)))).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
+							})
+							if a.hasFavMountFilter() {
+								kitButton("fav-mount-reset", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
+									a.resetFavMountFilters()
+									a.markDirty()
+								})
 							}
-						}
+						})
 					})
 
-					a.renderPageSearchInput(c, "fav-mount-search", &a.favMountQ, a.t("search.mount_placeholder"), a.t("search.mount_label"), func() {
+					a.renderPageSearchInput("fav-mount-search", &a.favMountQ, a.t("search.mount_placeholder"), a.t("search.mount_label"), func() {
 						a.favMountPage = 1
 						a.favMountPageStr = "1"
-						a.favMountScroll.Y = 0
+						resetScroll(a.favMountScroll)
 					})
 
 					scopes := []struct{ id, label string }{
@@ -1978,64 +2038,78 @@ func (a *App) renderFavoritesMountsTab(c *ui.Context) {
 						{"with_bgm", a.t("mounts.scope_with_bgm")},
 						{"with_item", a.t("mounts.scope_with_item")},
 					}
-					ui.Row(c).FillWidth().Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Wrap(true), s.Align(s.Center)).Children(func() {
 						for _, sc := range scopes {
 							active := a.favMountFilter == sc.id || (a.favMountFilter == "" && sc.id == "all")
-							if kitToggleChip(c, "fav-mount-flt-"+sc.id, sc.label, "", active, nil) {
+							kitToggleChip("fav-mount-flt-"+sc.id, sc.label, "", active, nil).OnClick(func() {
 								a.favMountFilter = sc.id
 								a.favMountPage = 1
 								a.favMountPageStr = "1"
-								a.favMountScroll.Y = 0
-							}
+								resetScroll(a.favMountScroll)
+								a.markDirty()
+							})
 						}
 					})
 				})
 
-				if totalAll == 0 {
-					kitEmpty(c, icoStar, a.t("favorites.empty_mount_title"), a.t("favorites.empty_mount_desc"), func() {
-						if kitButton(c, "fav-go-mounts", a.t("favorites.browse_mounts"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
-							a.navigateTab(tabMounts)
+				ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+					filtered, totalAll := a.filteredFavoriteMounts()
+					page, totalPages, start, end := paginateListRange(len(filtered), a.favMountPage, 30)
+					if page != a.favMountPage {
+						a.favMountPage = page
+						a.favMountPageStr = strconv.Itoa(page)
+					}
+					pageItems := filtered[start:end]
+					ui.Column().Style(s.Grow(1), s.Shrink(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+						if totalAll == 0 {
+							kitEmpty(icoStar, a.t("favorites.empty_mount_title"), a.t("favorites.empty_mount_desc"), func() {
+								kitButton("fav-go-mounts", a.t("favorites.browse_mounts"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
+									a.navigateTab(tabMounts)
+									a.markDirty()
+								})
+							})
+						} else if len(pageItems) == 0 {
+							kitEmpty(icoSearch, a.t("mounts.empty_title"), a.t("mounts.empty_desc"), func() {
+								kitButton("fav-mount-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
+									a.resetFavMountFilters()
+									a.markDirty()
+								})
+							})
+						} else {
+							ui.ScrollView().Key("fav-mount-list-scroll").TrackScroll(a.favMountScroll).Style(s.Grow(1), s.Shrink(1)).Children(func() {
+								ui.Column().Style(s.Width(s.Fill), s.Padding(6, 8), s.Gap(2)).Children(func() {
+									for _, m := range pageItems {
+										isSel := m.ID == a.favSelectedMountID
+										a.renderMountListRow(fmt.Sprintf("fav-mount-row-%d", m.ID), m, isSel, true, &a.scrollFavMountListToID).OnClick(func() {
+											a.selectFavoriteMount(m.ID, true)
+											a.markDirty()
+										})
+									}
+								})
+							})
 						}
-					})
-				} else if len(pageItems) == 0 {
-					kitEmpty(c, icoSearch, a.t("mounts.empty_title"), a.t("mounts.empty_desc"), func() {
-						if kitButton(c, "fav-mount-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
-							a.resetFavMountFilters()
-						}
-					})
-				} else {
-					ui.Scroll(c.Key("fav-mount-list-scroll")).TrackScroll(&a.favMountScroll).Grow(1).Shrink(1).Children(func() {
-						ui.Column(c).FillWidth().Padding(6, 8).Gap(2).Children(func() {
-							for _, m := range pageItems {
-								isSel := m.ID == a.favSelectedMountID
-								if a.renderMountListRow(c, fmt.Sprintf("fav-mount-row-%d", m.ID), m, isSel, true, &a.scrollFavMountListToID) {
-									a.selectFavoriteMount(m.ID, true)
-								}
-							}
-						})
-					})
-				}
 
-				a.renderPaginationBar(
-					c,
-					"fav-mount-pg",
-					page,
-					totalPages,
-					&a.favMountPageStr,
-					func(next int) {
-						a.favMountPage = next
-						a.favMountPageStr = strconv.Itoa(next)
-						a.favMountScroll.Y = 0
-					},
-				)
+						a.renderPaginationBar(
+							"fav-mount-pg",
+							page,
+							totalPages,
+							&a.favMountPageStr,
+							func(next int) {
+								a.favMountPage = next
+								a.favMountPageStr = strconv.Itoa(next)
+								resetScroll(a.favMountScroll)
+							},
+						)
+					})
+				})
 			})
 		},
 		func() {
-			a.renderMountDetailWithOpts(c, mountDetailPaneOpts{
+			a.renderMountDetailWithOpts(mountDetailPaneOpts{
 				keyPrefix:      "fav-mount",
 				showOpenInMain: true,
 				mount:          a.favMount,
-				scroll:         &a.favMountDetailScroll,
+				scroll:         a.favMountDetailScroll,
 				onJumpItem:     a.inspectItemFromOtherTab,
 				onJumpBGM:      a.inspectBGMFromOtherTab,
 			})
@@ -2052,40 +2126,36 @@ func (a *App) resetFavCompanionFilters() {
 	a.favCompanionFilter = "all"
 	a.favCompanionPage = 1
 	a.favCompanionPageStr = "1"
-	a.favCompanionScroll.Y = 0
+	resetScroll(a.favCompanionScroll)
 }
 
-func (a *App) renderFavoritesCompanionsTab(c *ui.Context) {
-	t := themeOf(c)
-	filtered, totalAll := a.filteredFavoriteCompanions()
-	page, totalPages, start, end := paginateListRange(len(filtered), a.favCompanionPage, 30)
-	if page != a.favCompanionPage {
-		a.favCompanionPage = page
-		a.favCompanionPageStr = strconv.Itoa(page)
-	}
-	pageItems := filtered[start:end]
+func (a *App) renderFavoritesCompanionsTab() {
+	t := themeOf()
 
-	kitResizer(c, "fav-comp-split", &a.listW, itemListMinWidth, itemListMaxWidth, 8, a.t("shell.resize_companion_list"),
+	kitResizer("fav-comp-split", &a.listW, itemListMinWidth, itemListMaxWidth, 8, a.t("shell.resize_companion_list"),
 		func() {
-			kitPanel(c, a.panelRadius(c)).Fill().Children(func() {
-				ui.Column(c).FillWidth().Padding(10, 12, 10, 12).Gap(8).
-					BorderWidth(0, 0, hairline, 0).BorderColor(t.border).Children(func() {
-					ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(6).Children(func() {
-						ui.Row(c).Gap(6).AlignItems(ui.Baseline).Grow(1).Shrink(1).Children(func() {
-							ui.Text(c, a.t("companions.title")).FontSize(t.text.base).FontWeight(600).TextColor(t.foreground).SingleLine()
-							numText(c, a.tf("common.items_count", "count", formatInt(len(filtered)))).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
-						})
-						if a.hasFavCompanionFilter() {
-							if kitButton(c, "fav-comp-reset", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}) {
-								a.resetFavCompanionFilters()
+			kitPanel(a.panelRadius()).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12, 10, 12), s.Gap(8), s.BorderColor(t.border), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
+					ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+						f, _ := a.filteredFavoriteCompanions()
+						ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(6)).Children(func() {
+							ui.Row().Style(s.Gap(6), s.Align(s.Baseline), s.Grow(1), s.Shrink(1)).Children(func() {
+								ui.Text(a.t("companions.title")).Style(s.FontSize(t.text.base), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true))
+								numText(a.tf("common.items_count", "count", formatInt(len(f)))).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
+							})
+							if a.hasFavCompanionFilter() {
+								kitButton("fav-comp-reset", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
+									a.resetFavCompanionFilters()
+									a.markDirty()
+								})
 							}
-						}
+						})
 					})
 
-					a.renderPageSearchInput(c, "fav-comp-search", &a.favCompanionQ, a.t("search.companion_placeholder"), a.t("search.companion_label"), func() {
+					a.renderPageSearchInput("fav-comp-search", &a.favCompanionQ, a.t("search.companion_placeholder"), a.t("search.companion_label"), func() {
 						a.favCompanionPage = 1
 						a.favCompanionPageStr = "1"
-						a.favCompanionScroll.Y = 0
+						resetScroll(a.favCompanionScroll)
 					})
 
 					scopes := []struct{ id, label string }{
@@ -2096,64 +2166,78 @@ func (a *App) renderFavoritesCompanionsTab(c *ui.Context) {
 						{"shield", a.t("companions.scope_shield")},
 						{"arcana", a.t("companions.scope_arcana")},
 					}
-					ui.Row(c).FillWidth().Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Wrap(true), s.Align(s.Center)).Children(func() {
 						for _, sc := range scopes {
 							active := a.favCompanionFilter == sc.id || (a.favCompanionFilter == "" && sc.id == "all")
-							if kitToggleChip(c, "fav-comp-flt-"+sc.id, sc.label, "", active, nil) {
+							kitToggleChip("fav-comp-flt-"+sc.id, sc.label, "", active, nil).OnClick(func() {
 								a.favCompanionFilter = sc.id
 								a.favCompanionPage = 1
 								a.favCompanionPageStr = "1"
-								a.favCompanionScroll.Y = 0
-							}
+								resetScroll(a.favCompanionScroll)
+								a.markDirty()
+							})
 						}
 					})
 				})
 
-				if totalAll == 0 {
-					kitEmpty(c, icoStar, a.t("favorites.empty_companion_title"), a.t("favorites.empty_companion_desc"), func() {
-						if kitButton(c, "fav-go-companions", a.t("favorites.browse_companions"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
-							a.navigateTab(tabCompanions)
+				ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+					filtered, totalAll := a.filteredFavoriteCompanions()
+					page, totalPages, start, end := paginateListRange(len(filtered), a.favCompanionPage, 30)
+					if page != a.favCompanionPage {
+						a.favCompanionPage = page
+						a.favCompanionPageStr = strconv.Itoa(page)
+					}
+					pageItems := filtered[start:end]
+					ui.Column().Style(s.Grow(1), s.Shrink(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+						if totalAll == 0 {
+							kitEmpty(icoStar, a.t("favorites.empty_companion_title"), a.t("favorites.empty_companion_desc"), func() {
+								kitButton("fav-go-companions", a.t("favorites.browse_companions"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
+									a.navigateTab(tabCompanions)
+									a.markDirty()
+								})
+							})
+						} else if len(pageItems) == 0 {
+							kitEmpty(icoSearch, a.t("companions.empty_title"), a.t("companions.empty_desc"), func() {
+								kitButton("fav-comp-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
+									a.resetFavCompanionFilters()
+									a.markDirty()
+								})
+							})
+						} else {
+							ui.ScrollView().Key("fav-comp-list-scroll").TrackScroll(a.favCompanionScroll).Style(s.Grow(1), s.Shrink(1)).Children(func() {
+								ui.Column().Style(s.Width(s.Fill), s.Padding(6, 8), s.Gap(2)).Children(func() {
+									for _, comp := range pageItems {
+										isSel := comp.ID == a.favSelectedCompanionID
+										a.renderCompanionListRow(fmt.Sprintf("fav-comp-row-%d", comp.ID), comp, isSel, true, &a.scrollFavCompanionToID).OnClick(func() {
+											a.selectFavoriteCompanion(comp.ID, true)
+											a.markDirty()
+										})
+									}
+								})
+							})
 						}
-					})
-				} else if len(pageItems) == 0 {
-					kitEmpty(c, icoSearch, a.t("companions.empty_title"), a.t("companions.empty_desc"), func() {
-						if kitButton(c, "fav-comp-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
-							a.resetFavCompanionFilters()
-						}
-					})
-				} else {
-					ui.Scroll(c.Key("fav-comp-list-scroll")).TrackScroll(&a.favCompanionScroll).Grow(1).Shrink(1).Children(func() {
-						ui.Column(c).FillWidth().Padding(6, 8).Gap(2).Children(func() {
-							for _, comp := range pageItems {
-								isSel := comp.ID == a.favSelectedCompanionID
-								if a.renderCompanionListRow(c, fmt.Sprintf("fav-comp-row-%d", comp.ID), comp, isSel, true, &a.scrollFavCompanionToID) {
-									a.selectFavoriteCompanion(comp.ID, true)
-								}
-							}
-						})
-					})
-				}
 
-				a.renderPaginationBar(
-					c,
-					"fav-comp-pg",
-					page,
-					totalPages,
-					&a.favCompanionPageStr,
-					func(next int) {
-						a.favCompanionPage = next
-						a.favCompanionPageStr = strconv.Itoa(next)
-						a.favCompanionScroll.Y = 0
-					},
-				)
+						a.renderPaginationBar(
+							"fav-comp-pg",
+							page,
+							totalPages,
+							&a.favCompanionPageStr,
+							func(next int) {
+								a.favCompanionPage = next
+								a.favCompanionPageStr = strconv.Itoa(next)
+								resetScroll(a.favCompanionScroll)
+							},
+						)
+					})
+				})
 			})
 		},
 		func() {
-			a.renderCompanionDetailWithOpts(c, companionDetailPaneOpts{
+			a.renderCompanionDetailWithOpts(companionDetailPaneOpts{
 				keyPrefix:      "fav-comp",
 				showOpenInMain: true,
 				companion:      a.favCompanion,
-				scroll:         &a.favCompanionDetailScroll,
+				scroll:         a.favCompanionDetailScroll,
 				onJumpItem:     a.inspectItemFromOtherTab,
 			})
 		},
@@ -2169,40 +2253,36 @@ func (a *App) resetFavTripleTriadFilters() {
 	a.favTTFilter = "all"
 	a.favTTPage = 1
 	a.favTTPageStr = "1"
-	a.favTTScroll.Y = 0
+	resetScroll(a.favTTScroll)
 }
 
-func (a *App) renderFavoritesTripleTriadTab(c *ui.Context) {
-	t := themeOf(c)
-	filtered, totalAll := a.filteredFavoriteTripleTriad()
-	page, totalPages, start, end := paginateListRange(len(filtered), a.favTTPage, 30)
-	if page != a.favTTPage {
-		a.favTTPage = page
-		a.favTTPageStr = strconv.Itoa(page)
-	}
-	pageItems := filtered[start:end]
+func (a *App) renderFavoritesTripleTriadTab() {
+	t := themeOf()
 
-	kitResizer(c, "fav-tt-split", &a.listW, itemListMinWidth, itemListMaxWidth, 8, a.t("shell.resize_tripletriad_list"),
+	kitResizer("fav-tt-split", &a.listW, itemListMinWidth, itemListMaxWidth, 8, a.t("shell.resize_tripletriad_list"),
 		func() {
-			kitPanel(c, a.panelRadius(c)).Fill().Children(func() {
-				ui.Column(c).FillWidth().Padding(10, 12, 10, 12).Gap(8).
-					BorderWidth(0, 0, hairline, 0).BorderColor(t.border).Children(func() {
-					ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(6).Children(func() {
-						ui.Row(c).Gap(6).AlignItems(ui.Baseline).Grow(1).Shrink(1).Children(func() {
-							ui.Text(c, a.t("tripletriad.title")).FontSize(t.text.base).FontWeight(600).TextColor(t.foreground).SingleLine()
-							numText(c, a.tf("common.items_count", "count", formatInt(len(filtered)))).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
-						})
-						if a.hasFavTripleTriadFilter() {
-							if kitButton(c, "fav-tt-reset", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}) {
-								a.resetFavTripleTriadFilters()
+			kitPanel(a.panelRadius()).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12, 10, 12), s.Gap(8), s.BorderColor(t.border), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
+					ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+						f, _ := a.filteredFavoriteTripleTriad()
+						ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(6)).Children(func() {
+							ui.Row().Style(s.Gap(6), s.Align(s.Baseline), s.Grow(1), s.Shrink(1)).Children(func() {
+								ui.Text(a.t("tripletriad.title")).Style(s.FontSize(t.text.base), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true))
+								numText(a.tf("common.items_count", "count", formatInt(len(f)))).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
+							})
+							if a.hasFavTripleTriadFilter() {
+								kitButton("fav-tt-reset", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
+									a.resetFavTripleTriadFilters()
+									a.markDirty()
+								})
 							}
-						}
+						})
 					})
 
-					a.renderPageSearchInput(c, "fav-tt-search", &a.favTTQ, a.t("search.tripletriad_placeholder"), a.t("search.tripletriad_label"), func() {
+					a.renderPageSearchInput("fav-tt-search", &a.favTTQ, a.t("search.tripletriad_placeholder"), a.t("search.tripletriad_label"), func() {
 						a.favTTPage = 1
 						a.favTTPageStr = "1"
-						a.favTTScroll.Y = 0
+						resetScroll(a.favTTScroll)
 					})
 
 					scopes := []struct{ id, label string }{
@@ -2212,64 +2292,78 @@ func (a *App) renderFavoritesTripleTriadTab(c *ui.Context) {
 						{"with_duty", a.t("tripletriad.scope_with_duty")},
 						{"sellable", a.t("tripletriad.scope_sellable")},
 					}
-					ui.Row(c).FillWidth().Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Wrap(true), s.Align(s.Center)).Children(func() {
 						for _, sc := range scopes {
 							active := a.favTTFilter == sc.id || (a.favTTFilter == "" && sc.id == "all")
-							if kitToggleChip(c, "fav-tt-flt-"+sc.id, sc.label, "", active, nil) {
+							kitToggleChip("fav-tt-flt-"+sc.id, sc.label, "", active, nil).OnClick(func() {
 								a.favTTFilter = sc.id
 								a.favTTPage = 1
 								a.favTTPageStr = "1"
-								a.favTTScroll.Y = 0
-							}
+								resetScroll(a.favTTScroll)
+								a.markDirty()
+							})
 						}
 					})
 				})
 
-				if totalAll == 0 {
-					kitEmpty(c, icoStar, a.t("favorites.empty_tripletriad_title"), a.t("favorites.empty_tripletriad_desc"), func() {
-						if kitButton(c, "fav-go-tt", a.t("favorites.browse_tripletriad"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
-							a.navigateTab(tabTripleTriad)
+				ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+					filtered, totalAll := a.filteredFavoriteTripleTriad()
+					page, totalPages, start, end := paginateListRange(len(filtered), a.favTTPage, 30)
+					if page != a.favTTPage {
+						a.favTTPage = page
+						a.favTTPageStr = strconv.Itoa(page)
+					}
+					pageItems := filtered[start:end]
+					ui.Column().Style(s.Grow(1), s.Shrink(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+						if totalAll == 0 {
+							kitEmpty(icoStar, a.t("favorites.empty_tripletriad_title"), a.t("favorites.empty_tripletriad_desc"), func() {
+								kitButton("fav-go-tt", a.t("favorites.browse_tripletriad"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
+									a.navigateTab(tabTripleTriad)
+									a.markDirty()
+								})
+							})
+						} else if len(pageItems) == 0 {
+							kitEmpty(icoSearch, a.t("tripletriad.empty_title"), a.t("tripletriad.empty_desc"), func() {
+								kitButton("fav-tt-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
+									a.resetFavTripleTriadFilters()
+									a.markDirty()
+								})
+							})
+						} else {
+							ui.ScrollView().Key("fav-tt-list-scroll").TrackScroll(a.favTTScroll).Style(s.Grow(1), s.Shrink(1)).Children(func() {
+								ui.Column().Style(s.Width(s.Fill), s.Padding(6, 8), s.Gap(2)).Children(func() {
+									for _, card := range pageItems {
+										isSel := card.ID == a.favSelectedTTCardID
+										a.renderTripleTriadListRow(fmt.Sprintf("fav-tt-row-%d", card.ID), card, isSel, true, &a.scrollFavTTListToID).OnClick(func() {
+											a.selectFavoriteTripleTriad(card.ID, true)
+											a.markDirty()
+										})
+									}
+								})
+							})
 						}
-					})
-				} else if len(pageItems) == 0 {
-					kitEmpty(c, icoSearch, a.t("tripletriad.empty_title"), a.t("tripletriad.empty_desc"), func() {
-						if kitButton(c, "fav-tt-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
-							a.resetFavTripleTriadFilters()
-						}
-					})
-				} else {
-					ui.Scroll(c.Key("fav-tt-list-scroll")).TrackScroll(&a.favTTScroll).Grow(1).Shrink(1).Children(func() {
-						ui.Column(c).FillWidth().Padding(6, 8).Gap(2).Children(func() {
-							for _, card := range pageItems {
-								isSel := card.ID == a.favSelectedTTCardID
-								if a.renderTripleTriadListRow(c, fmt.Sprintf("fav-tt-row-%d", card.ID), card, isSel, true, &a.scrollFavTTListToID) {
-									a.selectFavoriteTripleTriad(card.ID, true)
-								}
-							}
-						})
-					})
-				}
 
-				a.renderPaginationBar(
-					c,
-					"fav-tt-pg",
-					page,
-					totalPages,
-					&a.favTTPageStr,
-					func(next int) {
-						a.favTTPage = next
-						a.favTTPageStr = strconv.Itoa(next)
-						a.favTTScroll.Y = 0
-					},
-				)
+						a.renderPaginationBar(
+							"fav-tt-pg",
+							page,
+							totalPages,
+							&a.favTTPageStr,
+							func(next int) {
+								a.favTTPage = next
+								a.favTTPageStr = strconv.Itoa(next)
+								resetScroll(a.favTTScroll)
+							},
+						)
+					})
+				})
 			})
 		},
 		func() {
-			a.renderTripleTriadDetailWithOpts(c, tripleTriadDetailPaneOpts{
+			a.renderTripleTriadDetailWithOpts(tripleTriadDetailPaneOpts{
 				keyPrefix:      "fav-tt",
 				showOpenInMain: true,
 				card:           a.favTTCard,
-				scroll:         &a.favTTDetailScroll,
+				scroll:         a.favTTDetailScroll,
 				onJumpItem:     a.inspectItemFromOtherTab,
 				onJumpQuest:    a.inspectQuestFromOtherTab,
 				onJumpDuty:     a.inspectDutyFromOtherTab,
@@ -2323,7 +2417,7 @@ func (a *App) selectFavoriteAction(actionID int, record bool) {
 	}
 	a.favSelectedActionID = actionID
 	a.favAction = detail
-	a.favActionDetailScroll.Y = 0
+	resetScroll(a.favActionDetailScroll)
 	if record {
 		changed := a.records.LastVisited.FavActionID != actionID
 		a.records.LastVisited.FavActionID = actionID
@@ -2342,40 +2436,36 @@ func (a *App) resetFavActionFilters() {
 	a.favActionFilter = "all"
 	a.favActionPage = 1
 	a.favActionPageStr = "1"
-	a.favActionScroll.Y = 0
+	resetScroll(a.favActionScroll)
 }
 
-func (a *App) renderFavoritesActionsTab(c *ui.Context) {
-	t := themeOf(c)
-	filtered, totalAll := a.filteredFavoriteActions()
-	page, totalPages, start, end := paginateListRange(len(filtered), a.favActionPage, 30)
-	if page != a.favActionPage {
-		a.favActionPage = page
-		a.favActionPageStr = strconv.Itoa(page)
-	}
-	pageItems := filtered[start:end]
+func (a *App) renderFavoritesActionsTab() {
+	t := themeOf()
 
-	kitResizer(c, "fav-action-split", &a.listW, itemListMinWidth, itemListMaxWidth, 8, a.t("shell.resize_action_jobs"),
+	kitResizer("fav-action-split", &a.listW, itemListMinWidth, itemListMaxWidth, 8, a.t("shell.resize_action_jobs"),
 		func() {
-			kitPanel(c, a.panelRadius(c)).Fill().Children(func() {
-				ui.Column(c).FillWidth().Padding(10, 12, 10, 12).Gap(8).
-					BorderWidth(0, 0, hairline, 0).BorderColor(t.border).Children(func() {
-					ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(6).Children(func() {
-						ui.Row(c).Gap(6).AlignItems(ui.Baseline).Grow(1).Shrink(1).Children(func() {
-							ui.Text(c, a.t("actions.title")).FontSize(t.text.base).FontWeight(600).TextColor(t.foreground).SingleLine()
-							numText(c, a.tf("common.items_count", "count", formatInt(len(filtered)))).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
-						})
-						if a.hasFavActionFilter() {
-							if kitButton(c, "fav-act-reset", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}) {
-								a.resetFavActionFilters()
+			kitPanel(a.panelRadius()).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12, 10, 12), s.Gap(8), s.BorderColor(t.border), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
+					ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+						f, _ := a.filteredFavoriteActions()
+						ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(6)).Children(func() {
+							ui.Row().Style(s.Gap(6), s.Align(s.Baseline), s.Grow(1), s.Shrink(1)).Children(func() {
+								ui.Text(a.t("actions.title")).Style(s.FontSize(t.text.base), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true))
+								numText(a.tf("common.items_count", "count", formatInt(len(f)))).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
+							})
+							if a.hasFavActionFilter() {
+								kitButton("fav-act-reset", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
+									a.resetFavActionFilters()
+									a.markDirty()
+								})
 							}
-						}
+						})
 					})
 
-					a.renderPageSearchInput(c, "fav-act-search", &a.favActionQ, a.t("search.action_all_placeholder"), a.t("search.action_label"), func() {
+					a.renderPageSearchInput("fav-act-search", &a.favActionQ, a.t("search.action_all_placeholder"), a.t("search.action_label"), func() {
 						a.favActionPage = 1
 						a.favActionPageStr = "1"
-						a.favActionScroll.Y = 0
+						resetScroll(a.favActionScroll)
 					})
 
 					scopes := []struct{ id, label string }{
@@ -2384,64 +2474,78 @@ func (a *App) renderFavoritesActionsTab(c *ui.Context) {
 						{"pvp", a.t("actions.mode_pvp")},
 						{"role", a.t("actions.group_role")},
 					}
-					ui.Row(c).FillWidth().Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Wrap(true), s.Align(s.Center)).Children(func() {
 						for _, sc := range scopes {
 							active := a.favActionFilter == sc.id || (a.favActionFilter == "" && sc.id == "all")
-							if kitToggleChip(c, "fav-act-flt-"+sc.id, sc.label, "", active, nil) {
+							kitToggleChip("fav-act-flt-"+sc.id, sc.label, "", active, nil).OnClick(func() {
 								a.favActionFilter = sc.id
 								a.favActionPage = 1
 								a.favActionPageStr = "1"
-								a.favActionScroll.Y = 0
-							}
+								resetScroll(a.favActionScroll)
+								a.markDirty()
+							})
 						}
 					})
 				})
 
-				if totalAll == 0 {
-					kitEmpty(c, icoStar, a.t("favorites.empty_action_title"), a.t("favorites.empty_action_desc"), func() {
-						if kitButton(c, "fav-go-act", a.t("favorites.browse_actions"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
-							a.navigateTab(tabActions)
+				ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+					filtered, totalAll := a.filteredFavoriteActions()
+					page, totalPages, start, end := paginateListRange(len(filtered), a.favActionPage, 30)
+					if page != a.favActionPage {
+						a.favActionPage = page
+						a.favActionPageStr = strconv.Itoa(page)
+					}
+					pageItems := filtered[start:end]
+					ui.Column().Style(s.Grow(1), s.Shrink(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+						if totalAll == 0 {
+							kitEmpty(icoStar, a.t("favorites.empty_action_title"), a.t("favorites.empty_action_desc"), func() {
+								kitButton("fav-go-act", a.t("favorites.browse_actions"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
+									a.navigateTab(tabActions)
+									a.markDirty()
+								})
+							})
+						} else if len(pageItems) == 0 {
+							kitEmpty(icoSearch, a.t("actions.empty_title"), a.t("actions.empty_desc"), func() {
+								kitButton("fav-act-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
+									a.resetFavActionFilters()
+									a.markDirty()
+								})
+							})
+						} else {
+							ui.ScrollView().Key("fav-act-list-scroll").TrackScroll(a.favActionScroll).Style(s.Grow(1), s.Shrink(1)).Children(func() {
+								ui.Column().Style(s.Width(s.Fill), s.Padding(6, 8), s.Gap(2)).Children(func() {
+									for _, act := range pageItems {
+										isSel := act.ID == a.favSelectedActionID
+										a.renderActionListRow(fmt.Sprintf("fav-act-row-%d", act.ID), act, isSel, true).OnClick(func() {
+											a.selectFavoriteAction(act.ID, true)
+											a.markDirty()
+										})
+									}
+								})
+							})
 						}
-					})
-				} else if len(pageItems) == 0 {
-					kitEmpty(c, icoSearch, a.t("actions.empty_title"), a.t("actions.empty_desc"), func() {
-						if kitButton(c, "fav-act-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
-							a.resetFavActionFilters()
-						}
-					})
-				} else {
-					ui.Scroll(c.Key("fav-act-list-scroll")).TrackScroll(&a.favActionScroll).Grow(1).Shrink(1).Children(func() {
-						ui.Column(c).FillWidth().Padding(6, 8).Gap(2).Children(func() {
-							for _, act := range pageItems {
-								isSel := act.ID == a.favSelectedActionID
-								if a.renderActionListRow(c, fmt.Sprintf("fav-act-row-%d", act.ID), act, isSel, true) {
-									a.selectFavoriteAction(act.ID, true)
-								}
-							}
-						})
-					})
-				}
 
-				a.renderPaginationBar(
-					c,
-					"fav-act-pg",
-					page,
-					totalPages,
-					&a.favActionPageStr,
-					func(next int) {
-						a.favActionPage = next
-						a.favActionPageStr = strconv.Itoa(next)
-						a.favActionScroll.Y = 0
-					},
-				)
+						a.renderPaginationBar(
+							"fav-act-pg",
+							page,
+							totalPages,
+							&a.favActionPageStr,
+							func(next int) {
+								a.favActionPage = next
+								a.favActionPageStr = strconv.Itoa(next)
+								resetScroll(a.favActionScroll)
+							},
+						)
+					})
+				})
 			})
 		},
 		func() {
-			a.renderActionDetailWithOpts(c, actionDetailPaneOpts{
+			a.renderActionDetailWithOpts(actionDetailPaneOpts{
 				keyPrefix:      "fav-action",
 				showOpenInMain: true,
 				action:         a.favAction,
-				scroll:         &a.favActionDetailScroll,
+				scroll:         a.favActionDetailScroll,
 				onJumpQuest:    a.inspectQuestFromOtherTab,
 				onJumpAction:   a.inspectActionFromOtherTab,
 			})

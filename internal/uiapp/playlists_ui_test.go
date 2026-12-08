@@ -217,7 +217,8 @@ func TestPlaylistToolSidebarAddFromMusicManageAndMiniPlayer(t *testing.T) {
 		t.Fatalf("列表循环末曲结束应回到首曲: key=%q idx=%d", app.musicPlayer.Snapshot().TrackKey, app.playlistPlayIdx)
 	}
 
-	// 切换「单曲循环」，验证底层播放器开启 Loop
+	// 切换「单曲循环」，验证底层播放器开启 Loop（先推进一帧使自动切歌重建后的按钮完成布局）
+	tt.Frame()
 	if err := tt.Click(app.t("playlists.mode_single")); err != nil {
 		t.Fatalf("切换单曲循环失败: %v", err)
 	}
@@ -247,7 +248,7 @@ func TestPlaylistToolSidebarAddFromMusicManageAndMiniPlayer(t *testing.T) {
 	if err := tt.Click(app.t("nav.items")); err != nil {
 		t.Fatalf("切换到物品页失败: %v", err)
 	}
-	tt.Move(20, 20)
+	tt.MoveTo(ui.Point{X: 20, Y: 20})
 	tt.Frame()
 
 	pillLabel := app.tf("shell.player_status_playing", "title", "重生之境序曲")
@@ -255,7 +256,7 @@ func TestPlaylistToolSidebarAddFromMusicManageAndMiniPlayer(t *testing.T) {
 	if !okPill {
 		t.Fatalf("右上角迷你播放器未展示正在列表播放的曲目: %v", tt.Texts())
 	}
-	tt.Move(pillRect.X+pillRect.W/2, pillRect.Y+pillRect.H/2)
+	tt.MoveTo(ui.Point{X: pillRect.X + pillRect.W/2, Y: pillRect.Y + pillRect.H/2})
 	if !app.playerPopoverOpen || !tt.HasText("我的常听") || !tt.HasText("1 / 3") || !tt.HasText(app.t("shell.player_jump_playlist_btn")) {
 		t.Fatalf("悬停右上角播放器应显示所属播放列表、曲目序号与查看列表按钮: open=%v texts=%v", app.playerPopoverOpen, tt.Texts())
 	}

@@ -5,10 +5,12 @@ import (
 	"bytes"
 	"encoding/csv"
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -427,5 +429,456 @@ func TestSanitizeFileName(t *testing.T) {
 		if got := SanitizeFileName(tc.in); got != tc.want {
 			t.Errorf("SanitizeFileName(%q) = %q, want %q", tc.in, got, tc.want)
 		}
+	}
+}
+
+type parsedXLSXWorksheet struct {
+	Cols []struct {
+		Min   int     `xml:"min,attr"`
+		Max   int     `xml:"max,attr"`
+		Width float64 `xml:"width,attr"`
+	} `xml:"cols>col"`
+	Rows []struct {
+		Index  int     `xml:"r,attr"`
+		Height float64 `xml:"ht,attr"`
+		Cells  []struct {
+			Ref   string `xml:"r,attr"`
+			Type  string `xml:"t,attr"`
+			Value string `xml:"v"`
+			Text  string `xml:"is>t"`
+		} `xml:"c"`
+	} `xml:"sheetData>row"`
+}
+
+func parseTestXLSXFirstSheet(t *testing.T, data []byte) (string, parsedXLSXWorksheet) {
+	t.Helper()
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatalf("打开 XLSX Zip 失败: %v", err)
+	}
+	readPart := func(name string) []byte {
+		for _, f := range zr.File {
+			if f.Name == name {
+				rc, err := f.Open()
+				if err != nil {
+					t.Fatalf("读取 %s 失败: %v", name, err)
+				}
+				defer func() { _ = rc.Close() }()
+				b, err := io.ReadAll(rc)
+				if err != nil {
+					t.Fatalf("读取 %s 内容失败: %v", name, err)
+				}
+				return b
+			}
+		}
+		t.Fatalf("XLSX 缺少必要部件: %s", name)
+		return nil
+	}
+
+	var wb struct {
+		Sheets []struct {
+			Name string `xml:"name,attr"`
+		} `xml:"sheets>sheet"`
+	}
+	if err := xml.Unmarshal(readPart("xl/workbook.xml"), &wb); err != nil || len(wb.Sheets) == 0 {
+		t.Fatalf("解析 workbook.xml 失败: err=%v sheets=%+v", err, wb.Sheets)
+	}
+
+	var ws parsedXLSXWorksheet
+	if err := xml.Unmarshal(readPart("xl/worksheets/sheet1.xml"), &ws); err != nil {
+		t.Fatalf("解析 sheet1.xml 失败: %v", err)
+	}
+	return wb.Sheets[0].Name, ws
+}
+
+func testXLSXRowValues(ws parsedXLSXWorksheet, rowIdx int) []string {
+	if rowIdx >= len(ws.Rows) {
+		return nil
+	}
+	cells := ws.Rows[rowIdx].Cells
+	out := make([]string, len(cells))
+	for i, c := range cells {
+		if c.Type == "n" {
+			out[i] = c.Value
+		} else {
+			out[i] = c.Text
+		}
+	}
+	return out
+}
+
+func TestDiffExportXLSXReadableHeadersValuesAndAutoWidths(t *testing.T) {
+	gameSvc, backupSvc, _, _ := buildTestDiffFixture(t)
+	diffExp := NewDiffService(gameSvc, backupSvc)
+
+	// 1. 「全部」分类导出 XLSX：验证中文表头、中文数据类型与变更类型、音频文件列及自适应列宽
+	allXlsxPath := filepath.Join(t.TempDir(), "all.xlsx")
+	if err := diffExp.StartExport(DiffExportOptions{
+		Query: backup.VersionDiffQuery{
+			Region:     snapshot.RegionCN,
+			From:       "7.55",
+			To:         backup.LiveVersionID,
+			Filter:     "all",
+			EntityType: "all",
+		},
+		Kind:       DiffExportXLSX,
+		Lang:       i18n.LangZH,
+		OutputPath: allXlsxPath,
+	}, nil); err != nil {
+		t.Fatalf("启动全部 XLSX 导出失败: %v", err)
+	}
+	prog := waitForDiffExportDone(t, diffExp)
+	if !prog.IsCompleted || prog.SuccessCount != 5 {
+		t.Fatalf("全部 XLSX 导出异常: %+v", prog)
+	}
+	allRaw, err := os.ReadFile(allXlsxPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sheetName, ws := parseTestXLSXFirstSheet(t, allRaw)
+	if sheetName != "版本变更对比" {
+		t.Fatalf("全部导出工作表名不符: got=%q", sheetName)
+	}
+	headers := testXLSXRowValues(ws, 0)
+	wantHeaderSet := []string{"数据类型", "变更类型", "ID", "名称", "日文名", "英文名", "分类", "图标编号", "物品等级", "音频文件", "变更内容"}
+	if strings.Join(headers, "|") != strings.Join(wantHeaderSet, "|") {
+		t.Fatalf("全部 XLSX 表头应为可读中文:\ngot = %v\nwant= %v", headers, wantHeaderSet)
+	}
+	foundItemAdded := false
+	foundBGMAdded := false
+	for r := 1; r < len(ws.Rows); r++ {
+		vals := testXLSXRowValues(ws, r)
+		if vals[0] == "item" || vals[0] == "bgm" || vals[1] == "added" || vals[1] == "modified" {
+			t.Fatalf("XLSX 单元格不应输出原始英文枚举值: %v", vals)
+		}
+		if vals[0] == "物品" && vals[1] == "新增" && vals[2] == "44099" && vals[3] == "辉光魔晶石" && vals[7] == "026290" {
+			foundItemAdded = true
+		}
+		if vals[0] == "音乐" && vals[1] == "新增" && vals[2] == "205" && vals[9] == "music/ex5/bgm_new.scd" {
+			foundBGMAdded = true
+		}
+	}
+	if !foundItemAdded || !foundBGMAdded {
+		t.Fatalf("XLSX 缺少预期的物品或音乐可读数据行: item=%v bgm=%v", foundItemAdded, foundBGMAdded)
+	}
+
+	// 2. 「图标」分类导出 XLSX（英文界面）：验证英文可读表头与本地化变更标签
+	iconBytes, err := BuildDiffReportBytes(backup.VersionDiffResponse{
+		Items: []backup.DiffItemEntry{
+			{
+				ID:                 26290,
+				EntityType:         "icon",
+				ChangeType:         "added",
+				IconID:             26290,
+				CategoryName:       "026000",
+				IconVariantSummary: "HD",
+				Changes:            []backup.ItemFieldChange{{Label: "Added", Before: "None", After: "HD"}},
+			},
+		},
+	}, DiffExportOptions{
+		Query: backup.VersionDiffQuery{EntityType: "icon"},
+		Kind:  DiffExportXLSX,
+		Lang:  i18n.LangEN,
+	})
+	if err != nil {
+		t.Fatalf("图标 XLSX 导出失败: %v", err)
+	}
+	iconSheet, iconWS := parseTestXLSXFirstSheet(t, iconBytes)
+	if iconSheet != "Icons" {
+		t.Fatalf("英文图标工作表名不符: got=%q", iconSheet)
+	}
+	iconHdr := testXLSXRowValues(iconWS, 0)
+	if iconHdr[0] != "Change Type" || iconHdr[1] != "Icon ID" || iconHdr[2] != "Group" {
+		t.Fatalf("英文图标表头不符: %v", iconHdr)
+	}
+	iconRow := testXLSXRowValues(iconWS, 1)
+	if iconRow[0] != "Added" || iconRow[1] != "026290" {
+		t.Fatalf("英文图标数据行不符: %v", iconRow)
+	}
+
+	// 3. 「成就」分类导出 XLSX：验证专属成就列（分类、点数、达成条件、奖励称号、奖励物品）
+	achBytes, err := BuildDiffReportBytes(backup.VersionDiffResponse{
+		Items: []backup.DiffItemEntry{
+			{
+				ID:               3201,
+				EntityType:       "achievement",
+				ChangeType:       "added",
+				NameCn:           "星海开拓者",
+				NameEn:           "Star Pioneer",
+				AchKindName:      "战斗",
+				AchCategoryName:  "副本",
+				Points:           20,
+				DescriptionCn:    "通关指定高难度副本。",
+				TitleMasculineCn: "星海之王",
+				TitleFeminineCn:  "星海女王",
+				RewardItemNameCn: "星海王冠",
+			},
+		},
+	}, DiffExportOptions{
+		Query: backup.VersionDiffQuery{EntityType: "achievement"},
+		Kind:  DiffExportXLSX,
+		Lang:  i18n.LangZH,
+	})
+	if err != nil {
+		t.Fatalf("成就 XLSX 导出失败: %v", err)
+	}
+	achSheet, achWS := parseTestXLSXFirstSheet(t, achBytes)
+	if achSheet != "成就" {
+		t.Fatalf("成就工作表名不符: got=%q", achSheet)
+	}
+	achHdr := testXLSXRowValues(achWS, 0)
+	if strings.Join(achHdr, "|") != "ID|变更类型|成就名称|英文名|分类|点数|达成条件|奖励称号|奖励物品|变更内容" {
+		t.Fatalf("成就表头不符: %v", achHdr)
+	}
+	achRow := testXLSXRowValues(achWS, 1)
+	if achRow[1] != "新增" || achRow[4] != "战斗 · 副本" || achRow[5] != "20" || achRow[7] != "星海之王 / 星海女王" || achRow[8] != "星海王冠" {
+		t.Fatalf("成就数据行不符: %v", achRow)
+	}
+
+	// 4. 「文本」分类导出 XLSX：验证自适应列宽对短内容适当、对超长内容封顶且行高不超过 409 pt
+	shortBytes, err := BuildDiffReportBytes(backup.VersionDiffResponse{
+		Items: []backup.DiffItemEntry{
+			{
+				ID:          10,
+				EntityType:  "text",
+				ChangeType:  "modified",
+				TextSheet:   "Addon",
+				TextSubRow:  -1,
+				TextColName: "Text",
+				TextBefore:  "旧文案",
+				TextAfter:   "新文案",
+			},
+		},
+	}, DiffExportOptions{
+		Query: backup.VersionDiffQuery{EntityType: "text"},
+		Kind:  DiffExportXLSX,
+		Lang:  i18n.LangZH,
+	})
+	if err != nil {
+		t.Fatalf("短文本 XLSX 导出失败: %v", err)
+	}
+	_, shortWS := parseTestXLSXFirstSheet(t, shortBytes)
+
+	longText := strings.Repeat("这是一段非常长的剧情对话文本用于验证列宽自动封顶与行高安全上限。", 60)
+	longBytes, err := BuildDiffReportBytes(backup.VersionDiffResponse{
+		Items: []backup.DiffItemEntry{
+			{
+				ID:          10,
+				EntityType:  "text",
+				ChangeType:  "modified",
+				TextSheet:   "Addon",
+				TextSubRow:  -1,
+				TextColName: "Text",
+				TextBefore:  "一段中等长度的旧文本内容示例",
+				TextAfter:   longText,
+			},
+		},
+	}, DiffExportOptions{
+		Query: backup.VersionDiffQuery{EntityType: "text"},
+		Kind:  DiffExportXLSX,
+		Lang:  i18n.LangZH,
+	})
+	if err != nil {
+		t.Fatalf("长文本 XLSX 导出失败: %v", err)
+	}
+	_, longWS := parseTestXLSXFirstSheet(t, longBytes)
+
+	shortBeforeW := shortWS.Cols[4].Width
+	medBeforeW := longWS.Cols[4].Width
+	longAfterW := longWS.Cols[5].Width
+	if !(medBeforeW > shortBeforeW && medBeforeW < longAfterW) {
+		t.Fatalf("列宽应随内容适度调宽: short=%.1f med=%.1f long=%.1f", shortBeforeW, medBeforeW, longAfterW)
+	}
+	if longAfterW > 54.0 {
+		t.Fatalf("超长文本列宽应受上限保护（<=54），实际=%.1f", longAfterW)
+	}
+	if longWS.Rows[1].Height > 409.0 {
+		t.Fatalf("超长文本行高应受 Excel 409pt 上限保护，实际=%.1f", longWS.Rows[1].Height)
+	}
+}
+
+func assertValidNGABBCodeRules(t *testing.T, text string) {
+	t.Helper()
+	// 1. 禁止 NGA 规范明确指出的错误参数写法与 HTML 标签
+	forbidden := []string{"[table=", "[td=", "[color=#", "[quote=", "[img=", "<br", "<table"}
+	for _, bad := range forbidden {
+		if strings.Contains(text, bad) {
+			t.Fatalf("NGA BBSCODE 包含非法语法或 HTML 片段 %q:\n%s", bad, text)
+		}
+	}
+
+	// 2. 禁止嵌套 [collapse]，且每个 [collapse=标题] 标题不得超过 50 字符
+	collapseDepth := 0
+	for _, line := range strings.Split(text, "\n") {
+		trim := strings.TrimSpace(line)
+		if strings.HasPrefix(trim, "[collapse=") && strings.HasSuffix(trim, "]") {
+			collapseDepth++
+			if collapseDepth > 1 {
+				t.Fatalf("NGA BBSCODE 禁止嵌套 [collapse]:\n%s", text)
+			}
+			title := strings.TrimSuffix(strings.TrimPrefix(trim, "[collapse="), "]")
+			if len([]rune(title)) > ngaCollapseTitleMaxRunes {
+				t.Fatalf("NGA 折叠标题超过 50 字符限制 (%d): %q", len([]rune(title)), title)
+			}
+		} else if trim == "[/collapse]" {
+			collapseDepth--
+			if collapseDepth < 0 {
+				t.Fatalf("NGA [/collapse] 闭合失衡:\n%s", text)
+			}
+		}
+
+		// 3. 行内样式标签必须在单行内闭合，不可跨行残留导致作者看到报错红点
+		if strings.Count(line, "[b]") != strings.Count(line, "[/b]") {
+			t.Fatalf("NGA [b] 标签未在单行内闭合: %q", line)
+		}
+		if strings.Count(line, "[del]") != strings.Count(line, "[/del]") {
+			t.Fatalf("NGA [del] 标签未在单行内闭合: %q", line)
+		}
+		if strings.Count(line, "[color=") != strings.Count(line, "[/color]") {
+			t.Fatalf("NGA [color] 标签未在单行内闭合: %q", line)
+		}
+	}
+	if collapseDepth != 0 {
+		t.Fatalf("NGA [collapse] 未正确闭合, depth=%d", collapseDepth)
+	}
+}
+
+func TestDiffExportNGABBCodeLayoutAndCompliance(t *testing.T) {
+	gameSvc, backupSvc, _, _ := buildTestDiffFixture(t)
+	diffExp := NewDiffService(gameSvc, backupSvc)
+
+	// 1. 「全部」分类导出为 .txt：多分类自动按实体分折叠块，且严格符合 NGA 规范
+	allTxtPath := filepath.Join(t.TempDir(), "diff-nga.txt")
+	if err := diffExp.StartExport(DiffExportOptions{
+		Query: backup.VersionDiffQuery{
+			Region:     snapshot.RegionCN,
+			From:       "7.55",
+			To:         backup.LiveVersionID,
+			Filter:     "all",
+			EntityType: "all",
+		},
+		Kind:       DiffExportNGABBCode,
+		Lang:       i18n.LangZH,
+		OutputPath: allTxtPath,
+	}, nil); err != nil {
+		t.Fatalf("启动 NGA 排版导出失败: %v", err)
+	}
+	prog := waitForDiffExportDone(t, diffExp)
+	if !prog.IsCompleted || prog.SuccessCount != 5 {
+		t.Fatalf("NGA 排版导出异常: %+v", prog)
+	}
+	allRaw, err := os.ReadFile(allTxtPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	allText := string(allRaw)
+	assertValidNGABBCodeRules(t, allText)
+	for _, want := range []string{
+		"[align=center][size=150%][b]",
+		"[quote]",
+		"[list]",
+		"[*]",
+		"[collapse=物品（共 4 条）]",
+		"[collapse=音乐（共 1 条）]",
+		"[table]",
+		"[tr th]",
+		"[color=green][b]新增[/b][/color]",
+		"[color=orangered][b]变更[/b][/color]",
+		"辉光魔晶石",
+		"music/ex5/bgm_new.scd",
+	} {
+		if !strings.Contains(allText, want) {
+			t.Fatalf("全部 NGA 排版文本缺少预期片段 %q:\n%s", want, allText)
+		}
+	}
+
+	// 验证默认文件名后缀包含 -nga
+	base := DefaultDiffExportBaseName(&backup.VersionDiffResponse{
+		FromID:        "7.55",
+		ToID:          backup.LiveVersionID,
+		ToDisplayName: "7.58",
+	}, "item", "added", DiffExportNGABBCode)
+	if base != "xiv-diff-7.55-to-7.58-item-added-nga" {
+		t.Fatalf("NGA 默认文件名不符: got=%q", base)
+	}
+
+	// 2. 文本与多行/含原始 BBCode 字符转义测试：含 [/td] 与多行换行时不破坏表格结构且单行闭合
+	textBytes, err := BuildDiffReportBytes(backup.VersionDiffResponse{
+		FromDisplayName: "7.55",
+		ToDisplayName:   "7.58",
+		Items: []backup.DiffItemEntry{
+			{
+				ID:          10,
+				EntityType:  "text",
+				ChangeType:  "modified",
+				TextSheet:   "Addon",
+				TextSubRow:  -1,
+				TextColName: "Text",
+				TextBefore:  "旧内容含[/td][color=red]危险标签[/color]\n第二行旧内容",
+				TextAfter:   "新内容含[/table]标签\n第二行新内容",
+			},
+			{
+				ID:          11,
+				EntityType:  "text",
+				ChangeType:  "removed",
+				TextSheet:   "Addon",
+				TextSubRow:  -1,
+				TextColName: "Text",
+				TextBefore:  "将被移除的文案",
+			},
+		},
+	}, DiffExportOptions{
+		Query: backup.VersionDiffQuery{EntityType: "text"},
+		Kind:  DiffExportNGABBCode,
+		Lang:  i18n.LangZH,
+	})
+	if err != nil {
+		t.Fatalf("文本 NGA 排版导出失败: %v", err)
+	}
+	txtOut := string(textBytes)
+	assertValidNGABBCodeRules(t, txtOut)
+	if strings.Contains(txtOut, "含[/td]") || strings.Contains(txtOut, "含[/table]") {
+		t.Fatalf("文本中原始方括号标签未被安全转义:\n%s", txtOut)
+	}
+	if !strings.Contains(txtOut, "===文本（共 2 条）===") {
+		t.Fatalf("少于折叠阈值的单分类应使用 ===标题=== 直接展开:\n%s", txtOut)
+	}
+
+	// 3. 超过阈值（>30 条）单分类应自动收纳进 [collapse=...]，且包含多行字段变更时仍严格单行闭合
+	manyItems := make([]backup.DiffItemEntry, 0, 35)
+	for i := 1; i <= 35; i++ {
+		manyItems = append(manyItems, backup.DiffItemEntry{
+			ID:          i,
+			EntityType:  "achievement",
+			ChangeType:  "modified",
+			NameCn:      fmt.Sprintf("成就 %d", i),
+			AchKindName: "战斗",
+			Points:      10,
+			TitleNameCn: "开拓者",
+			Changes: []backup.ItemFieldChange{
+				{
+					Label:  "说明",
+					Before: "第一行旧说明\n第二行旧说明",
+					After:  "第一行新说明\n第二行新说明",
+				},
+			},
+		})
+	}
+	manyBytes, err := BuildDiffReportBytes(backup.VersionDiffResponse{
+		FromDisplayName: "7.55",
+		ToDisplayName:   "7.58",
+		Items:           manyItems,
+	}, DiffExportOptions{
+		Query: backup.VersionDiffQuery{EntityType: "achievement"},
+		Kind:  DiffExportNGABBCode,
+		Lang:  i18n.LangZH,
+	})
+	if err != nil {
+		t.Fatalf("大批量成就 NGA 排版导出失败: %v", err)
+	}
+	manyOut := string(manyBytes)
+	assertValidNGABBCodeRules(t, manyOut)
+	if !strings.Contains(manyOut, "[collapse=成就（共 35 条）]") {
+		t.Fatalf("超过 30 条时应自动折叠表格:\n%s", manyOut)
 	}
 }

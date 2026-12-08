@@ -6,6 +6,7 @@ import (
 
 	"github.com/InfSein/xiv-explorer/internal/config"
 	"github.com/InfSein/xiv-explorer/internal/gamedata"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -19,10 +20,10 @@ func (a *App) tripleTriadScopeFilters() []itemScopeDef {
 	}
 }
 
-func (a *App) renderTripleTriadView(c *ui.Context) {
-	kitResizer(c, "tt-split", &a.listW, itemListMinWidth, itemListMaxWidth, 8, a.t("shell.resize_tripletriad_list"),
-		func() { a.renderTripleTriadListPane(c) },
-		func() { a.renderTripleTriadDetailPane(c) },
+func (a *App) renderTripleTriadView() {
+	kitResizer("tt-split", &a.listW, itemListMinWidth, itemListMaxWidth, 8, a.t("shell.resize_tripletriad_list"),
+		func() { a.renderTripleTriadListPane() },
+		func() { a.renderTripleTriadDetailPane() },
 	)
 }
 
@@ -44,22 +45,27 @@ func (a *App) resetTripleTriadFilters() {
 	a.refreshTripleTriad()
 }
 
-func (a *App) renderTripleTriadListPane(c *ui.Context) {
-	t := themeOf(c)
-	kitPanel(c, a.panelRadius(c)).Fill().Children(func() {
-		ui.Column(c).FillWidth().Padding(10, 12, 10, 12).Gap(8).
-			BorderWidth(0, 0, hairline, 0).BorderColor(t.border).Children(func() {
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(6).Children(func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Baseline).Grow(1).Shrink(1).Children(func() {
-					ui.Text(c, a.t("tripletriad.title")).FontSize(t.text.base).FontWeight(600).TextColor(t.foreground).SingleLine()
-					numText(c, a.tf("common.items_count", "count", formatInt(a.ttRes.Total))).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
+func (a *App) renderTripleTriadListPane() {
+	t := themeOf()
+	kitPanel(a.panelRadius()).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12, 10, 12), s.Gap(8), s.BorderColor(t.border), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(6)).Children(func() {
+				ui.Row().Style(s.Gap(6), s.Align(s.Baseline), s.Grow(1), s.Shrink(1)).Children(func() {
+					ui.Text(a.t("tripletriad.title")).Style(s.FontSize(t.text.base), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true))
+					ui.Text(func() string {
+						_ = a.rx.searchRev.Get()
+						return a.tf("common.items_count", "count", formatInt(a.ttRes.Total))
+					}).Style(s.FontFeatures("tnum"), s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
 				})
-				ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-					if a.hasTripleTriadFilter() {
-						if kitButton(c, "tt-reset", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}) {
-							a.resetTripleTriadFilters()
+				ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+					ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+						if a.hasTripleTriadFilter() {
+							kitButton("tt-reset", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
+								a.resetTripleTriadFilters()
+								a.markDirty()
+							})
 						}
-					}
+					})
 					rarityOpts := []selectOption[int]{{value: 0, label: a.t("tripletriad.all_rarities")}}
 					for r := 1; r <= 5; r++ {
 						rarityOpts = append(rarityOpts, selectOption[int]{
@@ -67,26 +73,28 @@ func (a *App) renderTripleTriadListPane(c *ui.Context) {
 							label: a.tf("tripletriad.rarity_val", "stars", fmt.Sprintf("%d", r)),
 						})
 					}
-					if kitSelect(c, "tt-rarity-select", &a.ttQuery.Rarity, rarityOpts, 108, 160, true) {
+					kitSelect("tt-rarity-select", &a.ttQuery.Rarity, rarityOpts, 108, 160, true, func() {
 						a.ttQuery.Page = 1
 						a.refreshTripleTriad()
-					}
+						a.markDirty()
+					})
 				})
 			})
 
-			a.renderPageSearchInput(c, "tt-page-search", &a.ttQuery.Q, a.t("search.tripletriad_placeholder"), a.t("search.tripletriad_label"), func() {
+			a.renderPageSearchInput("tt-page-search", &a.ttQuery.Q, a.t("search.tripletriad_placeholder"), a.t("search.tripletriad_label"), func() {
 				a.ttQuery.Page = 1
 				a.refreshTripleTriad()
 			})
 
-			ui.Row(c).FillWidth().Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Wrap(true), s.Align(s.Center)).Children(func() {
 				for _, f := range a.tripleTriadScopeFilters() {
 					active := a.ttQuery.Filter == f.mode
-					if kitToggleChip(c, "tt-scope-"+f.mode, f.label, "", active, nil) {
+					kitToggleChip("tt-scope-"+f.mode, f.label, "", active, nil).OnClick(func() {
 						a.ttQuery.Filter = f.mode
 						a.ttQuery.Page = 1
 						a.refreshTripleTriad()
-					}
+						a.markDirty()
+					})
 				}
 				typeOpts := []selectOption[int]{
 					{value: -1, label: a.t("tripletriad.all_types")},
@@ -100,49 +108,56 @@ func (a *App) renderTripleTriadListPane(c *ui.Context) {
 						})
 					}
 				}
-				if kitSelect(c, "tt-type-select", &a.ttQuery.CardTypeID, typeOpts, 112, 180, true) {
+				kitSelect("tt-type-select", &a.ttQuery.CardTypeID, typeOpts, 112, 180, true, func() {
 					a.ttQuery.Page = 1
 					a.refreshTripleTriad()
-				}
-				if a.renderLatestFilterChip(c, "tt-scope-latest-new", a.latestTripleTriadCount(), a.ttQuery.NewOnly) {
+					a.markDirty()
+				})
+				a.renderLatestFilterChip("tt-scope-latest-new", a.latestTripleTriadCount(), a.ttQuery.NewOnly, func() {
 					a.ttQuery.NewOnly = !a.ttQuery.NewOnly
 					a.ttQuery.Page = 1
 					a.refreshTripleTriad()
-				}
+				})
 			})
 		})
 
-		if len(a.ttRes.Items) == 0 {
-			kitEmpty(c, icoTripleTriad, a.t("tripletriad.empty_title"), a.t("tripletriad.empty_desc"), func() {
-				if kitButton(c, "tt-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
-					a.resetTripleTriadFilters()
+		ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+			ui.Column().Style(s.Grow(1), s.Shrink(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+				if len(a.ttRes.Items) == 0 {
+					kitEmpty(icoTripleTriad, a.t("tripletriad.empty_title"), a.t("tripletriad.empty_desc"), func() {
+						kitButton("tt-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
+							a.resetTripleTriadFilters()
+							a.markDirty()
+						})
+					})
+				} else {
+					ui.ScrollView().Key("tt-list-scroll").TrackScroll(a.ttListScroll).Style(s.Grow(1), s.Shrink(1)).Children(func() {
+						ui.Column().Style(s.Width(s.Fill), s.Padding(6, 8), s.Gap(2)).Children(func() {
+							for _, card := range a.ttRes.Items {
+								isSel := card.ID == a.selectedTTCardID
+								fav := a.isFavorite(config.RecordKindTripleTriadCard, card.ID)
+								cid := card.ID
+								a.renderTripleTriadListRow(fmt.Sprintf("tt-row-%d", cid), card, isSel, fav, &a.scrollTTListToID).OnClick(func() {
+									a.selectTripleTriadCard(cid)
+									a.markDirty()
+								})
+							}
+						})
+					})
 				}
-			})
-		} else {
-			ui.Scroll(c.Key("tt-list-scroll")).TrackScroll(&a.ttListScroll).Grow(1).Shrink(1).Children(func() {
-				ui.Column(c).FillWidth().Padding(6, 8).Gap(2).Children(func() {
-					for _, card := range a.ttRes.Items {
-						isSel := card.ID == a.selectedTTCardID
-						fav := a.isFavorite(config.RecordKindTripleTriadCard, card.ID)
-						if a.renderTripleTriadListRow(c, fmt.Sprintf("tt-row-%d", card.ID), card, isSel, fav, &a.scrollTTListToID) {
-							a.selectTripleTriadCard(card.ID)
-						}
-					}
-				})
-			})
-		}
 
-		a.renderPaginationBar(
-			c,
-			"tt-pg",
-			a.ttRes.Page,
-			a.ttRes.TotalPages,
-			&a.ttPageStr,
-			func(next int) {
-				a.ttQuery.Page = next
-				a.refreshTripleTriad()
-			},
-		)
+				a.renderPaginationBar(
+					"tt-pg",
+					a.ttRes.Page,
+					a.ttRes.TotalPages,
+					&a.ttPageStr,
+					func(next int) {
+						a.ttQuery.Page = next
+						a.refreshTripleTriad()
+					},
+				)
+			})
+		})
 	})
 }
 
@@ -181,60 +196,52 @@ func formatTripleTriadSidesCompact(card gamedata.TripleTriadCardEntry) string {
 }
 
 // renderTripleTriadListRow 绘制单条幻卡列表行（供「幻卡」页面与「收藏」幻卡标签页复用）。
-func (a *App) renderTripleTriadListRow(c *ui.Context, key string, card gamedata.TripleTriadCardEntry, isSel, favorited bool, scrollToID *int) bool {
-	t := themeOf(c)
-	row := ui.ButtonBase(c.Key(key)).
-		FillWidth().Padding(8, 10).Gap(10).Radius(t.radius.lg).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
-	switch {
-	case isSel && row.Hovered():
-		row.Background(t.tint(2.25))
-	case isSel:
-		row.Background(t.tint(1.75))
-	case row.Hovered():
-		row.Background(t.tint(1))
-	}
+func (a *App) renderTripleTriadListRow(key string, card gamedata.TripleTriadCardEntry, isSel, favorited bool, scrollToID *int) ui.Element {
+	t := themeOf()
+	row := ui.ButtonBase().Key(key).
+		Style(s.Width(s.Fill), s.Padding(8, 10), s.Gap(10), s.Radius(t.radius.lg), s.Align(s.Center), s.Cursor(s.CursorPointer)).Style(colorTransition(motionFast))
+	row.Style(kitListRowStyle(isSel))
 	row.Children(func() {
 		if iconID := tripleTriadListIconID(card); iconID > 0 {
-			a.drawGameIcon(c, iconID, false, 32, t.radius.md)
+			a.drawGameIcon(iconID, false, 32, t.radius.md)
 		} else {
-			ui.Box(c).Size(32, 32).Radius(t.radius.md).Background(t.tint(1)).Border(hairline, t.border).Center().Shrink(0).Children(func() {
-				ui.Icon(c, icoTripleTriad).Size(15, 15).TextColor(t.muted)
+			ui.Box().Style(s.Width(32), s.Height(32), s.Radius(t.radius.md), s.Background(t.tint(1)), s.BorderWidth(hairline), s.BorderColor(t.border), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+				ui.Icon(icoTripleTriad).Style(s.Width(15), s.Height(15), s.TextColor(t.muted))
 			})
 		}
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(3).Children(func() {
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(6).Children(func() {
+		ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(6)).Children(func() {
 				fw := 500
 				if isSel {
 					fw = 600
 				}
-				ui.Text(c, card.NameCn).FontSize(t.text.sm).FontWeight(fw).TextColor(t.foreground).SingleLine().Grow(1).Shrink(1)
-				ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+				ui.Text(card.NameCn).Style(s.FontSize(t.text.sm), s.FontWeight(s.Weight(fw)), s.TextColor(t.foreground), s.SingleLine(true), s.Grow(1), s.Shrink(1))
+				ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 					if a.isNewTripleTriadCard(card.ID) {
-						a.drawLatestBadge(c)
+						a.drawLatestBadge()
 					}
 					if favorited {
-						ui.Icon(c, icoStarFill).Size(11, 11).TextColor(t.attention)
+						ui.Icon(icoStarFill).Style(s.Width(11), s.Height(11), s.TextColor(t.attention))
 					}
 					badge := card.CardNumberLabel
 					if badge == "" {
 						badge = fmt.Sprintf("#%d", card.ID)
 					}
-					numText(c, badge).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+					numText(badge).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true))
 				})
 			})
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Text(c, a.formatTripleTriadRowSubtitle(card)).FontSize(t.text.xs).TextColor(t.muted).SingleLine().Grow(1).Shrink(1)
-				numText(c, formatTripleTriadSidesCompact(card)).FontSize(t.text.micro).TextColor(t.muted).SingleLine().Shrink(0)
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(8)).Children(func() {
+				ui.Text(a.formatTripleTriadRowSubtitle(card)).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true), s.Grow(1), s.Shrink(1))
+				numText(formatTripleTriadSidesCompact(card)).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true), s.NoShrink(true))
 			})
 		})
 	})
-	a.attachTripleTriadContextMenu(c, row, card)
+	a.attachTripleTriadContextMenu(row, card)
 	if scrollToID != nil && card.ID == *scrollToID {
-		row.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollCenter})
+		row.ScrollIntoView(ui.ScrollIntoViewOptions{Align: s.Center})
 		*scrollToID = 0
 	}
-	return row.Clicked()
+	return row
 }
 
 type tripleTriadDetailPaneOpts struct {
@@ -248,11 +255,11 @@ type tripleTriadDetailPaneOpts struct {
 	onJumpAch      func(int, int)
 }
 
-func (a *App) renderTripleTriadDetailPane(c *ui.Context) {
-	a.renderTripleTriadDetailWithOpts(c, tripleTriadDetailPaneOpts{
+func (a *App) renderTripleTriadDetailPane() {
+	a.renderTripleTriadDetailWithOpts(tripleTriadDetailPaneOpts{
 		keyPrefix:   "wb-tt",
 		card:        a.selectedTTCard,
-		scroll:      &a.ttDetailScroll,
+		scroll:      a.ttDetailScroll,
 		onJumpItem:  a.inspectItemFromOtherTab,
 		onJumpQuest: a.inspectQuestFromOtherTab,
 		onJumpDuty:  a.inspectDutyFromOtherTab,
@@ -260,12 +267,12 @@ func (a *App) renderTripleTriadDetailPane(c *ui.Context) {
 	})
 }
 
-func (a *App) renderTripleTriadDetailWithOpts(c *ui.Context, opts tripleTriadDetailPaneOpts) {
-	t := themeOf(c)
-	kitPanel(c, a.panelRadius(c)).Grow(1).Shrink(1).FillHeight().Children(func() {
+func (a *App) renderTripleTriadDetailWithOpts(opts tripleTriadDetailPaneOpts) {
+	t := themeOf()
+	kitPanel(a.panelRadius()).Style(s.Grow(1), s.Shrink(1), s.Height(s.Fill)).Children(func() {
 		card := opts.card
 		if card == nil {
-			kitEmpty(c, icoTripleTriad, a.t("tripletriad.detail_empty_title"), a.t("tripletriad.detail_empty_desc"), nil)
+			kitEmpty(icoTripleTriad, a.t("tripletriad.detail_empty_title"), a.t("tripletriad.detail_empty_desc"), nil)
 			return
 		}
 
@@ -287,77 +294,85 @@ func (a *App) renderTripleTriadDetailWithOpts(c *ui.Context, opts tripleTriadDet
 		}
 		scroll := opts.scroll
 		if scroll == nil {
-			scroll = &a.ttDetailScroll
+			scroll = a.ttDetailScroll
 		}
 
 		// 顶部固定条
-		ui.Row(c).FillWidth().Height(42).Padding(0, 16).Gap(10).
-			BorderWidth(0, 0, hairline, 0).BorderColor(t.border).
-			Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(42), s.Padding(0, 16), s.Gap(10), s.BorderColor(t.border), s.Justify(s.SpaceBetween), s.Align(s.Center), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
+			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
 				headerTxt := a.tf("tripletriad.id_header", "id", fmt.Sprintf("%d", card.ID))
 				if card.CardNumberLabel != "" {
 					headerTxt = a.tf("tripletriad.id_header_no", "id", fmt.Sprintf("%d", card.ID), "no", card.CardNumberLabel)
 				}
-				numText(c, headerTxt).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
+				numText(headerTxt).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
 				if opts.showOpenInMain {
-					if kitIconButton(c, opts.keyPrefix+"-open-main", icoExternalLink, a.t("recent.open_in_tripletriad"), btnOpts{variant: btnGhost, size: btnSizeXs}) {
+					kitIconButton(opts.keyPrefix+"-open-main", icoExternalLink, a.t("recent.open_in_tripletriad"), btnOpts{variant: btnGhost, size: btnSizeXs}).OnClick(func() {
 						a.inspectTripleTriadFromOtherTab(card.ID)
-					}
+						a.markDirty()
+					})
 				}
 			})
 
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 				fav := a.isFavorite(config.RecordKindTripleTriadCard, card.ID)
-				if kitFavoriteToggleButton(c, opts.keyPrefix+"-fav-btn", a.t("favorites.add_btn"), a.t("favorites.added_btn"), fav) {
+				kitFavoriteToggleButton(opts.keyPrefix+"-fav-btn", a.t("favorites.add_btn"), a.t("favorites.added_btn"), fav).OnClick(func() {
 					a.toggleFavorite(config.RecordKindTripleTriadCard, card.ID)
-				}
+					a.markDirty()
+				})
 			})
 		})
 
-		ui.Scroll(c.Key(opts.keyPrefix + "-scroll")).TrackScroll(scroll).Grow(1).Shrink(1).FillWidth().Children(func() {
-			ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(20, 24, 32, 24).Children(func() {
-				ui.Column(c).FillWidth().MaxWidth(880).Gap(18).Children(func() {
-					a.renderTripleTriadHero(c, opts.keyPrefix, card)
-					a.renderTripleTriadLoreSection(c, card)
-					a.renderTripleTriadItemSection(c, opts.keyPrefix, card, onJumpItem)
-					a.renderTripleTriadAcquisitionSection(c, opts.keyPrefix, card, onJumpItem, onJumpQuest, onJumpDuty, onJumpAch)
-					a.renderTripleTriadOpponentsSection(c, opts.keyPrefix, card, onJumpQuest)
+		ui.ScrollView().Key(opts.keyPrefix+"-scroll").TrackScroll(scroll).Style(s.Grow(1), s.Shrink(1), s.Width(s.Fill)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(20, 24, 32, 24)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.MaxWidth(880), s.Gap(18)).Children(func() {
+					a.renderTripleTriadHero(opts.keyPrefix, card)
+					a.renderTripleTriadLoreSection(card)
+					a.renderTripleTriadItemSection(opts.keyPrefix, card, onJumpItem)
+					a.renderTripleTriadAcquisitionSection(opts.keyPrefix, card, onJumpItem, onJumpQuest, onJumpDuty, onJumpAch)
+					a.renderTripleTriadOpponentsSection(opts.keyPrefix, card, onJumpQuest)
 				})
 			})
 		})
 	})
 }
 
-func (a *App) renderTripleTriadHero(c *ui.Context, keyPrefix string, card *gamedata.TripleTriadCardEntry) {
-	t := themeOf(c)
-	ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Start).Children(func() {
+func (a *App) renderTripleTriadHero(keyPrefix string, card *gamedata.TripleTriadCardEntry) {
+	t := themeOf()
+	ui.Row().Style(s.Width(s.Fill), s.Gap(16), s.Align(s.Start)).Children(func() {
 		if card.PortraitIconID > 0 {
-			if bmp := a.bitmaps.GetIcon(a.service, a.win, card.PortraitIconID, false); bmp != nil {
-				ui.Box(c).Size(120, 152).Radius(t.radius.xl).Background(t.card).Border(hairline, t.border).Center().Shrink(0).Clip().Children(func() {
-					ui.Image(c, bmp).Fill().Fit(ui.Contain)
-				})
-			} else if card.IconID > 0 {
-				a.drawGameIcon(c, card.IconID, false, 52, t.radius.xl)
-			}
+			portraitSig := a.bitmaps.GetIconSignal(a.service, a.win, card.PortraitIconID, false)
+			ui.DynamicOn(func() *ui.Bitmap {
+				if portraitSig == nil {
+					return nil
+				}
+				return portraitSig.Get()
+			}, func(bmp *ui.Bitmap) {
+				if bmp != nil {
+					ui.Box().Style(s.Width(120), s.Height(152), s.Radius(t.radius.xl), s.Background(t.card), s.BorderWidth(hairline), s.BorderColor(t.border), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Overflow(s.Clip)).Children(func() {
+						ui.Image(bmp).Fit(ui.Contain).Style(s.Width(s.Fill), s.Height(s.Fill))
+					})
+				} else if card.IconID > 0 {
+					a.drawGameIcon(card.IconID, false, 52, t.radius.xl)
+				}
+			})
 		} else if card.IconID > 0 {
-			a.drawGameIcon(c, card.IconID, false, 52, t.radius.xl)
+			a.drawGameIcon(card.IconID, false, 52, t.radius.xl)
 		} else {
-			ui.Box(c).Size(52, 52).Radius(t.radius.xl).Background(t.card).Border(hairline, t.border).Center().Shrink(0).Children(func() {
-				ui.Icon(c, icoTripleTriad).Size(24, 24).TextColor(t.muted)
+			ui.Box().Style(s.Width(52), s.Height(52), s.Radius(t.radius.xl), s.Background(t.card), s.BorderWidth(hairline), s.BorderColor(t.border), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+				ui.Icon(icoTripleTriad).Style(s.Width(24), s.Height(24), s.TextColor(t.muted))
 			})
 		}
 
-		ui.Column(c).Gap(8).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-				a.renderDetailPrimaryNameWithCopy(c, keyPrefix, card.ID, card.NameCn)
+		ui.Column().Style(s.Gap(8), s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+				a.renderDetailPrimaryNameWithCopy(keyPrefix, card.ID, card.NameCn)
 				if a.isNewTripleTriadCard(card.ID) {
-					a.drawLatestBadge(c)
+					a.drawLatestBadge()
 				}
-				numTextf(c, "#%d", card.ID).FontSize(t.text.xs).TextColor(t.muted).Selectable()
+				numTextf("#%d", card.ID).Style(s.FontSize(t.text.xs), s.TextColor(t.muted)).Selectable()
 			})
 
-			a.renderDetailSecondaryNamesWithCopy(c, keyPrefix, card.ID, card.NameCn, card.NameJa, card.NameEn)
+			a.renderDetailSecondaryNamesWithCopy(keyPrefix, card.ID, card.NameCn, card.NameJa, card.NameEn)
 
 			// 纯文本元信息与稀缺标记，避免和下方属性条重复堆叠多枚胶囊
 			var metaParts []string
@@ -372,38 +387,38 @@ func (a *App) renderTripleTriadHero(c *ui.Context, keyPrefix string, card *gamed
 			} else {
 				metaParts = append(metaParts, a.t("tripletriad.unsellable"))
 			}
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
 				if len(metaParts) > 0 {
-					numText(c, strings.Join(metaParts, " · ")).FontSize(t.text.xs).TextColor(t.subdued).Selectable()
+					numText(strings.Join(metaParts, " · ")).Style(s.FontSize(t.text.xs), s.TextColor(t.subdued)).Selectable()
 				}
 				if card.UIPriority > 0 {
-					drawPill(c, a.t("tripletriad.badge_ex"), pillAccent)
+					drawPill(a.t("tripletriad.badge_ex"), pillAccent)
 				}
 			})
 
 			// 十字四向数值直接排布（上 / 左 右 / 下）
-			a.renderTripleTriadCompass(c, card)
+			a.renderTripleTriadCompass(card)
 		})
 	})
 }
 
-func (a *App) renderTripleTriadCompass(c *ui.Context, card *gamedata.TripleTriadCardEntry) {
-	t := themeOf(c)
+func (a *App) renderTripleTriadCompass(card *gamedata.TripleTriadCardEntry) {
+	t := themeOf()
 	renderNum := func(val int) {
 		valTxt := gamedata.FormatTripleTriadValue(val)
 		col := t.foreground
 		if val == 10 {
 			col = t.primary
 		}
-		ui.Box(c).Size(24, 22).Center().Children(func() {
-			numText(c, valTxt).FontSize(t.text.base).FontWeight(600).TextColor(col).SingleLine()
+		ui.Box().Style(s.Width(24), s.Height(22), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			numText(valTxt).Style(s.FontSize(t.text.base), s.FontWeight(600), s.TextColor(col), s.SingleLine(true))
 		})
 	}
 
-	ui.Row(c).Padding(4, 0, 0, 0).Children(func() {
-		kitBlock(c, ui.Column(c).Width(104).Padding(6, 10).Gap(2).AlignItems(ui.Center), toneCard).Children(func() {
+	ui.Row().Style(s.Padding(4, 0, 0, 0)).Children(func() {
+		kitBlock(ui.Column().Style(s.Width(104), s.Padding(6, 10), s.Gap(2), s.Align(s.Center)), toneCard).Children(func() {
 			renderNum(card.Top)
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
 				renderNum(card.Left)
 				renderNum(card.Right)
 			})
@@ -412,46 +427,48 @@ func (a *App) renderTripleTriadCompass(c *ui.Context, card *gamedata.TripleTriad
 	})
 }
 
-func (a *App) renderTripleTriadLoreSection(c *ui.Context, card *gamedata.TripleTriadCardEntry) {
+func (a *App) renderTripleTriadLoreSection(card *gamedata.TripleTriadCardEntry) {
 	if strings.TrimSpace(card.Description) == "" {
 		return
 	}
-	t := themeOf(c)
-	drawDetailSection(c, a.t("tripletriad.section_lore"), "", nil, func() {
-		kitBlock(c, ui.Column(c).FillWidth().Padding(12, 16), toneCard).Children(func() {
-			ui.Text(c, card.Description).FontSize(t.text.sm).LineHeight(lineProse).TextColor(t.subdued).Selectable()
+	t := themeOf()
+	drawDetailSection(a.t("tripletriad.section_lore"), "", nil, func() {
+		kitBlock(ui.Column().Style(s.Width(s.Fill), s.Padding(12, 16)), toneCard).Children(func() {
+			ui.Text(card.Description).Style(s.FontSize(t.text.sm), s.LineHeight(lineProse), s.TextColor(t.subdued)).Selectable()
 		})
 	})
 }
 
-func (a *App) renderTripleTriadItemSection(c *ui.Context, keyPrefix string, card *gamedata.TripleTriadCardEntry, onJumpItem func(int)) {
+func (a *App) renderTripleTriadItemSection(keyPrefix string, card *gamedata.TripleTriadCardEntry, onJumpItem func(int)) {
 	if card.ItemID <= 0 || card.ItemName == "" {
 		return
 	}
-	t := themeOf(c)
-	drawDetailSection(c, a.t("tripletriad.section_item"), "", nil, func() {
-		btn := kitLinkSurface(c, ui.ButtonBase(c.Key(fmt.Sprintf("%s-item-%d", keyPrefix, card.ItemID))).
-			Label(card.ItemName).FillWidth().Padding(8, 12).Radius(t.radius.md).
-			Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(10))
+	t := themeOf()
+	drawDetailSection(a.t("tripletriad.section_item"), "", nil, func() {
+		btn := kitLinkSurface(ui.ButtonBase().Key(fmt.Sprintf("%s-item-%d", keyPrefix, card.ItemID)).
+			Label(card.ItemName).Style(s.Width(s.Fill), s.Padding(8, 12), s.Radius(t.radius.md), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(10)))
 		btn.Children(func() {
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-				a.drawGameIcon(c, card.ItemIconID, false, 28, t.radius.md)
-				ui.Text(c, card.ItemName).FontSize(t.text.sm).FontWeight(500).TextColor(t.foreground).SingleLine().Shrink(1)
-				numTextf(c, "#%d", card.ItemID).FontSize(t.text.micro).TextColor(t.muted).SingleLine().Shrink(0)
+			ui.Row().Style(s.Gap(10), s.Align(s.Center), s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
+				a.drawGameIcon(card.ItemIconID, false, 28, t.radius.md)
+				ui.Text(card.ItemName).Style(s.FontSize(t.text.sm), s.FontWeight(500), s.TextColor(t.foreground), s.SingleLine(true), s.Shrink(1))
+				numTextf("#%d", card.ItemID).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true), s.NoShrink(true))
 			})
-			ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-				ui.Text(c, a.t("tripletriad.open_item")).FontSize(t.text.xs).TextColor(t.primary).SingleLine()
-				ui.Icon(c, icoArrowRight).Size(12, 12).TextColor(t.primary)
+			ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+				ui.Text(a.t("tripletriad.open_item")).Style(s.FontSize(t.text.xs), s.TextColor(t.primary), s.SingleLine(true))
+				ui.Icon(icoArrowRight).Style(s.Width(12), s.Height(12), s.TextColor(t.primary))
 			})
 		})
-		if btn.Clicked() && onJumpItem != nil {
-			onJumpItem(card.ItemID)
-		}
+		btn.OnClick(func() {
+			if onJumpItem != nil {
+				onJumpItem(card.ItemID)
+				a.markDirty()
+			}
+		})
 	})
 }
 
 func (a *App) renderTripleTriadAcquisitionSection(
-	c *ui.Context,
+
 	keyPrefix string,
 	card *gamedata.TripleTriadCardEntry,
 	onJumpItem, onJumpQuest, onJumpDuty func(int),
@@ -460,45 +477,44 @@ func (a *App) renderTripleTriadAcquisitionSection(
 	if card.AcquisitionLabel == "" && card.AcquisitionTargetName == "" && card.UnlockQuestID <= 0 {
 		return
 	}
-	t := themeOf(c)
-	drawDetailSection(c, a.t("tripletriad.section_acquisition"), "", nil, func() {
-		ui.Column(c).FillWidth().Gap(8).Children(func() {
+	t := themeOf()
+	drawDetailSection(a.t("tripletriad.section_acquisition"), "", nil, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 			if card.AcquisitionLabel != "" || card.AcquisitionTargetName != "" {
 				canJump := (card.AcquisitionTargetKind == "duty" && card.AcquisitionTargetID > 0 && onJumpDuty != nil) ||
 					(card.AcquisitionTargetKind == "item" && card.AcquisitionTargetID > 0 && onJumpItem != nil) ||
 					(card.AcquisitionTargetKind == "achievement" && card.AcquisitionTargetID > 0 && onJumpAch != nil)
 
 				renderContent := func() {
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+					ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
 						if card.AcquisitionIconID > 0 {
-							a.drawGameIcon(c, card.AcquisitionIconID, false, 24, t.radius.sm)
+							a.drawGameIcon(card.AcquisitionIconID, false, 24, t.radius.sm)
 						}
 						if card.AcquisitionLabel != "" {
-							drawPill(c, card.AcquisitionLabel, pillNeutral)
+							drawPill(card.AcquisitionLabel, pillNeutral)
 						}
 						if card.AcquisitionTargetName != "" {
-							ui.Text(c, card.AcquisitionTargetName).FontSize(t.text.xs).FontWeight(500).TextColor(t.foreground).SingleLine().Shrink(1)
+							ui.Text(card.AcquisitionTargetName).Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(t.foreground), s.SingleLine(true), s.Shrink(1))
 						}
 						if card.AcquisitionLocation != nil && card.AcquisitionLocation.ZoneName != "" {
 							locTxt := card.AcquisitionLocation.ZoneName
 							if card.AcquisitionLocation.CoordX > 0 || card.AcquisitionLocation.CoordY > 0 {
 								locTxt += fmt.Sprintf(" (%.1f, %.1f)", card.AcquisitionLocation.CoordX, card.AcquisitionLocation.CoordY)
 							}
-							numText(c, locTxt).FontSize(t.text.micro).TextColor(t.muted).SingleLine().Shrink(1)
+							numText(locTxt).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true), s.Shrink(1))
 						}
 					})
 				}
 
 				if canJump {
-					btn := kitLinkSurface(c, ui.ButtonBase(c.Key(fmt.Sprintf("%s-acq-%d", keyPrefix, card.ID))).
+					btn := kitLinkSurface(ui.ButtonBase().Key(fmt.Sprintf("%s-acq-%d", keyPrefix, card.ID)).
 						Label(nonEmptyStr(card.AcquisitionTargetName, card.AcquisitionLabel)).
-						FillWidth().Padding(8, 12).Radius(t.radius.md).
-						Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8))
+						Style(s.Width(s.Fill), s.Padding(8, 12), s.Radius(t.radius.md), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(8)))
 					btn.Children(func() {
 						renderContent()
-						ui.Icon(c, icoArrowRight).Size(12, 12).Shrink(0).TextColor(t.primary)
+						ui.Icon(icoArrowRight).Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(t.primary))
 					})
-					if btn.Clicked() {
+					btn.OnClick(func() {
 						switch card.AcquisitionTargetKind {
 						case "duty":
 							onJumpDuty(card.AcquisitionTargetID)
@@ -507,12 +523,12 @@ func (a *App) renderTripleTriadAcquisitionSection(
 						case "achievement":
 							onJumpAch(card.AcquisitionTargetID, 0)
 						}
-					}
+					})
 				} else {
-					kitBlock(c, ui.Row(c).FillWidth().Padding(8, 12).Gap(8).Justify(ui.SpaceBetween).AlignItems(ui.Center), toneCard).Children(func() {
+					kitBlock(ui.Row().Style(s.Width(s.Fill), s.Padding(8, 12), s.Gap(8), s.Justify(s.SpaceBetween), s.Align(s.Center)), toneCard).Children(func() {
 						renderContent()
 						if card.AcquisitionLocation != nil && card.AcquisitionLocation.MapPath != "" {
-							if kitButton(c, fmt.Sprintf("%s-acq-map-%d", keyPrefix, card.ID), a.t("tripletriad.view_map"), btnOpts{variant: btnOutline, size: btnSizeXs, icon: icoMapPin}) {
+							kitButton(fmt.Sprintf("%s-acq-map-%d", keyPrefix, card.ID), a.t("tripletriad.view_map"), btnOpts{variant: btnOutline, size: btnSizeXs, icon: icoMapPin}).OnClick(func() {
 								a.openMap(MapMarkerData{
 									Title:      nonEmptyStr(card.AcquisitionTargetName, card.NameCn),
 									Subtitle:   card.AcquisitionLabel,
@@ -525,59 +541,62 @@ func (a *App) renderTripleTriadAcquisitionSection(
 									NormX:      card.AcquisitionLocation.NormX,
 									NormY:      card.AcquisitionLocation.NormY,
 								})
-							}
+								a.markDirty()
+							})
 						}
 					})
 				}
 			}
 
 			if card.UnlockQuestID > 0 && card.UnlockQuestName != "" {
-				btn := kitLinkSurface(c, ui.ButtonBase(c.Key(fmt.Sprintf("%s-uq-%d", keyPrefix, card.UnlockQuestID))).
-					Label(card.UnlockQuestName).FillWidth().Padding(6, 10).Radius(t.radius.md).
-					Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8))
+				btn := kitLinkSurface(ui.ButtonBase().Key(fmt.Sprintf("%s-uq-%d", keyPrefix, card.UnlockQuestID)).
+					Label(card.UnlockQuestName).Style(s.Width(s.Fill), s.Padding(6, 10), s.Radius(t.radius.md), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(8)))
 				btn.Children(func() {
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+					ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
 						if card.UnlockQuestIconID > 0 {
-							a.drawGameIcon(c, card.UnlockQuestIconID, false, 20, t.radius.sm)
+							a.drawGameIcon(card.UnlockQuestIconID, false, 20, t.radius.sm)
 						}
-						drawPill(c, a.t("tripletriad.unlock_quest"), pillOutline)
-						ui.Text(c, card.UnlockQuestName).FontSize(t.text.xs).FontWeight(500).TextColor(t.foreground).SingleLine().Shrink(1)
-						numTextf(c, "#%d", card.UnlockQuestID).FontSize(t.text.micro).TextColor(t.muted).SingleLine().Shrink(0)
+						drawPill(a.t("tripletriad.unlock_quest"), pillOutline)
+						ui.Text(card.UnlockQuestName).Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(t.foreground), s.SingleLine(true), s.Shrink(1))
+						numTextf("#%d", card.UnlockQuestID).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true), s.NoShrink(true))
 					})
-					ui.Icon(c, icoArrowRight).Size(12, 12).Shrink(0).TextColor(t.primary)
+					ui.Icon(icoArrowRight).Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(t.primary))
 				})
-				if btn.Clicked() && onJumpQuest != nil {
-					onJumpQuest(card.UnlockQuestID)
-				}
+				btn.OnClick(func() {
+					if onJumpQuest != nil {
+						onJumpQuest(card.UnlockQuestID)
+						a.markDirty()
+					}
+				})
 			}
 		})
 	})
 }
 
-func (a *App) renderTripleTriadOpponentsSection(c *ui.Context, keyPrefix string, card *gamedata.TripleTriadCardEntry, onJumpQuest func(int)) {
+func (a *App) renderTripleTriadOpponentsSection(keyPrefix string, card *gamedata.TripleTriadCardEntry, onJumpQuest func(int)) {
 	if len(card.Opponents) == 0 {
 		return
 	}
-	t := themeOf(c)
-	drawDetailSection(c, a.t("tripletriad.section_opponents"), formatInt(len(card.Opponents)), nil, func() {
-		ui.Column(c).FillWidth().Gap(8).Children(func() {
+	t := themeOf()
+	drawDetailSection(a.t("tripletriad.section_opponents"), formatInt(len(card.Opponents)), nil, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 			for idx, opp := range card.Opponents {
-				kitBlock(c, ui.Column(c).FillWidth().Padding(10, 14).Gap(6), toneCard).Children(func() {
-					ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Children(func() {
-						ui.Row(c).Gap(6).AlignItems(ui.Baseline).Grow(1).Shrink(1).MinWidth(0).Wrap().Children(func() {
-							ui.Text(c, opp.NpcName).FontSize(t.text.sm).FontWeight(600).TextColor(t.foreground).Selectable()
+				kitBlock(ui.Column().Style(s.Width(s.Fill), s.Padding(10, 14), s.Gap(6)), toneCard).Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(8)).Children(func() {
+						ui.Row().Style(s.Gap(6), s.Align(s.Baseline), s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Wrap(true)).Children(func() {
+							ui.Text(opp.NpcName).Style(s.FontSize(t.text.sm), s.FontWeight(600), s.TextColor(t.foreground)).Selectable()
 							if opp.NpcTitle != "" {
-								ui.Text(c, opp.NpcTitle).FontSize(t.text.xs).TextColor(t.muted)
+								ui.Text(opp.NpcTitle).Style(s.FontSize(t.text.xs), s.TextColor(t.muted))
 							}
 							if opp.Fee > 0 {
-								drawPill(c, a.tf("tripletriad.opp_fee", "fee", formatInt(opp.Fee)), pillNeutral)
+								drawPill(a.tf("tripletriad.opp_fee", "fee", formatInt(opp.Fee)), pillNeutral)
 							}
 							if opp.StartTime > 0 || opp.EndTime > 0 {
-								drawPill(c, a.tf("tripletriad.opp_time", "start", fmt.Sprintf("%02d", opp.StartTime), "end", fmt.Sprintf("%02d", opp.EndTime)), pillWarning)
+								drawPill(a.tf("tripletriad.opp_time", "start", fmt.Sprintf("%02d", opp.StartTime), "end", fmt.Sprintf("%02d", opp.EndTime)), pillWarning)
 							}
 						})
 						if opp.Location != nil && opp.Location.MapPath != "" {
-							if kitButton(c, fmt.Sprintf("%s-opp-map-%d-%d", keyPrefix, opp.NpcID, idx), a.t("tripletriad.view_map"), btnOpts{variant: btnOutline, size: btnSizeXs, icon: icoMapPin}) {
+							kitButton(fmt.Sprintf("%s-opp-map-%d-%d", keyPrefix, opp.NpcID, idx), a.t("tripletriad.view_map"), btnOpts{variant: btnOutline, size: btnSizeXs, icon: icoMapPin}).OnClick(func() {
 								a.openMap(MapMarkerData{
 									Title:      opp.NpcName,
 									Subtitle:   opp.NpcTitle,
@@ -590,7 +609,8 @@ func (a *App) renderTripleTriadOpponentsSection(c *ui.Context, keyPrefix string,
 									NormX:      opp.Location.NormX,
 									NormY:      opp.Location.NormY,
 								})
-							}
+								a.markDirty()
+							})
 						}
 					})
 
@@ -599,34 +619,36 @@ func (a *App) renderTripleTriadOpponentsSection(c *ui.Context, keyPrefix string,
 						if opp.Location.CoordX > 0 || opp.Location.CoordY > 0 {
 							locTxt += fmt.Sprintf(" (X: %.1f, Y: %.1f)", opp.Location.CoordX, opp.Location.CoordY)
 						}
-						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-							ui.Icon(c, icoMapPin).Size(iconXs, iconXs).Shrink(0).TextColor(t.muted)
-							numText(c, locTxt).FontSize(t.text.xs).TextColor(t.subdued).SingleLine()
+						ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+							ui.Icon(icoMapPin).Style(s.Width(iconXs), s.Height(iconXs), s.NoShrink(true), s.TextColor(t.muted))
+							numText(locTxt).Style(s.FontSize(t.text.xs), s.TextColor(t.subdued), s.SingleLine(true))
 						})
 					}
 
 					if len(opp.Rules) > 0 || opp.UsesRegionalRules {
-						ui.Row(c).FillWidth().Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+						ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Wrap(true), s.Align(s.Center)).Children(func() {
 							for _, rule := range opp.Rules {
-								drawPill(c, rule, pillOutline)
+								drawPill(rule, pillOutline)
 							}
 							if opp.UsesRegionalRules {
-								drawPill(c, a.t("tripletriad.opp_regional"), pillAccent)
+								drawPill(a.t("tripletriad.opp_regional"), pillAccent)
 							}
 						})
 					}
 
 					if opp.PreviousQuestID > 0 && opp.PreviousQuestName != "" {
-						qBtn := ui.ButtonBase(c.Key(fmt.Sprintf("%s-opp-q-%d-%d", keyPrefix, opp.NpcID, idx))).
-							Label(opp.PreviousQuestName).Padding(2, 0).Gap(4).AlignItems(ui.Center).
-							Cursor(ui.CursorPointer)
+						qBtn := ui.ButtonBase().Key(fmt.Sprintf("%s-opp-q-%d-%d", keyPrefix, opp.NpcID, idx)).
+							Label(opp.PreviousQuestName).Style(s.Padding(2, 0), s.Gap(4), s.Align(s.Center), s.Cursor(s.CursorPointer))
 						qBtn.Children(func() {
-							ui.Text(c, a.tf("tripletriad.opp_prereq", "name", opp.PreviousQuestName)).FontSize(t.text.xs).TextColor(t.primary)
-							ui.Icon(c, icoArrowRight).Size(11, 11).TextColor(t.primary)
+							ui.Text(a.tf("tripletriad.opp_prereq", "name", opp.PreviousQuestName)).Style(s.FontSize(t.text.xs), s.TextColor(t.primary))
+							ui.Icon(icoArrowRight).Style(s.Width(11), s.Height(11), s.TextColor(t.primary))
 						})
-						if qBtn.Clicked() && onJumpQuest != nil {
-							onJumpQuest(opp.PreviousQuestID)
-						}
+						qBtn.OnClick(func() {
+							if onJumpQuest != nil {
+								onJumpQuest(opp.PreviousQuestID)
+								a.markDirty()
+							}
+						})
 					}
 				})
 			}

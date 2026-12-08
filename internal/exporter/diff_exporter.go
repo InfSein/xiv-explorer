@@ -30,11 +30,13 @@ import (
 type DiffExportKind string
 
 const (
-	DiffExportIcons    DiffExportKind = "icons"
-	DiffExportAudio    DiffExportKind = "audio"
-	DiffExportCSV      DiffExportKind = "csv"
-	DiffExportJSON     DiffExportKind = "json"
-	DiffExportMarkdown DiffExportKind = "markdown"
+	DiffExportIcons     DiffExportKind = "icons"
+	DiffExportAudio     DiffExportKind = "audio"
+	DiffExportXLSX      DiffExportKind = "xlsx"
+	DiffExportCSV       DiffExportKind = "csv"
+	DiffExportJSON      DiffExportKind = "json"
+	DiffExportMarkdown  DiffExportKind = "markdown"
+	DiffExportNGABBCode DiffExportKind = "nga_bbcode"
 )
 
 // DiffIconNaming 控制版本对比批量导出图标时的文件命名规则。
@@ -100,7 +102,7 @@ type diffAudioTask struct {
 	audioFormat DiffAudioFormat
 }
 
-// DiffService 负责将「版本对比」筛选出的全量差异导出为图标 PNG、音乐音频或 CSV/JSON/Markdown 清单。
+// DiffService 负责将「版本对比」筛选出的全量差异导出为图标 PNG、音乐音频或 XLSX/CSV/JSON/Markdown/NGA BBSCODE 清单。
 type DiffService struct {
 	gameSvc   *gamedata.Service
 	backupSvc *backup.Service
@@ -152,7 +154,7 @@ func DefaultDiffExportKind(entityType string) DiffExportKind {
 	case "bgm":
 		return DiffExportAudio
 	default:
-		return DiffExportCSV
+		return DiffExportXLSX
 	}
 }
 
@@ -213,6 +215,8 @@ func DefaultDiffExportBaseName(res *backup.VersionDiffResponse, entityType, filt
 		}
 	case DiffExportAudio:
 		parts = append(parts, "audio")
+	case DiffExportNGABBCode:
+		parts = append(parts, "nga")
 	}
 	return strings.Join(parts, "-")
 }
@@ -343,7 +347,7 @@ func ensureUniqueFileName(name string, used map[string]int) string {
 	}
 }
 
-// StartExport 在后台启动版本对比导出任务（图标批量 PNG、音乐批量 OGG/SCD 或 CSV/JSON/Markdown 清单）。
+// StartExport 在后台启动版本对比导出任务（图标批量 PNG、音乐批量 OGG/SCD 或 XLSX/CSV/JSON/Markdown/NGA BBSCODE 清单）。
 func (s *DiffService) StartExport(opts DiffExportOptions, onUpdate func(DiffExportProgress)) error {
 	if s == nil || s.backupSvc == nil {
 		return errors.New("版本对比服务尚未就绪")
@@ -415,7 +419,7 @@ func (s *DiffService) runExport(ctx context.Context, opts DiffExportOptions, onU
 		s.runIconBatchExport(ctx, res, opts, onUpdate)
 	case DiffExportAudio:
 		s.runAudioBatchExport(ctx, res, opts, onUpdate)
-	case DiffExportCSV, DiffExportJSON, DiffExportMarkdown:
+	case DiffExportXLSX, DiffExportCSV, DiffExportJSON, DiffExportMarkdown, DiffExportNGABBCode:
 		s.runReportExport(ctx, res, opts, onUpdate)
 	default:
 		s.failProgress(fmt.Errorf("不支持的导出类型: %s", opts.Kind), onUpdate)
@@ -873,19 +877,23 @@ func (s *DiffService) runReportExport(
 	s.completeProgress(len(res.Items), len(res.Items), 0, 0, onUpdate)
 }
 
-// BuildDiffReportBytes 将完整版本对比结果序列化为 CSV、JSON 或 Markdown 文档字节。
+// BuildDiffReportBytes 将完整版本对比结果序列化为 XLSX、CSV、JSON、Markdown 或 NGA BBSCODE 文档字节。
 func BuildDiffReportBytes(res backup.VersionDiffResponse, opts DiffExportOptions) ([]byte, error) {
 	lang := opts.Lang
 	if lang == "" {
 		lang = i18n.LangZH
 	}
 	switch opts.Kind {
+	case DiffExportXLSX:
+		return buildDiffXLSX(res, opts.Query, lang)
 	case DiffExportCSV:
 		return buildDiffCSV(res, opts.Query, lang)
 	case DiffExportJSON:
 		return buildDiffJSON(res, opts.Query)
 	case DiffExportMarkdown:
 		return buildDiffMarkdown(res, opts.Query, lang)
+	case DiffExportNGABBCode:
+		return buildDiffNGABBCode(res, opts.Query, lang)
 	default:
 		return nil, fmt.Errorf("不支持的清单导出格式: %s", opts.Kind)
 	}

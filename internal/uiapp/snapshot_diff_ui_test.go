@@ -234,6 +234,7 @@ func TestDiffOnlineSnapshotManagerFlow(t *testing.T) {
 
 	// 切到「已下载」仅显示 7.55（2026.09.10.0000.0000）；切到「未下载」仅显示 7.58（2026.11.03.0000.0000），且弹窗高度恒定
 	app.snapMgrFilter = "downloaded"
+	app.SyncUI()
 	tt.Frame()
 	if !tt.HasText("2026.09.10.0000.0000") || tt.HasText("2026.11.03.0000.0000") {
 		t.Fatalf("「已下载」栏目筛选异常: %v", tt.Texts())
@@ -244,6 +245,7 @@ func TestDiffOnlineSnapshotManagerFlow(t *testing.T) {
 			baseTitleY, baseModalSpan, dlTitleY, dlSpan)
 	}
 	app.snapMgrFilter = "not_downloaded"
+	app.SyncUI()
 	tt.Frame()
 	if tt.HasText("2026.09.10.0000.0000") || !tt.HasText("2026.11.03.0000.0000") {
 		t.Fatalf("「未下载」栏目筛选异常: %v", tt.Texts())
@@ -257,6 +259,7 @@ func TestDiffOnlineSnapshotManagerFlow(t *testing.T) {
 
 	app.snapMgrOpen = false
 	app.switchDiffRegion(snapshot.RegionGlobal)
+	app.SyncUI()
 	tt.Frame()
 	if app.diffRegion != snapshot.RegionGlobal || app.diffFromVer != "7.55" || app.diffToVer != backup.LiveVersionID {
 		t.Fatalf("切换国际服对比后状态异常: region=%q from=%q to=%q", app.diffRegion, app.diffFromVer, app.diffToVer)
@@ -264,8 +267,10 @@ func TestDiffOnlineSnapshotManagerFlow(t *testing.T) {
 
 	app.snapMgrOpen = true
 	app.deleteLocalSnapshot("7.55", "7.55")
+	app.SyncUI()
 	tt.Frame()
 	app.snapMgrFilter = "downloaded"
+	app.SyncUI()
 	tt.Frame()
 	if !tt.HasText("暂无已下载的版本快照") {
 		t.Fatalf("删除本地快照后「已下载」栏目应恢复为空: %v", tt.Texts())

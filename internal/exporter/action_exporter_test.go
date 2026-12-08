@@ -756,7 +756,7 @@ func TestActionExporterRealClientIfConfigured(t *testing.T) {
 				t.Fatalf("职业 #%d 第 %d 张切片超过 4MB: %d", jobID, sl.Index, len(sl.PNG))
 			}
 		}
-		compactRes, cErr := actSvc.renderActionCompactImageWithProgress(context.Background(), doc, iconMap, nil)
+		compactRes, cErr := actSvc.renderActionCompactImageWithProgress(context.Background(), doc, iconMap, nil, nil)
 		if cErr != nil {
 			t.Fatalf("职业 #%d 精简图标图渲染失败: %v", jobID, cErr)
 		}

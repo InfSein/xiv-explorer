@@ -12,6 +12,7 @@ import (
 	"github.com/InfSein/xiv-explorer/internal/render3d"
 	"github.com/InfSein/xiv-explorer/internal/sqpack"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -57,6 +58,7 @@ type modelViewerState struct {
 	modalW           int
 	modalH           int
 	win              *mygo.Window
+	viewRevSig       *ui.Signal[uint64]
 	dragging         bool
 	dragBtn          int
 	lastPtrX         float32
@@ -101,7 +103,15 @@ func newModelViewerState(preset *config.CharacterPresetConfig) *modelViewerState
 		renderH:    688,
 		modalW:     1344,
 		modalH:     1040,
+		viewRevSig: ui.NewSignal[uint64](0),
 	}
+}
+
+func (mv *modelViewerState) bumpViewRev() {
+	if mv == nil || mv.viewRevSig == nil {
+		return
+	}
+	mv.viewRevSig.Update(func(v uint64) uint64 { return v + 1 })
 }
 
 func (mv *modelViewerState) resetReader(reader *sqpack.GameReader) bool {
@@ -248,21 +258,26 @@ func (mv *modelViewerState) renderOneFrame() {
 
 	win.Update(func() {
 		mv.mu.Lock()
-		defer mv.mu.Unlock()
+		var prev, next *ui.Bitmap
 		if forModal {
-			mv.modalBmp = updateOrCreateBitmap(mv.modalBmp, img)
+			prev = mv.modalBmp
+			next = updateOrCreateBitmap(prev, img)
+			mv.modalBmp = next
 		} else {
-			mv.bmp = updateOrCreateBitmap(mv.bmp, img)
+			prev = mv.bmp
+			next = updateOrCreateBitmap(prev, img)
+			mv.bmp = next
+		}
+		mv.mu.Unlock()
+		// 首帧建图或位图句柄变化时仅刷新画布内部，常规帧由 Bitmap.Update 原地重绘，避免整页重建打断拖拽
+		if next != prev {
+			mv.bumpViewRev()
 		}
 	})
 }
 
 func updateOrCreateBitmap(existing *ui.Bitmap, img *image.RGBA) *ui.Bitmap {
 	if existing == nil {
-		return ui.NewBitmap(img)
-	}
-	ew, eh := existing.Size()
-	if ew != img.Bounds().Dx() || eh != img.Bounds().Dy() {
 		return ui.NewBitmap(img)
 	}
 	existing.Update(img)
@@ -411,6 +426,7 @@ func (mv *modelViewerState) reloadScene(resetCam bool) {
 				mv.scene = nil
 				mv.loadErr = err.Error()
 				mv.mu.Unlock()
+				mv.bumpViewRev()
 				return
 			}
 			mv.scene = sc
@@ -419,6 +435,7 @@ func (mv *modelViewerState) reloadScene(resetCam bool) {
 				mv.cam.FitScene(sc)
 			}
 			mv.mu.Unlock()
+			mv.bumpViewRev()
 			mv.requestRender()
 		})
 	}()
@@ -467,6 +484,7 @@ func (a *App) applyCharacterDatFile(path string) error {
 		a.modelViewer.datNotice = a.tf("model3d.import_dat_fail", "err", err.Error())
 		a.modelViewer.datNoticeErr = true
 		a.modelViewer.mu.Unlock()
+		a.markDirty()
 		return err
 	}
 
@@ -482,6 +500,7 @@ func (a *App) applyCharacterDatFile(path string) error {
 
 	a.persistCharacterConfig()
 	a.modelViewer.reloadScene(false)
+	a.markDirty()
 	return nil
 }
 
@@ -508,7 +527,7 @@ func (a *App) importCharacterDatAsync() {
 			return
 		}
 		picked := paths[0]
-		win.Update(func() {
+		a.dispatchUI(func() {
 			_ = a.applyCharacterDatFile(picked)
 		})
 	}()
@@ -553,7 +572,7 @@ func (mv *modelViewerState) availableHairs(raceCode uint16) []int {
 }
 
 // renderModelPreviewSection 在物品、坐骑或宠物详情页内嵌渲染 3D 模型预览区块。
-func (a *App) renderModelPreviewSection(c *ui.Context, keyPrefix, targetKey, title string, spec *gamedata.ModelPreviewSpec) {
+func (a *App) renderModelPreviewSection(keyPrefix, targetKey, title string, spec *gamedata.ModelPreviewSpec) {
 	if spec == nil || spec.Kind == gamedata.ModelKindNone || a.service == nil || a.modelViewer == nil {
 		return
 	}
@@ -561,7 +580,7 @@ func (a *App) renderModelPreviewSection(c *ui.Context, keyPrefix, targetKey, tit
 	if reader == nil && a.win != nil {
 		return
 	}
-	t := themeOf(c)
+	t := themeOf()
 	mv := a.modelViewer
 	mv.selectTarget(targetKey, title, spec, reader, a.win, t.dark)
 
@@ -573,24 +592,25 @@ func (a *App) renderModelPreviewSection(c *ui.Context, keyPrefix, targetKey, tit
 
 	// 标题行右侧快捷操作栏
 	rightControls := func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+		ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
 			if spec.CanTryOn {
 				selIdx := 0
 				if tryOn {
 					selIdx = 1
 				}
-				if nextIdx, chg := kitSegmentedTabs(c, keyPrefix+"-mode", selIdx, []string{
+				kitSegmentedTabs(keyPrefix+"-mode", selIdx, []string{
 					a.t("model3d.mode_item"),
 					a.t("model3d.mode_tryon"),
-				}); chg {
+				}, func(nextIdx int) {
 					mv.mu.Lock()
 					mv.tryOn = nextIdx == 1
 					mv.mu.Unlock()
 					mv.reloadScene(true)
-				}
+					a.markDirty()
+				})
 
 				// 点击「配置角色」直接复用放大预览弹窗并自动切入试穿模式
-				if kitButton(c, keyPrefix+"-char-cfg-btn", a.t("model3d.config_character"), btnOpts{variant: btnOutline, size: btnSizeSm, icon: icoUser}) {
+				kitButton(keyPrefix+"-char-cfg-btn", a.t("model3d.config_character"), btnOpts{variant: btnOutline, size: btnSizeSm, icon: icoUser}).OnClick(func() {
 					mv.mu.Lock()
 					needReload := !mv.tryOn
 					mv.tryOn = true
@@ -601,7 +621,8 @@ func (a *App) renderModelPreviewSection(c *ui.Context, keyPrefix, targetKey, tit
 					} else {
 						mv.requestRender()
 					}
-				}
+					a.markDirty()
+				})
 			}
 
 			// 切换影棚深/浅背景（方便观察纯白或纯黑模型）
@@ -609,7 +630,7 @@ func (a *App) renderModelPreviewSection(c *ui.Context, keyPrefix, targetKey, tit
 			if darkStudio {
 				studioIco = icoSun
 			}
-			if kitIconButton(c, keyPrefix+"-studio-bg", studioIco, a.t("model3d.toggle_backdrop"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
+			kitIconButton(keyPrefix+"-studio-bg", studioIco, a.t("model3d.toggle_backdrop"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
 				mv.mu.Lock()
 				if studioOverride == 0 {
 					if darkStudio {
@@ -624,74 +645,84 @@ func (a *App) renderModelPreviewSection(c *ui.Context, keyPrefix, targetKey, tit
 				}
 				mv.mu.Unlock()
 				mv.requestRender()
-			}
+				a.markDirty()
+			})
 
-			if kitIconButton(c, keyPrefix+"-reset-cam", icoRefresh, a.t("model3d.reset_view"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
+			kitIconButton(keyPrefix+"-reset-cam", icoRefresh, a.t("model3d.reset_view"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
 				mv.mu.Lock()
 				if mv.scene != nil {
 					mv.cam.FitScene(mv.scene)
 				}
 				mv.mu.Unlock()
 				mv.requestRender()
-			}
+				a.markDirty()
+			})
 
-			if kitIconButton(c, keyPrefix+"-expand", icoMaximize, a.t("model3d.expand_view"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
+			kitIconButton(keyPrefix+"-expand", icoMaximize, a.t("model3d.expand_view"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
 				mv.mu.Lock()
 				mv.modalOpen = true
 				mv.mu.Unlock()
 				mv.requestRender()
-			}
+				a.markDirty()
+			})
 		})
 	}
 
-	drawDetailSection(c, a.t("model3d.section_title"), "", rightControls, func() {
-		ui.Column(c).FillWidth().Gap(10).Children(func() {
+	drawDetailSection(a.t("model3d.section_title"), "", rightControls, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
 			// 1. 3D 交互视口画布
-			a.renderModelViewportCanvas(c, keyPrefix+"-viewport", false, 340)
+			a.renderModelViewportCanvas(keyPrefix+"-viewport", false, 340)
 
 			// 2. 染料选择栏（仅可染色装备/武器显示）
 			if spec.DyeCount > 0 {
-				a.renderModelDyeBar(c, keyPrefix+"-dye", spec.DyeCount)
+				a.renderModelDyeBar(keyPrefix+"-dye", spec.DyeCount)
 			}
 		})
 	})
 }
 
-func (a *App) renderModelViewportCanvas(c *ui.Context, key string, isModal bool, height float32) {
-	t := themeOf(c)
+func (a *App) renderModelViewportCanvas(key string, isModal bool, height float32) {
+	t := themeOf()
 	mv := a.modelViewer
+	if mv.viewRevSig == nil {
+		mv.viewRevSig = ui.NewSignal[uint64](0)
+	}
 
 	mv.mu.Lock()
-	bmp := mv.bmp
-	if isModal {
-		bmp = mv.modalBmp
-	}
-	loading := mv.loading
-	loadErr := mv.loadErr
 	darkStudio := mv.effectiveDarkLocked()
-	dragging := mv.dragging
+	initDragging := mv.dragging
 	mv.mu.Unlock()
 
 	bgCol, pillBg, pillFg := studioColors(darkStudio)
+	draggingSig := ui.NewSignal(initDragging)
 
-	cursor := ui.CursorGrab
-	if dragging {
-		cursor = ui.CursorGrabbing
-	}
+	canvas := ui.Box().Key(key).Style(
+		s.Width(s.Fill),
+		s.Height(height),
+		s.Radius(t.radius.xl),
+		s.Background(bgCol),
+		s.BorderWidth(hairline),
+		s.BorderColor(t.border),
+		s.Overflow(s.Clip),
+		s.Dynamic(func() s.Attr {
+			if draggingSig.Get() {
+				return s.Cursor(s.CursorGrabbing)
+			}
+			return s.Cursor(s.CursorGrab)
+		}),
+	)
 
-	canvas := ui.Box(c.Key(key)).FillWidth().Height(height).
-		Radius(t.radius.xl).Background(bgCol).Border(hairline, t.border).Clip().
-		Cursor(cursor)
-
-	// 按视口真实 DIP 宽高同步 2x 超采样渲染分辨率，保证精确 1:1 纵横比与锐利画质
-	if b := canvas.Bounds(); b.W > 0 && b.H > 0 {
-		mv.syncViewportResolution(isModal, b.W, b.H)
-	}
+	// 按视口真实 DIP 宽高响应式同步 2x 超采样渲染分辨率，保证精确 1:1 纵横比与锐利画质
+	ui.Watch(canvas.Size().Get, func(sz, _ ui.Size) {
+		if sz.Width > 0 && sz.Height > 0 {
+			mv.syncViewportResolution(isModal, sz.Width, sz.Height)
+		}
+	})
 
 	// 捕获拖拽旋转、右键平移、滚轮缩放与双击复位（消耗滚轮事件，避免外层详情页跟着滚动）
-	canvas.HandleInput(func(ev ui.InputEvent) bool {
+	canvas.OnPointer(func(ev ui.PointerEvent) {
 		switch ev.Kind {
-		case ui.InputPointerDown:
+		case ui.PointerPress:
 			if ev.Clicks >= 2 && ev.Button == 0 {
 				mv.mu.Lock()
 				if mv.scene != nil {
@@ -699,8 +730,9 @@ func (a *App) renderModelViewportCanvas(c *ui.Context, key string, isModal bool,
 				}
 				mv.dragging = false
 				mv.mu.Unlock()
+				draggingSig.Set(false)
 				mv.requestRender()
-				return true
+				return
 			}
 			mv.mu.Lock()
 			mv.dragging = true
@@ -708,13 +740,13 @@ func (a *App) renderModelViewportCanvas(c *ui.Context, key string, isModal bool,
 			mv.lastPtrX = ev.X
 			mv.lastPtrY = ev.Y
 			mv.mu.Unlock()
-			return true
+			draggingSig.Set(true)
 
-		case ui.InputPointerMove:
+		case ui.PointerMove:
 			mv.mu.Lock()
 			if !mv.dragging {
 				mv.mu.Unlock()
-				return false
+				return
 			}
 			dx := ev.X - mv.lastPtrX
 			dy := ev.Y - mv.lastPtrY
@@ -727,92 +759,97 @@ func (a *App) renderModelViewportCanvas(c *ui.Context, key string, isModal bool,
 			}
 			mv.mu.Unlock()
 			mv.requestRender()
-			return true
 
-		case ui.InputPointerUp:
+		case ui.PointerRelease, ui.PointerCancel:
 			mv.mu.Lock()
-			was := mv.dragging
 			mv.dragging = false
 			mv.mu.Unlock()
-			return was
-
-		case ui.InputScroll:
-			if ev.DY == 0 {
-				return false
-			}
-			factor := float32(1.0)
-			if ev.DY > 0 {
-				factor = 1.12
-			} else {
-				factor = 0.89
-			}
-			mv.mu.Lock()
-			rad := float32(1.0)
-			if mv.scene != nil {
-				rad = mv.scene.Radius
-			}
-			mv.cam.Zoom(factor, rad)
-			mv.mu.Unlock()
-			mv.requestRender()
-			return true
-
-		case ui.InputZoom:
-			if ev.Scale <= 0 {
-				return false
-			}
-			mv.mu.Lock()
-			rad := float32(1.0)
-			if mv.scene != nil {
-				rad = mv.scene.Radius
-			}
-			mv.cam.Zoom(1.0/ev.Scale, rad)
-			mv.mu.Unlock()
-			mv.requestRender()
-			return true
+			draggingSig.Set(false)
 		}
-		return false
+	})
+	canvas.OnScroll(func(ev ui.ScrollEvent) bool {
+		if ev.DY == 0 {
+			return false
+		}
+		factor := float32(1.0)
+		if ev.DY > 0 {
+			factor = 1.12
+		} else {
+			factor = 0.89
+		}
+		mv.mu.Lock()
+		rad := float32(1.0)
+		if mv.scene != nil {
+			rad = mv.scene.Radius
+		}
+		mv.cam.Zoom(factor, rad)
+		mv.mu.Unlock()
+		mv.requestRender()
+		return true
+	})
+	canvas.OnPinch(func(ev ui.Pinch) {
+		if ev.Scale <= 0 {
+			return
+		}
+		mv.mu.Lock()
+		rad := float32(1.0)
+		if mv.scene != nil {
+			rad = mv.scene.Radius
+		}
+		mv.cam.Zoom(1.0/ev.Scale, rad)
+		mv.mu.Unlock()
+		mv.requestRender()
 	})
 
 	canvas.Children(func() {
-		if bmp != nil && loadErr == "" {
-			ui.Image(c, bmp).Fill().Fit(ui.Cover)
-		} else if loading {
-			ui.Column(c).Fill().Center().Gap(8).Children(func() {
-				ui.Spinner(c).FontSize(spinnerSizeLg).TextColor(t.primary).Label(a.t("model3d.loading"))
-				ui.Text(c, a.t("model3d.loading")).FontSize(t.text.xs).TextColor(t.muted)
-			})
-		} else if loadErr != "" {
-			ui.Column(c).Fill().Center().Padding(16).Gap(6).Children(func() {
-				ui.Icon(c, icoCube).Size(22, 22).TextColor(t.muted)
-				ui.Text(c, a.t("model3d.unavailable")).FontSize(t.text.sm).FontWeight(500).TextColor(t.foreground)
-				ui.Text(c, loadErr).FontSize(t.text.micro).TextColor(t.muted).TextAlign(ui.Center).MaxWidth(360)
-			})
-		} else {
-			// 无窗口测试模式静态占位
-			ui.Column(c).Fill().Center().Gap(6).Children(func() {
-				ui.Icon(c, icoCube).Size(24, 24).TextColor(t.muted)
-				ui.Text(c, a.t("model3d.section_title")).FontSize(t.text.xs).TextColor(t.muted)
-			})
-		}
+		ui.DynamicOn(mv.viewRevSig.Get, func(uint64) {
+			mv.mu.Lock()
+			bmp := mv.bmp
+			if isModal {
+				bmp = mv.modalBmp
+			}
+			loading := mv.loading
+			loadErr := mv.loadErr
+			mv.mu.Unlock()
 
-		// 底部极简悬浮交互提示条与加载微指示
-		ui.Row(c).Absolute().Left(10).Bottom(10).Padding(4, 9).Radius(t.radius.md).
-			Background(pillBg).Gap(6).AlignItems(ui.Center).PassThrough().Children(func() {
-			ui.Text(c, a.t("model3d.controls_hint")).FontSize(t.text.micro).TextColor(pillFg).SingleLine()
+			if bmp != nil && loadErr == "" {
+				ui.Image(bmp).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+			} else if loading {
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
+					ui.Spinner().Style(s.FontSize(spinnerSizeLg), s.TextColor(t.primary)).Label(a.t("model3d.loading"))
+					ui.Text(a.t("model3d.loading")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted))
+				})
+			} else if loadErr != "" {
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Padding(16), s.Gap(6)).Children(func() {
+					ui.Icon(icoCube).Style(s.Width(22), s.Height(22), s.TextColor(t.muted))
+					ui.Text(a.t("model3d.unavailable")).Style(s.FontSize(t.text.sm), s.FontWeight(500), s.TextColor(t.foreground))
+					ui.Text(loadErr).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.TextAlign(s.Center), s.MaxWidth(360))
+				})
+			} else {
+				// 无窗口测试模式静态占位
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(6)).Children(func() {
+					ui.Icon(icoCube).Style(s.Width(24), s.Height(24), s.TextColor(t.muted))
+					ui.Text(a.t("model3d.section_title")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted))
+				})
+			}
+
+			if loading && bmp != nil {
+				ui.Row().Style(s.Position(s.Absolute), s.Right(10), s.Top(10), s.Padding(4, 9), s.Radius(t.radius.md), s.Background(pillBg), s.Gap(6), s.Align(s.Center)).PassThrough(true).Children(func() {
+					ui.Spinner().Style(s.FontSize(spinnerSizeSm), s.TextColor(t.primary)).Label(a.t("model3d.loading"))
+					ui.Text(a.t("model3d.loading")).Style(s.FontSize(t.text.micro), s.TextColor(pillFg), s.SingleLine(true))
+				})
+			}
 		})
 
-		if loading && bmp != nil {
-			ui.Row(c).Absolute().Right(10).Top(10).Padding(4, 9).Radius(t.radius.md).
-				Background(pillBg).Gap(6).AlignItems(ui.Center).PassThrough().Children(func() {
-				ui.Spinner(c).FontSize(spinnerSizeSm).TextColor(t.primary).Label(a.t("model3d.loading"))
-				ui.Text(c, a.t("model3d.loading")).FontSize(t.text.micro).TextColor(pillFg).SingleLine()
-			})
-		}
+		// 底部极简悬浮交互提示条
+		ui.Row().Style(s.Position(s.Absolute), s.Left(10), s.Bottom(10), s.Padding(4, 9), s.Radius(t.radius.md), s.Background(pillBg), s.Gap(6), s.Align(s.Center)).PassThrough(true).Children(func() {
+			ui.Text(a.t("model3d.controls_hint")).Style(s.FontSize(t.text.micro), s.TextColor(pillFg), s.SingleLine(true))
+		})
 	})
 }
 
-func (a *App) renderModelDyeBar(c *ui.Context, keyPrefix string, dyeCount int) {
-	t := themeOf(c)
+func (a *App) renderModelDyeBar(keyPrefix string, dyeCount int) {
+	t := themeOf()
 	mv := a.modelViewer
 	stains := a.service.GetStains()
 	if len(stains) == 0 {
@@ -835,50 +872,53 @@ func (a *App) renderModelDyeBar(c *ui.Context, keyPrefix string, dyeCount int) {
 	drawSwatch := func(id uint16) {
 		col := t.card
 		if rgb, ok := stainColorMap[id]; ok && id > 0 {
-			col = ui.RGB(uint8((rgb>>16)&0xFF), uint8((rgb>>8)&0xFF), uint8(rgb&0xFF))
+			col = s.RGB(uint8((rgb>>16)&0xFF), uint8((rgb>>8)&0xFF), uint8(rgb&0xFF))
 		}
-		ui.Box(c).Size(16, 16).Radius(t.radius.sm).Background(col).Border(hairline, t.border).Shrink(0)
+		ui.Box().Style(s.Width(16), s.Height(16), s.Radius(t.radius.sm), s.Background(col), s.BorderWidth(hairline), s.BorderColor(t.border), s.NoShrink(true))
 	}
 
-	ui.Row(c).FillWidth().Gap(10).Wrap().AlignItems(ui.Center).Children(func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, a.t("model3d.dye_slot1")).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
+	ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Wrap(true), s.Align(s.Center)).Children(func() {
+		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+			ui.Text(a.t("model3d.dye_slot1")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
 			drawSwatch(s1)
-			if kitSelect(c, keyPrefix+"-s1", &s1, opts, 148, 220, true) {
+			kitSelect(keyPrefix+"-s1", &s1, opts, 148, 220, true, func() {
 				mv.mu.Lock()
 				mv.stain1 = s1
 				mv.mu.Unlock()
 				mv.reloadScene(false)
-			}
+				a.markDirty()
+			})
 		})
 
 		if dyeCount >= 2 {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, a.t("model3d.dye_slot2")).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
+			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.Text(a.t("model3d.dye_slot2")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
 				drawSwatch(s2)
-				if kitSelect(c, keyPrefix+"-s2", &s2, opts, 148, 220, true) {
+				kitSelect(keyPrefix+"-s2", &s2, opts, 148, 220, true, func() {
 					mv.mu.Lock()
 					mv.stain2 = s2
 					mv.mu.Unlock()
 					mv.reloadScene(false)
-				}
+					a.markDirty()
+				})
 			})
 		}
 
 		if s1 > 0 || s2 > 0 {
-			if kitButton(c, keyPrefix+"-clear", a.t("model3d.dye_clear"), btnOpts{variant: btnGhost, size: btnSizeSm}) {
+			kitButton(keyPrefix+"-clear", a.t("model3d.dye_clear"), btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
 				mv.mu.Lock()
 				mv.stain1 = 0
 				mv.stain2 = 0
 				mv.mu.Unlock()
 				mv.reloadScene(false)
-			}
+				a.markDirty()
+			})
 		}
 	})
 }
 
-func (a *App) renderCharacterConfigControls(c *ui.Context, keyPrefix string, vertical bool) {
-	t := themeOf(c)
+func (a *App) renderCharacterConfigControls(keyPrefix string, vertical bool) {
+	t := themeOf()
 	mv := a.modelViewer
 
 	mv.mu.Lock()
@@ -924,8 +964,6 @@ func (a *App) renderCharacterConfigControls(c *ui.Context, keyPrefix string, ver
 		hairOpts = append(hairOpts, selectOption[int]{value: hid, label: a.tf("model3d.hair_index", "n", formatInt(hid))})
 	}
 
-	changed := false
-	raceChanged := false
 	selectW := float32(126)
 	if vertical {
 		selectW = 160
@@ -938,62 +976,60 @@ func (a *App) renderCharacterConfigControls(c *ui.Context, keyPrefix string, ver
 		mv.mu.Unlock()
 		a.persistCharacterConfig()
 		mv.reloadScene(resetCam)
+		a.markDirty()
 	}
 
 	// 基础外观选择器（种族 / 部族 / 性别 / 脸型 / 发型 / 尾耳）
-	ui.Row(c).FillWidth().Gap(10).Wrap().AlignItems(ui.Center).Children(func() {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Wrap(true), s.Align(s.Center)).Children(func() {
 		// 性别
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, a.t("model3d.char_gender")).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
+		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+			ui.Text(a.t("model3d.char_gender")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
 			gIdx := 0
 			if ch.Female {
 				gIdx = 1
 			}
-			if nextG, chg := kitSegmentedTabs(c, keyPrefix+"-gender", gIdx, []string{
+			kitSegmentedTabs(keyPrefix+"-gender", gIdx, []string{
 				a.t("model3d.gender_male"),
 				a.t("model3d.gender_female"),
-			}); chg {
+			}, func(nextG int) {
 				ch.Female = nextG == 1
-				changed = true
-				raceChanged = true
-			}
+				applyChange(ch, true)
+			})
 		})
 
 		// 种族
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, a.t("model3d.char_race")).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
-			if kitSelect(c, keyPrefix+"-race", &ch.RaceID, raceOpts, selectW, 190, true) {
+		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+			ui.Text(a.t("model3d.char_race")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
+			kitSelect(keyPrefix+"-race", &ch.RaceID, raceOpts, selectW, 190, true, func() {
 				ch.TribeID = (ch.RaceID-1)*2 + 1
 				ch.FaceID = 1
 				ch.HairID = 1
-				changed = true
-				raceChanged = true
-			}
+				applyChange(ch, true)
+			})
 		})
 
 		// 部族
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, a.t("model3d.char_tribe")).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
-			if kitSelect(c, keyPrefix+"-tribe", &ch.TribeID, tribeOpts, selectW, 190, true) {
-				changed = true
-				raceChanged = true
-			}
+		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+			ui.Text(a.t("model3d.char_tribe")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
+			kitSelect(keyPrefix+"-tribe", &ch.TribeID, tribeOpts, selectW, 190, true, func() {
+				applyChange(ch, true)
+			})
 		})
 
 		// 脸型
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, a.t("model3d.char_face")).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
-			if kitSelect(c, keyPrefix+"-face", &ch.FaceID, faceOpts, 96, 150, true) {
-				changed = true
-			}
+		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+			ui.Text(a.t("model3d.char_face")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
+			kitSelect(keyPrefix+"-face", &ch.FaceID, faceOpts, 96, 150, true, func() {
+				applyChange(ch, false)
+			})
 		})
 
 		// 发型
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, a.t("model3d.char_hair")).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
-			if kitSelect(c, keyPrefix+"-hair", &ch.HairID, hairOpts, 108, 170, true) {
-				changed = true
-			}
+		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+			ui.Text(a.t("model3d.char_hair")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
+			kitSelect(keyPrefix+"-hair", &ch.HairID, hairOpts, 108, 170, true, func() {
+				applyChange(ch, false)
+			})
 		})
 
 		// 尾巴或兔耳（猫魅/敖龙/硌狮/维埃拉）
@@ -1008,11 +1044,11 @@ func (a *App) renderCharacterConfigControls(c *ui.Context, keyPrefix string, ver
 				{value: 3, label: a.tf("model3d.style_index", "n", "3")},
 				{value: 4, label: a.tf("model3d.style_index", "n", "4")},
 			}
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, lbl).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
-				if kitSelect(c, keyPrefix+"-tail", &ch.TailID, tailOpts, 96, 140, true) {
-					changed = true
-				}
+			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.Text(lbl).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
+				kitSelect(keyPrefix+"-tail", &ch.TailID, tailOpts, 96, 140, true, func() {
+					applyChange(ch, false)
+				})
 			})
 		}
 	})
@@ -1024,8 +1060,8 @@ func (a *App) renderCharacterConfigControls(c *ui.Context, keyPrefix string, ver
 	}
 	if cmp != nil {
 		drawPaletteRow := func(rowKey, label string, curIdx *int, indices []int, lookup func(int) [4]uint8) {
-			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
-				ui.Text(c, label).FontSize(t.text.xs).TextColor(t.muted).Width(44).Shrink(0)
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
+				ui.Text(label).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.Width(44), s.NoShrink(true))
 				for _, idx := range indices {
 					rgba := lookup(idx)
 					selected := *curIdx == idx
@@ -1035,15 +1071,14 @@ func (a *App) renderCharacterConfigControls(c *ui.Context, keyPrefix string, ver
 						bdr = t.primary
 						bdrW = 2
 					}
-					sw := ui.ButtonBase(c.Key(fmt.Sprintf("%s-%d", rowKey, idx))).
+					sw := ui.ButtonBase().Key(fmt.Sprintf("%s-%d", rowKey, idx)).
 						Label(fmt.Sprintf("%s %d", label, idx)).
-						Size(18, 18).Radius(t.radius.sm).
-						Background(ui.RGB(rgba[0], rgba[1], rgba[2])).
-						Border(bdrW, bdr).Cursor(ui.CursorPointer)
-					if sw.Clicked() {
-						*curIdx = idx
-						changed = true
-					}
+						Style(s.Width(18), s.Height(18), s.Radius(t.radius.sm), s.Background(s.RGB(rgba[0], rgba[1], rgba[2])), s.BorderWidth(bdrW), s.BorderColor(bdr), s.Cursor(s.CursorPointer))
+					cIdx := idx
+					sw.OnClick(func() {
+						*curIdx = cIdx
+						applyChange(ch, false)
+					})
 				}
 			})
 		}
@@ -1053,7 +1088,7 @@ func (a *App) renderCharacterConfigControls(c *ui.Context, keyPrefix string, ver
 		hairPreset := []int{0, 6, 12, 20, 32, 48, 64, 80, 96, 112, 128, 144, 160, 184}
 		eyePreset := []int{0, 12, 24, 36, 48, 64, 80, 96, 112, 128, 144, 160, 176, 188}
 
-		ui.Column(c).FillWidth().Gap(6).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 			drawPaletteRow(keyPrefix+"-skin", a.t("model3d.char_skin"), &ch.SkinColorIdx, skinPreset, func(i int) [4]uint8 {
 				return cmp.SkinColor(ch.TribeID, ch.Female, i)
 			})
@@ -1065,14 +1100,10 @@ func (a *App) renderCharacterConfigControls(c *ui.Context, keyPrefix string, ver
 			})
 		})
 	}
-
-	if changed {
-		applyChange(ch, raceChanged)
-	}
 }
 
 // renderModelModal 渲染放大 3D 检视与角色试穿全功能弹窗。
-func (a *App) renderModelModal(c *ui.Context) {
+func (a *App) renderModelModal() {
 	mv := a.modelViewer
 	if mv == nil {
 		return
@@ -1089,47 +1120,52 @@ func (a *App) renderModelModal(c *ui.Context) {
 		return
 	}
 
-	t := themeOf(c)
+	t := themeOf()
 	showSidePanel := (spec.CanTryOn && tryOn) || spec.DyeCount > 0
 	dialogW := float32(780)
 	if showSidePanel {
 		dialogW = 980
 	}
 
-	ui.DialogBase(c.Key("model3d-modal"), &open, func(backdrop, panel ui.Element) {
-		backdrop.Background(t.scrim)
-		applyOverlaySurface(c, panel.Width(dialogW).Radius(t.radius.x2l).Clip(), shadowDialog)
+	a.kitDialogBase(func() {
+		mv.mu.Lock()
+		mv.modalOpen = false
+		mv.mu.Unlock()
+		// 关闭弹窗后立即刷新内嵌视口，保持与弹窗调整后的角度和配置一致
+		mv.requestRender()
+	}, func(backdrop, panel ui.Element) {
+		backdrop.Style(s.Background(t.scrim))
+		applyOverlaySurface(panel.Style(s.Width(dialogW), s.Radius(t.radius.x2l), s.Overflow(s.Clip)), shadowDialog)
 
 		// 弹窗顶栏
-		ui.Row(c).FillWidth().Padding(12, 18).
-			BorderWidth(0, 0, hairline, 0).BorderColor(t.border).
-			Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(12).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-				ui.Icon(c, icoCube).Size(iconMd, iconMd).TextColor(t.primary).Shrink(0)
-				ui.Text(c, title).FontSize(t.text.base).FontWeight(600).TextColor(t.foreground).SingleLine().Shrink(1)
+		ui.Row().Style(s.Width(s.Fill), s.Padding(12, 18), s.BorderColor(t.border), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(12), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
+				ui.Icon(icoCube).Style(s.Width(iconMd), s.Height(iconMd), s.TextColor(t.primary), s.NoShrink(true))
+				ui.Text(title).Style(s.FontSize(t.text.base), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true), s.Shrink(1))
 			})
 
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 				if spec.CanTryOn {
 					selIdx := 0
 					if tryOn {
 						selIdx = 1
 					}
-					if nextIdx, chg := kitSegmentedTabs(c, "modal-m3d-mode", selIdx, []string{
+					kitSegmentedTabs("modal-m3d-mode", selIdx, []string{
 						a.t("model3d.mode_item"),
 						a.t("model3d.mode_tryon"),
-					}); chg {
+					}, func(nextIdx int) {
 						mv.mu.Lock()
 						mv.tryOn = nextIdx == 1
 						mv.mu.Unlock()
 						mv.reloadScene(true)
-					}
+						a.markDirty()
+					})
 				}
 				studioIco := icoMoon
 				if darkStudio {
 					studioIco = icoSun
 				}
-				if kitIconButton(c, "modal-m3d-studio", studioIco, a.t("model3d.toggle_backdrop"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
+				kitIconButton("modal-m3d-studio", studioIco, a.t("model3d.toggle_backdrop"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
 					mv.mu.Lock()
 					if studioOverride == 1 {
 						mv.studioOverride = 2
@@ -1138,43 +1174,47 @@ func (a *App) renderModelModal(c *ui.Context) {
 					}
 					mv.mu.Unlock()
 					mv.requestRender()
-				}
-				if kitIconButton(c, "modal-m3d-reset", icoRefresh, a.t("model3d.reset_view"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
+					a.markDirty()
+				})
+				kitIconButton("modal-m3d-reset", icoRefresh, a.t("model3d.reset_view"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
 					mv.mu.Lock()
 					if mv.scene != nil {
 						mv.cam.FitScene(mv.scene)
 					}
 					mv.mu.Unlock()
 					mv.requestRender()
-				}
-				if kitIconButton(c, "modal-m3d-close", icoClose, a.t("common.close"), btnOpts{variant: btnGhost, size: btnSizeSm}) {
+					a.markDirty()
+				})
+				kitIconButton("modal-m3d-close", icoClose, a.t("common.close"), btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
 					open = false
-				}
+					a.markDirty()
+				})
 			})
 		})
 
 		// 主体区：左侧大画布 + 右侧染色与角色配置面板
-		ui.Row(c).FillWidth().Padding(16).Gap(16).AlignItems(ui.Stretch).Children(func() {
-			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-				a.renderModelViewportCanvas(c, "modal-m3d-viewport", true, 520)
+		ui.Row().Style(s.Width(s.Fill), s.Padding(16), s.Gap(16), s.Align(s.Stretch)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
+				a.renderModelViewportCanvas("modal-m3d-viewport", true, 520)
 			})
 
 			if showSidePanel {
-				ui.Scroll(c.Key("modal-m3d-side-scroll")).Width(280).Height(520).Shrink(0).Children(func() {
-					ui.Column(c).FillWidth().Gap(14).Padding(2, 4, 2, 0).Children(func() {
+				ui.ScrollView().Key("modal-m3d-side-scroll").Style(s.Width(280), s.Height(520), s.NoShrink(true)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(14), s.Padding(2, 4, 2, 0)).Children(func() {
 						if spec.DyeCount > 0 {
-							kitBlock(c, ui.Column(c).FillWidth().Padding(12, 14).Gap(8), toneCard).Children(func() {
-								ui.Text(c, a.t("model3d.dye_section_title")).FontSize(t.text.xs).FontWeight(600).TextColor(t.muted)
-								a.renderModelDyeBar(c, "modal-m3d-dye", spec.DyeCount)
+							kitBlock(ui.Column().Style(s.Width(s.Fill), s.Padding(12, 14), s.Gap(8)), toneCard).Children(func() {
+								ui.Text(a.t("model3d.dye_section_title")).Style(s.FontSize(t.text.xs), s.FontWeight(600), s.TextColor(t.muted))
+								a.renderModelDyeBar("modal-m3d-dye", spec.DyeCount)
 							})
 						}
 						if spec.CanTryOn && tryOn {
-							kitBlock(c, ui.Column(c).FillWidth().Padding(12, 14).Gap(10), toneCard).Children(func() {
-								ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Children(func() {
-									ui.Text(c, a.t("model3d.character_panel_title")).FontSize(t.text.xs).FontWeight(600).TextColor(t.muted)
-									if kitButton(c, "modal-m3d-import-dat", a.t("model3d.import_dat"), btnOpts{variant: btnOutline, size: btnSizeXs, icon: icoFolder}) {
+							kitBlock(ui.Column().Style(s.Width(s.Fill), s.Padding(12, 14), s.Gap(10)), toneCard).Children(func() {
+								ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(8)).Children(func() {
+									ui.Text(a.t("model3d.character_panel_title")).Style(s.FontSize(t.text.xs), s.FontWeight(600), s.TextColor(t.muted))
+									kitButton("modal-m3d-import-dat", a.t("model3d.import_dat"), btnOpts{variant: btnOutline, size: btnSizeXs, icon: icoFolder}).OnClick(func() {
 										a.importCharacterDatAsync()
-									}
+										a.markDirty()
+									})
 								})
 								mv.mu.Lock()
 								notice := mv.datNotice
@@ -1185,9 +1225,9 @@ func (a *App) renderModelModal(c *ui.Context) {
 									if isErr {
 										nCol = t.danger
 									}
-									ui.Text(c, notice).FontSize(t.text.micro).LineHeight(lineProse).TextColor(nCol)
+									ui.Text(notice).Style(s.FontSize(t.text.micro), s.LineHeight(lineProse), s.TextColor(nCol))
 								}
-								a.renderCharacterConfigControls(c, "modal-m3d-char", true)
+								a.renderCharacterConfigControls("modal-m3d-char", true)
 							})
 						}
 					})
@@ -1195,12 +1235,4 @@ func (a *App) renderModelModal(c *ui.Context) {
 			}
 		})
 	})
-
-	if !open {
-		mv.mu.Lock()
-		mv.modalOpen = false
-		mv.mu.Unlock()
-		// 关闭弹窗后立即刷新内嵌视口，保持与弹窗调整后的角度和配置一致
-		mv.requestRender()
-	}
 }

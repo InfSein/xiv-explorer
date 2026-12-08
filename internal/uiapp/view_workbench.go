@@ -10,6 +10,7 @@ import (
 	"github.com/InfSein/xiv-explorer/internal/config"
 	"github.com/InfSein/xiv-explorer/internal/gamedata"
 	"github.com/InfSein/xiv-explorer/internal/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -57,122 +58,134 @@ func formatAppVersionTag(ver string) string {
 }
 
 // renderBrandCaption 绘制左上角品牌图标、名称与右侧不加粗小字版本号。
-func (a *App) renderBrandCaption(c *ui.Context) {
-	t := themeOf(c)
+func (a *App) renderBrandCaption() {
+	t := themeOf()
 	if bmp := appLogoBitmap(); bmp != nil {
-		ui.Image(c, bmp).Size(iconLg, iconLg).Fit(ui.Contain).Shrink(0)
+		ui.Image(bmp).Fit(ui.Contain).Style(s.Width(iconLg), s.Height(iconLg), s.NoShrink(true))
 	} else {
-		ui.Icon(c, icoAppLogo).Size(iconMd, iconMd).TextColor(t.primary)
+		ui.Icon(icoAppLogo).Style(s.Width(iconMd), s.Height(iconMd), s.TextColor(t.primary))
 	}
-	ui.Row(c).Gap(6).AlignItems(ui.Baseline).Children(func() {
-		ui.Text(c, appBrandTitle).FontSize(t.text.xs).FontWeight(600).TextColor(t.foreground).SingleLine()
+	ui.Row().Style(s.Gap(6), s.Align(s.Baseline)).Children(func() {
+		ui.Text(appBrandTitle).Style(s.FontSize(t.text.xs), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true))
 		if ver := formatAppVersionTag(a.appVersion); ver != "" {
-			numText(c, ver).FontSize(t.text.micro).FontWeight(400).TextColor(t.muted).SingleLine()
+			numText(ver).Style(s.FontSize(t.text.micro), s.FontWeight(400), s.TextColor(t.muted), s.SingleLine(true))
 		}
 	})
 }
 
 // renderBareTitleBar 用于引导页与加载页的简洁双层顶栏：第一行为系统标题栏，第二行为靠右全局控制栏。
-func (a *App) renderBareTitleBar(c *ui.Context, showCaption bool) {
+func (a *App) renderBareTitleBar(showCaption bool) {
+	c := ui.Current()
 	tb := c.TitleBar()
-	h := max(titleBarHeight, tb.Height)
-	padL := tb.Left + 14
-	padR := max(float32(12), tb.Right+10)
-	ui.Row(c).Height(h).FillWidth().Padding(0, padR, 0, padL).AlignItems(ui.Center).DragWindow().Children(func() {
+	ui.Row().Style(
+		s.Height(func() float32 { return max(titleBarHeight, tb.Get().Height) }),
+		s.Width(s.Fill),
+		s.Padding(0, max(float32(12), tb.Peek().Right+10), 0, tb.Peek().Left+14),
+		s.Align(s.Center),
+	).DragWindow().Children(func() {
 		if showCaption {
-			ui.Row(c).Gap(7).AlignItems(ui.Center).Shrink(0).Children(func() {
-				a.renderBrandCaption(c)
+			ui.Row().Style(s.Gap(7), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+				a.renderBrandCaption()
 			})
 		}
-		ui.Spacer(c).MinWidth(12)
+		ui.Spacer().Style(s.MinWidth(12))
 	})
-	a.renderGlobalControlBar(c)
+	a.renderGlobalControlBar()
 }
 
 // renderMainShell 渲染桌面端主外壳：融合标题栏 + 全局控制栏 + 可折叠左侧导航 + 悬浮内容面板。
-func (a *App) renderMainShell(c *ui.Context) {
-	ui.Column(c).Fill().Children(func() {
-		a.renderTitleBar(c)
-		a.renderGlobalControlBar(c)
-		a.renderShellBody(c)
+func (a *App) renderMainShell() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		a.renderTitleBar()
+		a.renderGlobalControlBar()
+		a.renderShellBody()
 	})
 }
 
 // renderTitleBar 绘制 40px 融合标题栏（保留左侧导航与居中全局搜索，右侧留白给系统最小化/最大化/关闭按钮）。
-func (a *App) renderTitleBar(c *ui.Context) {
+func (a *App) renderTitleBar() {
+	c := ui.Current()
 	tb := c.TitleBar()
-	h := max(titleBarHeight, tb.Height)
-	padL := tb.Left + 12
-	padR := max(float32(12), tb.Right+10)
 
-	ui.Row(c).Height(h).FillWidth().Padding(0, padR, 0, padL).AlignItems(ui.Center).DragWindow().Children(func() {
-		// 左侧：品牌下拉菜单 + 侧栏折叠 + 前进后退
-		ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-			a.renderBrandMenu(c)
-			kitSeparator(c, true).Margin(0, 4)
+	ui.Row().Style(
+		s.Height(func() float32 { return max(titleBarHeight, tb.Get().Height) }),
+		s.Width(s.Fill),
+		s.Padding(0, max(float32(12), tb.Peek().Right+10), 0, tb.Peek().Left+12),
+		s.Align(s.Center),
+	).DragWindow().Children(func() {
+		// 左侧：品牌下拉菜单 + 侧栏折叠 + 前进后退（随 headerRev 刷新，不影响右侧全局搜索输入框焦点）
+		ui.DynamicOn(a.rx.headerRev.Get, func(_ uint64) {
+			ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+				a.renderBrandMenu()
+				kitSeparator(true).Style(s.Margin(0, 4))
 
-			sbTip := a.tf("shell.collapse_sidebar", "shortcut", shortcutLabel("B"))
-			if a.sidebarHidden {
-				sbTip = a.tf("shell.expand_sidebar", "shortcut", shortcutLabel("B"))
-			}
-			if kitIconButton(c, "tb-toggle-sb", icoPanelLeft, sbTip, btnOpts{variant: btnGhost, size: btnSizeSm}) {
-				a.sidebarHidden = !a.sidebarHidden
-			}
-			if kitIconButton(c, "tb-back", icoArrowLeft, a.t("shell.back"), btnOpts{variant: btnGhost, size: btnSizeSm, disabled: len(a.tabHistory) == 0}) {
-				a.goBack()
-			}
-			if kitIconButton(c, "tb-fwd", icoArrowRight, a.t("shell.forward"), btnOpts{variant: btnGhost, size: btnSizeSm, disabled: len(a.tabAhead) == 0}) {
-				a.goForward()
-			}
+				sbTip := a.tf("shell.collapse_sidebar", "shortcut", shortcutLabel("B"))
+				if a.sidebarHidden {
+					sbTip = a.tf("shell.expand_sidebar", "shortcut", shortcutLabel("B"))
+				}
+				kitIconButton("tb-toggle-sb", icoPanelLeft, sbTip, btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
+					a.sidebarHidden = !a.sidebarHidden
+					a.markDirty()
+				})
+				kitIconButton("tb-back", icoArrowLeft, a.t("shell.back"), btnOpts{variant: btnGhost, size: btnSizeSm, disabled: len(a.tabHistory) == 0}).OnClick(func() {
+					a.goBack()
+					a.markDirty()
+				})
+				kitIconButton("tb-fwd", icoArrowRight, a.t("shell.forward"), btnOpts{variant: btnGhost, size: btnSizeSm, disabled: len(a.tabAhead) == 0}).OnClick(func() {
+					a.goForward()
+					a.markDirty()
+				})
+			})
 		})
 
-		ui.Spacer(c).MinWidth(12)
+		ui.Spacer().Style(s.MinWidth(12))
 
-		// 居中上下文全局检索栏（按当前视图智能绑定物品 / 成就 / Diff 检索）
-		a.renderTitleSearch(c)
+		// 居中上下文全局检索栏（常驻挂载，输入时不重挂载、不丢焦点/IME）
+		a.renderTitleSearch()
 
-		ui.Spacer(c).MinWidth(12)
+		ui.Spacer().Style(s.MinWidth(12))
 	})
 }
 
 // renderGlobalControlBar 在系统窗口控制按钮正下方渲染第二行全局控制栏。
 // 从右往左依次排布：【项目 GitHub 按钮】 | 【语言切换按钮、浅色/深色切换按钮】 | 【播放组件（仅在播放音乐时展示）】。
-func (a *App) renderGlobalControlBar(c *ui.Context) {
+func (a *App) renderGlobalControlBar() {
 	const edgeGap float32 = 8
-	ui.Row(c.Key("global-control-bar")).Height(globalControlBarHeight).FillWidth().
-		Padding(0, edgeGap, 4, 12).AlignItems(ui.Center).DragWindow().Children(func() {
-		ui.Spacer(c).MinWidth(8)
+	ui.Row().Key("global-control-bar").Style(s.Height(globalControlBarHeight), s.Width(s.Fill), s.Padding(0, edgeGap, 4, 12), s.Align(s.Center)).DragWindow().Children(func() {
+		ui.Spacer().Style(s.MinWidth(8))
 
-		ui.Row(c.Key("global-control-groups")).AlignItems(ui.Center).Gap(6).Shrink(0).Children(func() {
-			playerActive := false
-			if a.mode == modeReady && a.musicPlayer != nil {
-				snap := a.musicPlayer.Snapshot()
-				activeKey := snap.TrackKey
-				if !snap.Active() && a.playlistLoadingKey != "" {
-					activeKey = a.playlistLoadingKey
-				}
-				if snap.Active() || a.playlistLoadingKey != "" {
-					if kind, id, title, ok := a.resolvePlayingMusicTrack(activeKey); ok {
-						playerActive = true
-						a.renderGlobalMiniPlayer(c, snap, kind, id, title)
-						kitSeparator(c, true).Margin(0, 2)
+		ui.Row().Key("global-control-groups").Style(s.Align(s.Center), s.Gap(6), s.NoShrink(true)).Children(func() {
+			ui.DynamicOn(a.rx.headerRev.Get, func(_ uint64) {
+				playerActive := false
+				if a.mode == modeReady && a.musicPlayer != nil {
+					snap := a.musicPlayer.Snapshot()
+					activeKey := snap.TrackKey
+					if !snap.Active() && a.playlistLoadingKey != "" {
+						activeKey = a.playlistLoadingKey
+					}
+					if snap.Active() || a.playlistLoadingKey != "" {
+						if kind, id, title, ok := a.resolvePlayingMusicTrack(activeKey); ok {
+							playerActive = true
+							a.renderGlobalMiniPlayer(snap, kind, id, title)
+							kitSeparator(true).Style(s.Margin(0, 2))
+						}
 					}
 				}
-			}
-			if !playerActive && a.playerPopoverOpen {
-				a.playerPopoverOpen = false
-			}
+				if !playerActive && a.playerPopoverOpen {
+					a.playerPopoverOpen = false
+				}
 
-			// 中间分组（浅色/深色切换按钮位于语言切换按钮左侧）
-			ui.Row(c.Key("global-pref-group")).AlignItems(ui.Center).Gap(2).Shrink(0).Children(func() {
-				a.renderGlobalThemeButton(c)
-				a.renderTitleLanguageButton(c)
+				// 中间分组（浅色/深色切换按钮位于语言切换按钮左侧）
+				ui.Row().Key("global-pref-group").Style(s.Align(s.Center), s.Gap(2), s.NoShrink(true)).Children(func() {
+					a.renderGlobalThemeButton()
+					a.renderTitleLanguageButton()
+				})
+
+				kitSeparator(true).Style(s.Margin(0, 2))
+
+				// 最右分组：项目 GitHub 仓库按钮
+				a.renderGlobalGitHubButton()
 			})
-
-			kitSeparator(c, true).Margin(0, 2)
-
-			// 最右分组：项目 GitHub 仓库按钮
-			a.renderGlobalGitHubButton(c)
 		})
 	})
 }
@@ -196,8 +209,9 @@ func (a *App) resolvePlayingMusicTrack(trackKey string) (kind string, id int, ti
 }
 
 // renderGlobalMiniPlayer 渲染外部极简播放组件（左曲名 + 右动静声波图标，点击不跳转，光标悬停向下展开详情控制面板）。
-func (a *App) renderGlobalMiniPlayer(c *ui.Context, snap musicPlayerSnapshot, kind string, id int, title string) {
-	t := themeOf(c)
+func (a *App) renderGlobalMiniPlayer(snap musicPlayerSnapshot, kind string, id int, title string) {
+	c := ui.Current()
+	t := themeOf()
 	inPlaylist := a.isPlaylistSessionActive(snap)
 	activePl := a.activePlayingPlaylist()
 	if !inPlaylist {
@@ -212,28 +226,53 @@ func (a *App) renderGlobalMiniPlayer(c *ui.Context, snap musicPlayerSnapshot, ki
 		statusLabel = a.tf("shell.player_status_playing", "title", title)
 	}
 
-	trigger := ui.Row(c.Key("global-player-trigger")).Label(statusLabel).Role(ui.RoleGroup).
-		Height(28).Padding(0, 9).Radius(t.radius.md).Gap(7).
-		AlignItems(ui.Center).Shrink(1).Transition(colorTransition(motionFast))
-	trigHover := trigger.Hovered()
-	if trigHover && !a.playerPopoverOpen {
-		a.playerPopoverOpen = true
-		a.langPopoverOpen = false
-		a.globalSearchOpen = false
+	trigHover := ui.NewSignal(false)
+	zoneHover := ui.NewSignal(false)
+	checkHoverClose := func() {
+		if !trigHover.Peek() && !zoneHover.Peek() && a.playerPopoverOpen {
+			a.playerPopoverOpen = false
+			a.syncBoundSignals()
+			a.markDirty()
+		}
 	}
-	if trigHover || a.playerPopoverOpen {
-		trigger.Background(t.tint(1))
+	scheduleHoverClose := func() {
+		c.Post(checkHoverClose)
 	}
+
+	trigger := ui.Row().Key("global-player-trigger").Label(statusLabel).Role(ui.RoleGroup).Group().Style(
+		s.Height(28), s.Padding(0, 9), s.Radius(t.radius.md), s.Gap(7), s.Align(s.Center), s.Shrink(1),
+		colorTransition(motionFast),
+		s.Hover(s.Background(t.tint(1))),
+	)
+	if a.playerPopoverOpen {
+		trigger.Style(s.Background(t.tint(1)))
+	}
+	trigger.OnHover(func(in bool) {
+		trigHover.Set(in)
+		if in {
+			if !a.playerPopoverOpen {
+				a.playerPopoverOpen = true
+				a.langPopoverOpen = false
+				a.globalSearchOpen = false
+				a.syncBoundSignals()
+			}
+		} else {
+			scheduleHoverClose()
+		}
+	})
 	trigger.Children(func() {
 		fg := t.subdued
-		if snap.Playing || isLoading || trigHover || a.playerPopoverOpen {
+		if snap.Playing || isLoading || a.playerPopoverOpen {
 			fg = t.foreground
 		}
-		ui.Text(c, title).FontSize(t.text.xs).FontWeight(500).TextColor(fg).MaxWidth(200).SingleLine()
+		tx := ui.Text(title).Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(fg), s.MaxWidth(200), s.SingleLine(true))
+		if fg != t.foreground {
+			tx.Style(s.GroupHover(s.TextColor(t.foreground)))
+		}
 		if isLoading {
-			ui.Spinner(c).FontSize(spinnerSizeSm).TextColor(t.primary)
+			ui.Spinner().Style(s.FontSize(spinnerSizeSm), s.TextColor(t.primary))
 		} else {
-			renderAudioPlaybackIndicator(c, snap.Playing)
+			renderAudioPlaybackIndicator(snap.Playing)
 		}
 	})
 
@@ -242,75 +281,86 @@ func (a *App) renderGlobalMiniPlayer(c *ui.Context, snap musicPlayerSnapshot, ki
 		cardW = 316
 	}
 
-	ui.PopoverBase(c.Key("global-player-popover"), trigger, &a.playerPopoverOpen, func(panel ui.Element) {
-		panel.AttachTo(trigger, ui.AnchorBottomEnd, ui.AnchorTopEnd)
-		hoverZone := ui.Column(c.Key("global-player-hover-zone")).Padding(4, 0, 0, 0)
-		zoneHover := hoverZone.Hovered()
-		if !trigHover && !zoneHover {
-			a.playerPopoverOpen = false
-			c.AnimationFrame()
-		}
+	a.kitPopoverBase(trigger, &a.playerPopoverOpen, ui.Placement{Side: ui.SideBottom, Align: s.End, Offset: 0}, a.markDirty, func(panel ui.Element) {
+		hoverZone := ui.Column().Key("global-player-hover-zone").Style(s.Padding(4, 0, 0, 0))
+		hoverZone.OnHover(func(in bool) {
+			zoneHover.Set(in)
+			if !in {
+				scheduleHoverClose()
+			}
+		})
 
 		hoverZone.Children(func() {
-			card := applyOverlaySurface(c, ui.Column(c.Key("global-player-card")).
-				Width(cardW).Padding(12, 14).Gap(10).Radius(t.radius.xl), shadowOverlay)
+			card := applyOverlaySurface(ui.Column().Key("global-player-card").
+				Style(s.Width(cardW), s.Padding(12, 14), s.Gap(10), s.Radius(t.radius.xl)), shadowOverlay)
 			card.Children(func() {
 				// 0. 列表播放上下文条（展示所属播放列表、曲目序号与直跳曲目详情按钮）
 				if inPlaylist && activePl != nil {
-					ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).
-						Padding(0, 0, 6, 0).BorderWidth(0, 0, hairline, 0).BorderColor(t.border).Children(func() {
-						ui.Row(c).Gap(6).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-							ui.Icon(c, icoPlaylist).Size(iconXs, iconXs).Shrink(0).TextColor(t.primary)
-							ui.Text(c, activePl.Name).FontSize(t.text.xs).FontWeight(500).TextColor(t.subdued).SingleLine().Grow(1).Shrink(1)
+					ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(8), s.Padding(0, 0, 6, 0), s.BorderColor(t.border), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
+						ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
+							ui.Icon(icoPlaylist).Style(s.Width(iconXs), s.Height(iconXs), s.NoShrink(true), s.TextColor(t.primary))
+							ui.Text(activePl.Name).Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(t.subdued), s.SingleLine(true), s.Grow(1), s.Shrink(1))
 							if a.playlistPlayIdx >= 0 && len(activePl.Tracks) > 0 {
-								numText(c, a.tf("shell.player_playlist_progress",
+								numText(a.tf("shell.player_playlist_progress",
 									"cur", strconv.Itoa(a.playlistPlayIdx+1),
 									"total", strconv.Itoa(len(activePl.Tracks)),
-								)).FontSize(t.text.micro).TextColor(t.muted).SingleLine().Shrink(0)
+								)).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true), s.NoShrink(true))
 							}
 						})
-						if kitIconButton(c, "global-player-track-detail-btn", icoMusic, a.tf("shell.player_open_track", "title", title), btnOpts{
+						kitIconButton("global-player-track-detail-btn", icoMusic, a.tf("shell.player_open_track", "title", title), btnOpts{
 							variant: btnGhost,
 							size:    btnSizeXs,
-						}) {
+						}).OnClick(func() {
 							a.playerPopoverOpen = false
 							a.inspectMusicFromOtherTab(kind, id)
-						}
+							a.markDirty()
+						})
 					})
 				}
 
-				// 1. 顶部：曲目名称 + 当前播放时间 / 总时间
+				// 1. 顶部：曲目名称 + 当前播放时间 / 总时间（进度滑块保持持久挂载，避免 150ms 定时刷新打断拖拽）
 				hasDur := snap.HasTrack && snap.Duration > 0
 				maxSec := 1.0
 				if hasDur {
 					maxSec = snap.Duration.Seconds()
 				}
-				a.playerSeekPos = snap.Position.Seconds()
-				if a.playerSeekPos < 0 {
-					a.playerSeekPos = 0
+				initPos := snap.Position.Seconds()
+				if initPos < 0 {
+					initPos = 0
 				}
-				if hasDur && a.playerSeekPos > maxSec {
-					a.playerSeekPos = maxSec
+				if hasDur && initPos > maxSec {
+					initPos = maxSec
 				}
-				curLabel := formatAudioSec(a.playerSeekPos)
+				a.playerSeekPos = initPos
 				durLabel := "--:--"
 				if hasDur {
 					durLabel = formatAudioSec(maxSec)
 				}
-				timeText := fmt.Sprintf("%s / %s", curLabel, durLabel)
 
-				ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Baseline).Gap(10).Children(func() {
-					ui.Text(c, title).FontSize(t.text.sm).FontWeight(600).TextColor(t.foreground).SingleLine().Grow(1).Shrink(1)
-					numText(c, timeText).FontSize(t.text.xs).TextColor(t.muted).SingleLine().Shrink(0)
+				seekSig := ui.NewSignal(initPos)
+				seekHover := ui.NewSignal(false)
+				dragging := false
+
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Baseline), s.Gap(10)).Children(func() {
+					ui.Text(title).Style(s.FontSize(t.text.sm), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true), s.Grow(1), s.Shrink(1))
+					ui.Text(func() string {
+						return fmt.Sprintf("%s / %s", formatAudioSec(seekSig.Get()), durLabel)
+					}).Style(s.FontFeatures("tnum"), s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true), s.NoShrink(true))
 				})
 
 				// 2. 中部：可点击/拖拽的播放进度条
-				seekSlider := ui.SliderBase(c.Key("global-player-seek"), &a.playerSeekPos, 0, maxSec).
-					Label(a.t("shell.player_seek_label")).FillWidth().Height(18).Padding(0, 5).Disabled(!hasDur)
+				seekSlider := ui.SliderBase(seekSig, 0, maxSec).Key("global-player-seek").
+					Label(a.t("shell.player_seek_label")).Style(s.Width(s.Fill), s.Height(18), s.Padding(0, 5)).Disabled(!hasDur)
 				if hasDur {
-					seekSlider.Cursor(ui.CursorPointer)
+					seekSlider.Style(s.Cursor(s.CursorPointer))
 				}
-				seekHover := seekSlider.Hovered()
+				seekSlider.OnPress(func(down bool) {
+					dragging = down
+				})
+				seekSlider.OnHover(func(in bool) {
+					seekHover.Set(in)
+					seekSlider.Repaint()
+				})
 				seekSlider.Draw(func(p *ui.Painter, r ui.Rect) {
 					trackW := r.W - 10
 					if trackW < 1 {
@@ -318,33 +368,55 @@ func (a *App) renderGlobalMiniPlayer(c *ui.Context, snap musicPlayerSnapshot, ki
 					}
 					ratio := float32(0)
 					if hasDur && maxSec > 0 {
-						ratio = min(max(float32(a.playerSeekPos/maxSec), 0), 1)
+						ratio = min(max(float32(seekSig.Peek()/maxSec), 0), 1)
 					}
 					trackY := r.Y + (r.H-4)/2
 					p.Fill(ui.Rect{X: r.X + 5, Y: trackY, W: trackW, H: 4}, t.border, 2)
 					if ratio > 0 {
 						p.Fill(ui.Rect{X: r.X + 5, Y: trackY, W: trackW * ratio, H: 4}, t.primary, 2)
 					}
-					if hasDur && (seekHover || snap.Playing) {
+					if hasDur && (seekHover.Peek() || snap.Playing) {
 						thumbX := r.X + 5 + trackW*ratio - 5
 						p.Fill(ui.Rect{X: thumbX, Y: r.Y + (r.H-10)/2, W: 10, H: 10}, t.primary, 5)
 					}
 				})
-				if seekSlider.Changed() && hasDur && a.musicPlayer != nil {
-					a.musicPlayer.Seek(time.Duration(a.playerSeekPos * float64(time.Second)))
-				}
+				ui.Effect(func() {
+					seekSig.Get()
+					seekSlider.Repaint()
+				})
+				ui.Watch(a.rx.tickRev.Get, func(_, _ uint64) {
+					if dragging || !hasDur || a.musicPlayer == nil {
+						return
+					}
+					liveSnap := a.musicPlayer.Snapshot()
+					if !liveSnap.HasTrack || liveSnap.Duration <= 0 {
+						return
+					}
+					pos := min(max(liveSnap.Position.Seconds(), 0), maxSec)
+					a.playerSeekPos = pos
+					if seekSig.Peek() != pos {
+						seekSig.Set(pos)
+					}
+				})
+				seekSlider.OnChange(func() {
+					a.playerSeekPos = seekSig.Peek()
+					if hasDur && a.musicPlayer != nil {
+						a.musicPlayer.Seek(time.Duration(a.playerSeekPos * float64(time.Second)))
+					}
+				})
 
 				// 3. 底部：左侧播放控制组 + 右侧跳转按钮（单曲模式跳曲目详情，列表模式跳播放列表）
-				ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(6).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(6)).Children(func() {
 					btnGap := float32(4)
 					if inPlaylist {
 						btnGap = 2
 					}
-					ui.Row(c).AlignItems(ui.Center).Gap(btnGap).Children(func() {
+					ui.Row().Style(s.Align(s.Center), s.Gap(btnGap)).Children(func() {
 						if inPlaylist {
-							if renderMiniTransportButton(c, "global-player-prev-btn", icoSkipBack, a.t("shell.player_prev"), false) {
+							renderMiniTransportButton("global-player-prev-btn", icoSkipBack, a.t("shell.player_prev"), false).OnClick(func() {
 								a.playPlaylistPrev()
-							}
+								a.markDirty()
+							})
 						}
 
 						toggleIco := icoPlay
@@ -353,34 +425,39 @@ func (a *App) renderGlobalMiniPlayer(c *ui.Context, snap musicPlayerSnapshot, ki
 							toggleIco = icoPause
 							toggleTip = a.t("shell.player_pause")
 						}
-						if renderMiniTransportButton(c, "global-player-toggle-btn", toggleIco, toggleTip, snap.Playing) {
+						renderMiniTransportButton("global-player-toggle-btn", toggleIco, toggleTip, snap.Playing).OnClick(func() {
 							a.musicPlayer.TogglePlayPause(a.win)
-						}
+							a.markDirty()
+						})
 
 						if inPlaylist {
-							if renderMiniTransportButton(c, "global-player-next-btn", icoSkipForward, a.t("shell.player_next"), false) {
+							renderMiniTransportButton("global-player-next-btn", icoSkipForward, a.t("shell.player_next"), false).OnClick(func() {
 								a.playPlaylistNext()
-							}
+								a.markDirty()
+							})
 						}
 
-						if renderMiniTransportButton(c, "global-player-stop-btn", icoStop, a.t("shell.player_stop"), false) {
+						renderMiniTransportButton("global-player-stop-btn", icoStop, a.t("shell.player_stop"), false).OnClick(func() {
 							a.stopMusicPlayback()
-						}
+							a.markDirty()
+						})
 
 						if inPlaylist {
 							modeTip := a.tf("playlists.mode_switch_tip", "mode", a.playlistModeLabel(a.playlistMode))
-							if renderMiniTransportButton(c, "global-player-mode-btn", playlistModeIcon(a.playlistMode), modeTip, true) {
+							renderMiniTransportButton("global-player-mode-btn", playlistModeIcon(a.playlistMode), modeTip, true).OnClick(func() {
 								a.cyclePlaylistMode()
-							}
+								a.markDirty()
+							})
 						} else {
 							loopTip := a.t("music.loop_off")
 							if snap.Loop {
 								loopTip = a.t("music.loop_on")
 							}
-							if renderMiniTransportButton(c, "global-player-loop-btn", icoRepeat, loopTip, snap.Loop) {
+							renderMiniTransportButton("global-player-loop-btn", icoRepeat, loopTip, snap.Loop).OnClick(func() {
 								a.musicPlayer.ToggleLoop()
 								a.standaloneMusicLoop = a.musicPlayer.Snapshot().Loop
-							}
+								a.markDirty()
+							})
 						}
 
 						volIco := icoVolume
@@ -389,9 +466,10 @@ func (a *App) renderGlobalMiniPlayer(c *ui.Context, snap musicPlayerSnapshot, ki
 							volIco = icoVolumeMute
 							volTip = a.t("music.unmute")
 						}
-						if renderMiniTransportButton(c, "global-player-mute-btn", volIco, volTip, false) {
+						renderMiniTransportButton("global-player-mute-btn", volIco, volTip, false).OnClick(func() {
 							a.musicPlayer.ToggleMute()
-						}
+							a.markDirty()
+						})
 					})
 
 					jumpLabel := a.t("shell.player_jump_btn")
@@ -400,47 +478,45 @@ func (a *App) renderGlobalMiniPlayer(c *ui.Context, snap musicPlayerSnapshot, ki
 						jumpLabel = a.t("shell.player_jump_playlist_btn")
 						jumpTip = a.tf("shell.player_open_playlist", "name", activePl.Name)
 					}
-					jumpBtn := ui.ButtonBase(c.Key("global-player-jump-btn")).Label(jumpTip).
-						Height(26).Padding(0, 9).Radius(t.radius.md).Gap(5).
-						AlignItems(ui.Center).Shrink(0).
-						Background(t.background).Border(strokeWidth, t.input).
-						Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
-					if jumpBtn.Hovered() {
-						if jumpBtn.Pressed() {
-							jumpBtn.Background(t.hover.Mix(t.foreground, 0.05))
-						} else {
-							jumpBtn.Background(t.hover)
-						}
-					}
-					kitTooltip(c, jumpBtn, jumpTip)
+					jumpBtn := ui.ButtonBase().Key("global-player-jump-btn").Label(jumpTip).Style(
+						s.Height(26), s.Padding(0, 9), s.Radius(t.radius.md), s.Gap(5), s.Align(s.Center),
+						s.NoShrink(true), s.Background(t.background), s.BorderWidth(strokeWidth), s.BorderColor(t.input),
+						s.Cursor(s.CursorPointer), colorTransition(motionFast),
+						s.Hover(s.Background(t.hover)),
+						s.Pressed(s.Background(t.hover.Mix(t.foreground, 0.05))),
+					)
+					kitTooltip(jumpBtn, jumpTip)
 					jumpBtn.Children(func() {
-						ui.Text(c, jumpLabel).FontSize(t.text.xs).FontWeight(500).TextColor(t.foreground).SingleLine()
-						ui.Icon(c, icoExternalLink).Size(iconXs, iconXs).Shrink(0).TextColor(t.muted)
+						ui.Text(jumpLabel).Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(t.foreground), s.SingleLine(true))
+						ui.Icon(icoExternalLink).Style(s.Width(iconXs), s.Height(iconXs), s.NoShrink(true), s.TextColor(t.muted))
 					})
-					if jumpBtn.Clicked() {
+					jumpBtn.OnClick(func() {
 						a.playerPopoverOpen = false
 						if inPlaylist && activePl != nil {
 							a.inspectPlaylistFromMiniPlayer(activePl.ID)
 						} else {
 							a.inspectMusicFromOtherTab(kind, id)
 						}
-					}
+						a.markDirty()
+					})
 				})
 			})
 		})
 	})
+
 }
 
 // renderAudioPlaybackIndicator 绘制播放组件右侧的声波指示图标：播放时平滑律动，暂停时静止低矮。
-func renderAudioPlaybackIndicator(c *ui.Context, playing bool) {
-	renderAudioPlaybackIndicatorKeyed(c, "global-player-indicator", playing)
+func renderAudioPlaybackIndicator(playing bool) {
+	renderAudioPlaybackIndicatorKeyed("global-player-indicator", playing)
 }
 
 // renderAudioPlaybackIndicatorKeyed 使用指定键绘制声波指示图标，避免多处同帧渲染产生键冲突。
-func renderAudioPlaybackIndicatorKeyed(c *ui.Context, key any, playing bool) {
-	t := themeOf(c)
-	reduceMotion := c.Preferences().ReduceMotion
-	ui.Box(c.Key(key)).Size(iconSm, iconSm).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
+func renderAudioPlaybackIndicatorKeyed(key any, playing bool) {
+	c := ui.Current()
+	t := themeOf()
+	reduceMotion := ui.Untrack(func() bool { return c.Preferences().ReduceMotion })
+	ui.Box().Key(key).Style(s.Width(iconSm), s.Height(iconSm), s.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
 		const (
 			barCount = 3
 			barW     = float32(2)
@@ -451,7 +527,7 @@ func renderAudioPlaybackIndicatorKeyed(c *ui.Context, key any, playing bool) {
 		midY := r.Y + r.H/2
 
 		if playing && !reduceMotion {
-			p.After(45 * time.Millisecond)
+			p.RepaintAfter(45 * time.Millisecond)
 			phase := float64(p.Now().UnixMilli()%1080) / 1080.0 * 2 * math.Pi
 			offsets := [barCount]float64{0, 2.1, 4.2}
 			for i := range barCount {
@@ -476,38 +552,41 @@ func renderAudioPlaybackIndicatorKeyed(c *ui.Context, key any, playing bool) {
 	})
 }
 
-func renderMiniTransportButton(c *ui.Context, key any, ico *ui.SVG, tip string, active bool) bool {
-	t := themeOf(c)
-	b := ui.ButtonBase(c.Key(key)).Label(tip).Size(28, 28).Radius(t.radius.md).
-		Center().Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
+func renderMiniTransportButton(key any, ico *ui.SVG, tip string, active bool) ui.Element {
+	t := themeOf()
+	b := ui.ButtonBase().Key(key).Label(tip).Group().Style(
+		s.Width(28), s.Height(28), s.Radius(t.radius.md),
+		s.Align(s.Center), s.Justify(s.Center),
+		s.Cursor(s.CursorPointer), colorTransition(motionFast),
+	)
 	fg := t.muted
 	if active {
-		b.Background(t.accentSoft)
+		b.Style(
+			s.Background(t.accentSoft),
+			s.Hover(s.Background(t.accentSoft.Mix(t.primary, 0.12))),
+			s.Pressed(s.Background(t.tint(2))),
+		)
 		fg = t.primary
-	}
-	if b.Hovered() {
-		if b.Pressed() {
-			b.Background(t.tint(2))
-		} else if active {
-			b.Background(t.accentSoft.Mix(t.primary, 0.12))
-		} else {
-			b.Background(t.tint(1))
-		}
-		if !active {
-			fg = t.foreground
-		}
+	} else {
+		b.Style(
+			s.Hover(s.Background(t.tint(1))),
+			s.Pressed(s.Background(t.tint(2))),
+		)
 	}
 	if tip != "" {
-		kitTooltip(c, b, tip)
+		kitTooltip(b, tip)
 	}
 	b.Children(func() {
-		ui.Icon(c, ico).Size(iconSm, iconSm).TextColor(fg)
+		ic := ui.Icon(ico).Style(s.Width(iconSm), s.Height(iconSm), s.TextColor(fg))
+		if !active {
+			ic.Style(s.GroupHover(s.TextColor(t.foreground)))
+		}
 	})
-	return b.Clicked()
+	return b
 }
 
-func (a *App) renderGlobalThemeButton(c *ui.Context) {
-	t := themeOf(c)
+func (a *App) renderGlobalThemeButton() {
+	t := themeOf()
 	ico := icoSun
 	tip := a.t("shell.switch_to_dark")
 	nextTheme := "dark"
@@ -516,22 +595,24 @@ func (a *App) renderGlobalThemeButton(c *ui.Context) {
 		tip = a.t("shell.switch_to_light")
 		nextTheme = "light"
 	}
-	if kitIconButton(c, "global-theme-btn", ico, tip, btnOpts{variant: btnGhost, size: btnSizeSm}) {
+	kitIconButton("global-theme-btn", ico, tip, btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
 		a.langPopoverOpen = false
 		a.playerPopoverOpen = false
 		a.globalSearchOpen = false
 		a.SetThemeMode(nextTheme)
-	}
+		a.markDirty()
+	})
 }
 
-func (a *App) renderGlobalGitHubButton(c *ui.Context) {
+func (a *App) renderGlobalGitHubButton() {
 	tip := a.t("shell.open_github")
-	if kitIconButton(c, "global-github-btn", icoGitHub, tip, btnOpts{variant: btnGhost, size: btnSizeSm}) {
+	kitIconButton("global-github-btn", icoGitHub, tip, btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
 		a.langPopoverOpen = false
 		a.playerPopoverOpen = false
 		a.globalSearchOpen = false
-		a.openExternalURL(c, projectGitHubRepoURL)
-	}
+		a.openExternalURL(projectGitHubRepoURL)
+		a.markDirty()
+	})
 }
 
 func shortLanguageLabel(lang i18n.Lang) string {
@@ -546,99 +627,112 @@ func shortLanguageLabel(lang i18n.Lang) string {
 }
 
 // renderTitleLanguageButton 在全局控制栏渲染「文A」图标与精简语言简称（中/日/EN）及下拉菜单。
-func (a *App) renderTitleLanguageButton(c *ui.Context) {
-	t := themeOf(c)
+func (a *App) renderTitleLanguageButton() {
+	t := themeOf()
 	curLang := a.Language()
 	shortLbl := shortLanguageLabel(curLang)
 
-	btn := ui.ButtonBase(c.Key("title-lang-btn")).Label(a.t("lang.switch_tip")).
-		Height(28).Padding(0, 7).Radius(t.radius.md).Gap(4).
-		AlignItems(ui.Center).Shrink(0).
-		Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
-	if a.langPopoverOpen || btn.Hovered() {
-		btn.Background(t.tint(1))
+	btn := ui.ButtonBase().Key("title-lang-btn").Label(a.t("lang.switch_tip")).Group().Style(
+		s.Height(28), s.Padding(0, 7), s.Radius(t.radius.md), s.Gap(4), s.Align(s.Center),
+		s.NoShrink(true), s.Cursor(s.CursorPointer), colorTransition(motionFast),
+		s.Hover(s.Background(t.tint(1))),
+	)
+	if a.langPopoverOpen {
+		btn.Style(s.Background(t.tint(1)))
 	}
-	kitTooltip(c, btn, a.t("lang.switch_tip"))
+	kitTooltip(btn, a.t("lang.switch_tip"))
 	btn.Children(func() {
 		fg := t.subdued
-		if a.langPopoverOpen || btn.Hovered() {
+		if a.langPopoverOpen {
 			fg = t.foreground
 		}
 		if a.langSwitching {
-			ui.Spinner(c).FontSize(iconSm).TextColor(t.primary)
+			ui.Spinner().Style(s.FontSize(iconSm), s.TextColor(t.primary))
 		} else {
-			ui.Icon(c, icoLangWenA).Size(15, 15).Shrink(0).TextColor(fg)
+			ic := ui.Icon(icoLangWenA).Style(s.Width(15), s.Height(15), s.NoShrink(true), s.TextColor(fg))
+			if !a.langPopoverOpen {
+				ic.Style(s.GroupHover(s.TextColor(t.foreground)))
+			}
 		}
-		ui.Text(c, shortLbl).FontSize(t.text.xs).FontWeight(500).TextColor(fg).SingleLine()
-		ui.Icon(c, icoChevronDown).Size(iconXs, iconXs).Shrink(0).TextColor(t.muted)
+		tx := ui.Text(shortLbl).Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(fg), s.SingleLine(true))
+		if !a.langPopoverOpen {
+			tx.Style(s.GroupHover(s.TextColor(t.foreground)))
+		}
+		ui.Icon(icoChevronDown).Style(s.Width(iconXs), s.Height(iconXs), s.NoShrink(true), s.TextColor(t.muted))
 	})
-	if btn.Clicked() {
+	btn.OnClick(func() {
 		a.playerPopoverOpen = false
 		a.langPopoverOpen = !a.langPopoverOpen
-	}
+		a.markDirty()
+	})
 
-	ui.PopoverBase(c.Key("title-lang-popover"), btn, &a.langPopoverOpen, func(panel ui.Element) {
-		applyOverlaySurface(c, panel.AttachTo(btn, ui.AnchorBottomEnd, ui.AnchorTopEnd).
-			Margin(4, 0, 0, 0).Width(156).Padding(4).Radius(t.radius.lg), shadowOverlay)
-		ui.Column(c).FillWidth().Gap(2).Children(func() {
+	a.kitPopoverBase(btn, &a.langPopoverOpen, ui.Placement{Side: ui.SideBottom, Align: s.End, Offset: 4}, a.markDirty, func(panel ui.Element) {
+		applyOverlaySurface(panel.Style(s.Width(156), s.Padding(4), s.Radius(t.radius.lg)), shadowOverlay)
+		ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 			for _, opt := range i18n.SupportedLangs {
 				active := curLang == opt.Code
-				row := ui.ButtonBase(c.Key("title-lang-opt-"+string(opt.Code))).Label(opt.Autonym).
-					FillWidth().Height(28).Padding(0, 8).Radius(t.radius.md).
-					Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(6).
-					Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
-				if row.Hovered() {
-					row.Background(t.tint(1.25))
-				}
+				row := ui.ButtonBase().Key("title-lang-opt-"+string(opt.Code)).Label(opt.Autonym).Style(
+					s.Width(s.Fill), s.Height(28), s.Padding(0, 8), s.Radius(t.radius.md),
+					s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(6),
+					s.Cursor(s.CursorPointer), colorTransition(motionFast),
+					s.Hover(s.Background(t.tint(1.25))),
+				)
 				row.Children(func() {
 					fw := 400
 					if active {
 						fw = 600
 					}
-					ui.Text(c, opt.Autonym).FontSize(t.text.xs).FontWeight(fw).TextColor(t.foreground).SingleLine().Grow(1).Shrink(1)
+					ui.Text(opt.Autonym).Style(s.FontSize(t.text.xs), s.FontWeight(s.Weight(fw)), s.TextColor(t.foreground), s.SingleLine(true), s.Grow(1), s.Shrink(1))
 					if active {
-						ui.Icon(c, icoCheck).Size(iconXs, iconXs).Shrink(0).TextColor(t.primary)
+						ui.Icon(icoCheck).Style(s.Width(iconXs), s.Height(iconXs), s.NoShrink(true), s.TextColor(t.primary))
 					}
 				})
-				if row.Clicked() {
+				optCode := opt.Code
+				row.OnClick(func() {
 					a.langPopoverOpen = false
 					if !active {
-						a.SetLanguage(opt.Code)
+						a.SetLanguage(optCode)
 					}
-				}
+					a.markDirty()
+				})
 			}
 		})
 	})
+
 }
 
 // renderBrandMenu 左上角可点击品牌菜单，收拢全局辅助工具。
-func (a *App) renderBrandMenu(c *ui.Context) {
-	t := themeOf(c)
-	b := ui.ButtonBase(c.Key("brand-menu-btn")).Label(appBrandTitle).
-		Height(28).Padding(0, 8, 0, 6).Radius(t.radius.md).Gap(7).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
-	if b.Hovered() {
-		b.Background(t.tint(1))
-	}
+func (a *App) renderBrandMenu() {
+	t := themeOf()
+	b := ui.ButtonBase().Key("brand-menu-btn").Label(appBrandTitle).Style(
+		s.Height(28), s.Padding(0, 8, 0, 6), s.Radius(t.radius.md), s.Gap(7), s.Align(s.Center),
+		s.Cursor(s.CursorPointer), colorTransition(motionFast),
+		s.Hover(s.Background(t.tint(1))),
+	)
 	b.Menu(func(m *ui.Menu) {
-		if m.Item(a.t("menu.export_csv")).Chosen() {
+		applyContextMenuStyle(m)
+		m.Item(a.t("menu.export_csv")).OnClick(func() {
 			a.openExportModal()
-		}
-		if m.Item(a.t("menu.snapshot_manager")).Disabled(a.backupSvc == nil).Chosen() {
+			a.markDirty()
+		})
+		m.Item(a.t("menu.snapshot_manager")).Disabled(a.backupSvc == nil).OnClick(func() {
 			a.navigateTab(tabDiff)
 			a.openSnapshotManager()
-		}
+			a.markDirty()
+		})
 		m.Separator()
-		if m.Item(a.t("menu.settings")).Chosen() {
+		m.Item(a.t("menu.settings")).OnClick(func() {
 			a.navigateTab(tabSettings)
-		}
+			a.markDirty()
+		})
 		m.Separator()
-		if m.Item(a.t("menu.check_update")).Chosen() {
+		m.Item(a.t("menu.check_update")).OnClick(func() {
 			a.openManualUpdateCheck()
-		}
+			a.markDirty()
+		})
 	})
 	b.Children(func() {
-		a.renderBrandCaption(c)
+		a.renderBrandCaption()
 	})
 }
 
@@ -751,8 +845,8 @@ func (a *App) formatGlobalHitMeta(hit gamedata.GlobalSearchHit) string {
 }
 
 // renderPageSearchInput 绘制各模块页面内统一的内置搜索栏，保持一致的尺寸、图标、清零与 Ctrl+F 聚焦体验。
-func (a *App) renderPageSearchInput(c *ui.Context, key string, val *string, placeholder, label string, onChanged func()) {
-	inp := kitInput(c, key, val, kitInputOpts{
+func (a *App) renderPageSearchInput(key string, val *string, placeholder, label string, onChanged func()) {
+	inp := kitInput(key, val, kitInputOpts{
 		placeholder: placeholder,
 		label:       label,
 		size:        btnSizeSm,
@@ -760,21 +854,26 @@ func (a *App) renderPageSearchInput(c *ui.Context, key string, val *string, plac
 		leading:     icoSearch,
 		shortcut:    shortcutLabel("F"),
 		clearable:   true,
+		sig:         a.strSig(val),
 	})
+	a.rx.pageSearchInputEl = inp
 	if a.focusPageSearch {
 		inp.Focus()
 		a.focusPageSearch = false
 	}
-	if inp.Changed() && onChanged != nil {
-		onChanged()
-	}
+	inp.OnChange(func() {
+		if onChanged != nil {
+			onChanged()
+		}
+		a.markSearchDirty()
+	})
 }
 
-func (a *App) renderTitleSearch(c *ui.Context) {
-	t := themeOf(c)
+func (a *App) renderTitleSearch() {
+	t := themeOf()
 	sc := shortcutLabel("K")
-	ui.Box(c).Width(420).MinWidth(200).Shrink(1).Children(func() {
-		inp, anchor := kitInputWithContainer(c, "title-search-global", &a.globalSearchQ, kitInputOpts{
+	ui.Box().Style(s.Width(420), s.MinWidth(200), s.Shrink(1)).Children(func() {
+		inp, anchor := kitInputWithContainer("title-search-global", &a.globalSearchQ, kitInputOpts{
 			placeholder: a.t("search.global_placeholder"),
 			label:       a.t("search.global_label"),
 			size:        btnSizeSm,
@@ -782,7 +881,9 @@ func (a *App) renderTitleSearch(c *ui.Context) {
 			leading:     icoSearch,
 			shortcut:    sc,
 			clearable:   true,
+			sig:         a.strSig(&a.globalSearchQ),
 		})
+		a.rx.globalSearchInputEl = inp
 
 		if a.focusSearch {
 			inp.Focus()
@@ -791,11 +892,12 @@ func (a *App) renderTitleSearch(c *ui.Context) {
 				a.refreshGlobalSearch()
 				a.globalSearchOpen = true
 				a.globalSearchIdx = a.defaultGlobalSearchIdx()
+				a.syncBoundSignals()
 			}
 		}
 
-		if inp.Changed() {
-			a.globalSearchScroll.Y = 0
+		inp.OnChange(func() {
+			resetScroll(a.globalSearchScroll)
 			if strings.TrimSpace(a.globalSearchQ) == "" {
 				a.globalSearchOpen = false
 				a.globalSearchRes = gamedata.GlobalSearchResult{}
@@ -805,472 +907,558 @@ func (a *App) renderTitleSearch(c *ui.Context) {
 				a.globalSearchOpen = true
 				a.globalSearchIdx = a.defaultGlobalSearchIdx()
 			}
-		} else if inp.Clicked() && !a.globalSearchOpen && strings.TrimSpace(a.globalSearchQ) != "" {
-			a.globalSearchScroll.Y = 0
-			a.refreshGlobalSearch()
-			a.globalSearchOpen = true
-			a.globalSearchIdx = a.defaultGlobalSearchIdx()
-		}
-
-		hits := a.globalSearchRes.Hits
-		targets := a.globalJumpTargets()
-		totalActions := len(hits) + len(targets)
-		if totalActions > 0 && (a.globalSearchIdx < 0 || a.globalSearchIdx >= totalActions) {
-			a.globalSearchIdx = a.defaultGlobalSearchIdx()
-		}
-
-		if totalActions > 0 {
-			if a.globalSearchOpen {
-				if inp.Shortcut(0, ui.KeyDown) {
-					a.globalSearchIdx = (a.globalSearchIdx + 1) % totalActions
-					a.globalSearchScrollTo = true
-				}
-				if inp.Shortcut(0, ui.KeyUp) {
-					a.globalSearchIdx = (a.globalSearchIdx - 1 + totalActions) % totalActions
-					a.globalSearchScrollTo = true
-				}
-			} else if strings.TrimSpace(a.globalSearchQ) != "" && inp.Shortcut(0, ui.KeyDown) {
+			a.markGlobalSearchDirty()
+		})
+		inp.OnClick(func() {
+			if !a.globalSearchOpen && strings.TrimSpace(a.globalSearchQ) != "" {
+				resetScroll(a.globalSearchScroll)
 				a.refreshGlobalSearch()
 				a.globalSearchOpen = true
 				a.globalSearchIdx = a.defaultGlobalSearchIdx()
-				a.globalSearchScrollTo = true
+				a.markGlobalSearchDirty()
 			}
-		}
-
-		if inp.Submitted() && strings.TrimSpace(a.globalSearchQ) != "" {
-			if !a.globalSearchOpen {
-				a.refreshGlobalSearch()
-				hits = a.globalSearchRes.Hits
-				a.globalSearchIdx = a.defaultGlobalSearchIdx()
+		})
+		inp.OnTextKey(func(k ui.TextKey) bool {
+			if k.Mods != 0 {
+				return false
 			}
-			a.executeGlobalSearchAction(a.globalSearchIdx)
-		}
+			hits := a.globalSearchRes.Hits
+			targets := a.globalJumpTargets()
+			totalActions := len(hits) + len(targets)
+			switch k.Key {
+			case ui.KeyDown:
+				if totalActions == 0 {
+					return false
+				}
+				if a.globalSearchOpen {
+					a.globalSearchIdx = (a.globalSearchIdx + 1) % totalActions
+					a.globalSearchScrollTo = true
+					a.markGlobalSearchDirty()
+					return true
+				}
+				if strings.TrimSpace(a.globalSearchQ) != "" {
+					a.refreshGlobalSearch()
+					a.globalSearchOpen = true
+					a.globalSearchIdx = a.defaultGlobalSearchIdx()
+					a.globalSearchScrollTo = true
+					a.markGlobalSearchDirty()
+					return true
+				}
+			case ui.KeyUp:
+				if a.globalSearchOpen && totalActions > 0 {
+					a.globalSearchIdx = (a.globalSearchIdx - 1 + totalActions) % totalActions
+					a.globalSearchScrollTo = true
+					a.markGlobalSearchDirty()
+					return true
+				}
+			}
+			return false
+		})
+		inp.OnSubmit(func() {
+			if strings.TrimSpace(a.globalSearchQ) != "" {
+				if !a.globalSearchOpen {
+					a.refreshGlobalSearch()
+					a.globalSearchIdx = a.defaultGlobalSearchIdx()
+				}
+				a.executeGlobalSearchAction(a.globalSearchIdx)
+				a.markDirty()
+			}
+		})
 
-		ui.PopoverBase(c.Key("global-search-popover"), anchor, &a.globalSearchOpen, func(panel ui.Element) {
+		a.kitPopoverBase(anchor, &a.globalSearchOpen, ui.Placement{Side: ui.SideBottom, Align: s.Start, Offset: 6}, a.markGlobalSearchDirty, func(panel ui.Element) {
 			panel.KeepFocus()
 			// 固定高度并内置结果区滚动、底部跳转区常驻，避免搜索结果数变化导致面板高度抖动
-			applyOverlaySurface(c, panel.AttachTo(anchor, ui.AnchorBottomStart, ui.AnchorTopStart).
-				Margin(6, 0, 0, 0).Width(480).Height(448).Clip().Radius(t.radius.xl), shadowOverlay)
+			applyOverlaySurface(panel.Style(s.Width(480), s.Height(448), s.Overflow(s.Clip), s.Radius(t.radius.xl)), shadowOverlay)
 
-			ui.Column(c).Fill().Padding(6).Gap(0).Children(func() {
-				// 1. 顶部结果摘要栏（固定高度）
-				ui.Row(c).FillWidth().Shrink(0).Padding(4, 8, 4, 8).Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, a.t("search.global_matches_header")).FontSize(t.text.micro).FontWeight(500).TextColor(t.muted).SingleLine()
-					if a.globalSearchRes.TotalMatched > len(hits) {
-						numText(c, a.tf("search.global_matches_capped",
-							"shown", formatInt(len(hits)),
-							"count", formatInt(a.globalSearchRes.TotalMatched),
-						)).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
-					} else if a.globalSearchRes.TotalMatched > 0 {
-						numText(c, a.tf("search.global_matches_count", "count", formatInt(a.globalSearchRes.TotalMatched))).
-							FontSize(t.text.micro).TextColor(t.muted).SingleLine()
-					}
-				})
-
-				// 2. 中部匹配结果区（占满剩余弹性高度并内部滚动）
-				ui.Scroll(c.Key("global-search-scroll")).TrackScroll(&a.globalSearchScroll).Grow(1).Shrink(1).FillWidth().Children(func() {
-					if len(hits) == 0 {
-						ui.Column(c).FillWidth().Padding(28, 12).Center().Children(func() {
-							ui.Text(c, a.t("search.global_no_matches")).FontSize(t.text.xs).TextColor(t.muted).TextAlign(ui.Center)
-						})
-					} else {
-						ui.Column(c).FillWidth().Gap(2).Children(func() {
-							for i, hit := range hits {
-								active := a.globalSearchIdx == i
-								modLabel, pillKind, fallbackIco := a.globalHitBadgeAndIcon(hit.Kind)
-								btn := ui.ButtonBase(c.Key(fmt.Sprintf("gs-hit-%s-%d", hit.Kind, hit.ID))).
-									Label(hit.Title).FillWidth().Padding(6, 8).Gap(8).Radius(t.radius.md).
-									Justify(ui.SpaceBetween).AlignItems(ui.Center).
-									Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
-								if btn.Hovered() || active {
-									btn.Background(t.tint(1.25))
-								}
-								if active && a.globalSearchScrollTo {
-									btn.ScrollIntoView()
-									a.globalSearchScrollTo = false
-								}
-								btn.Children(func() {
-									ui.Row(c).Gap(8).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-										if hit.IconID > 0 {
-											a.drawGameIcon(c, hit.IconID, false, 28, t.radius.md)
-										} else {
-											ui.Box(c).Size(28, 28).Shrink(0).Radius(t.radius.md).Background(t.card).Border(hairline, t.border).Center().Children(func() {
-												ui.Icon(c, fallbackIco).Size(iconSm, iconSm).TextColor(t.muted)
-											})
-										}
-										ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-											ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Baseline).Children(func() {
-												fw := 500
-												if active {
-													fw = 600
-												}
-												ui.Text(c, hit.Title).FontSize(t.text.sm).FontWeight(fw).TextColor(t.foreground).SingleLine().Shrink(1)
-												if hit.MatchedAlias != "" {
-													ui.Text(c, hit.MatchedAlias).FontSize(t.text.micro).TextColor(t.muted).SingleLine().Shrink(1)
-												}
-											})
-											numText(c, a.formatGlobalHitMeta(hit)).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
-										})
-									})
-									ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-										if a.isNewGlobalHit(hit) {
-											a.drawLatestBadge(c)
-										}
-										drawPill(c, modLabel, pillKind)
-									})
-								})
-								if btn.Clicked() {
-									a.openGlobalSearchHit(hit)
-								}
-								if recKind := globalHitToRecordKind(hit); recKind != "" {
-									a.attachRecordContextMenu(c, btn, recKind, hit.ID)
-								}
-							}
-						})
-					}
-				})
-
-				kitSeparator(c, false).Margin(4, 6)
-
-				// 3. 底部固定跳转搜索区（2 列紧凑排布，始终显示且不挤压上方结果滚动区）
-				ui.Column(c).FillWidth().Shrink(0).Gap(2).Children(func() {
-					ui.Row(c).FillWidth().Padding(2, 8, 2, 8).Children(func() {
-						ui.Text(c, a.t("search.global_jump_header")).FontSize(t.text.micro).FontWeight(500).TextColor(t.muted).SingleLine()
-					})
-
-					trimmedQ := strings.TrimSpace(a.globalSearchQ)
-					for rowStart := 0; rowStart < len(targets); rowStart += 2 {
-						ui.Row(c).FillWidth().Gap(2).Children(func() {
-							for col := 0; col < 2; col++ {
-								j := rowStart + col
-								if j >= len(targets) {
-									ui.Box(c).Grow(1).Shrink(1).MinWidth(0)
-									continue
-								}
-								jt := targets[j]
-								actionIdx := len(hits) + j
-								active := a.globalSearchIdx == actionIdx
-								isCurrent := jt.tab == a.tab
-								actionLabel := a.tf("search.global_jump_action", "module", jt.label)
-								row := ui.ButtonBase(c.Key(fmt.Sprintf("gs-jump-%d", jt.tab))).
-									Label(actionLabel).Grow(1).Shrink(1).MinWidth(0).Height(26).Padding(0, 8).Gap(6).Radius(t.radius.md).
-									Justify(ui.SpaceBetween).AlignItems(ui.Center).
-									Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
-								if row.Hovered() || active {
-									row.Background(t.tint(1.25))
-								}
-								if active && a.globalSearchScrollTo {
-									a.globalSearchScrollTo = false
-								}
-								row.Children(func() {
-									ui.Row(c).Gap(6).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-										icoCol := t.muted
-										if active || row.Hovered() {
-											icoCol = t.primary
-										}
-										ui.Icon(c, jt.icon).Size(iconSm, iconSm).Shrink(0).TextColor(icoCol)
-										ui.Text(c, actionLabel).FontSize(t.text.xs).FontWeight(500).TextColor(t.foreground).SingleLine().Shrink(0)
-										if trimmedQ != "" && !isCurrent {
-											ui.Text(c, formatQuotedQuery(a.Language(), trimmedQ)).FontSize(t.text.micro).TextColor(t.muted).SingleLine().Grow(1).Shrink(1)
-										}
-									})
-									ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-										if isCurrent {
-											drawPill(c, a.t("search.global_current_page"), pillOutline)
-										}
-										ui.Icon(c, icoArrowRight).Size(iconXs, iconXs).TextColor(t.muted)
-									})
-								})
-								if row.Clicked() {
-									a.jumpToModuleSearch(jt.tab)
-								}
-							}
-						})
-					}
-				})
-			})
-		})
-	})
-}
-
-// renderShellBody 绘制主体容器：左通透可折叠侧栏 + 右主面板内容区。
-func (a *App) renderShellBody(c *ui.Context) {
-	const edgeGap float32 = 8
-	row := ui.Row(c).Grow(1).Shrink(1).FillWidth().AlignItems(ui.Stretch).Padding(0, edgeGap, edgeGap, edgeGap)
-
-	target := a.sidebarW
-	if a.sidebarHidden {
-		target = 0
-	}
-	visibleW := row.Animate("sb-width", target, motionBase)
-
-	row.Children(func() {
-		if visibleW > 1 {
-			ui.Row(c).Width(visibleW).FillHeight().Shrink(0).ClipX().Children(func() {
-				ui.Column(c).Width(a.sidebarW).FillHeight().Shrink(0).Translate(visibleW-a.sidebarW, 0).
-					Disabled(a.sidebarHidden).Children(func() {
-					a.renderSidebar(c)
-				})
-			})
-
-			if !a.sidebarHidden {
-				renderSplitterGrip(c, "sb-grip", &a.sidebarW, sidebarMinWidth, sidebarMaxWidth, edgeGap, a.t("shell.resize_sidebar"))
-			}
-		}
-
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).FillHeight().Children(func() {
-			switch a.tab {
-			case tabQuests:
-				a.renderQuestsView(c)
-			case tabLeves:
-				a.renderLevesView(c)
-			case tabAchievements:
-				a.renderAchievementsView(c)
-			case tabDuties:
-				a.renderDutiesView(c)
-			case tabMounts:
-				a.renderMountsView(c)
-			case tabCompanions:
-				a.renderCompanionsView(c)
-			case tabTripleTriad:
-				a.renderTripleTriadView(c)
-			case tabActions:
-				a.renderActionsView(c)
-			case tabMusic:
-				a.renderMusicView(c)
-			case tabIcons:
-				a.renderIconsView(c)
-			case tabRecent:
-				a.renderRecentView(c)
-			case tabFavorites:
-				a.renderFavoritesView(c)
-			case tabDiff:
-				a.renderDiffView(c)
-			case tabTextSearch:
-				a.renderTextSearchView(c)
-			case tabPlaylists:
-				a.renderPlaylistsView(c)
-			case tabTranslator:
-				a.renderTranslatorView(c)
-			case tabAssistant:
-				a.renderAssistantView(c)
-			case tabChangelog:
-				a.renderChangelogView(c)
-			case tabSettings:
-				a.renderSettingsView(c)
-			default:
-				a.renderWorkbenchView(c)
-			}
-		})
-	})
-}
-
-// renderSidebar 绘制精简左侧菜单：默认主入口「物品」置首，底部固定设置与 ET 状态。
-func (a *App) renderSidebar(c *ui.Context) {
-	t := themeOf(c)
-	ui.Column(c).Fill().Padding(6, 4, 4, 4).Justify(ui.SpaceBetween).Children(func() {
-		ui.Scroll(c.Key("sidebar-scroll")).Grow(1).Shrink(1).Children(func() {
-			ui.Column(c).FillWidth().Gap(1).Children(func() {
-				ui.Text(c, a.t("nav.section.data")).FontSize(t.text.micro).FontWeight(500).TextColor(t.muted).Padding(2, 10, 2, 10)
-
-				achCnt := ""
-				itemCnt := ""
-				questCnt := ""
-				leveCnt := ""
-				dutyCnt := ""
-				mountCnt := ""
-				compCnt := ""
-				ttCnt := ""
-				actionCnt := ""
-				if a.status != nil {
-					achCnt = formatInt(a.status.Stats.TotalAchievements)
-					itemCnt = formatInt(a.status.Stats.TotalItems)
-					questCnt = formatInt(a.status.Stats.TotalQuests)
-					leveCnt = formatInt(a.status.Stats.TotalLeves)
-					dutyCnt = formatInt(a.status.Stats.TotalDuties)
-					if a.status.Stats.TotalMounts > 0 {
-						mountCnt = formatInt(a.status.Stats.TotalMounts)
-					}
-					if a.status.Stats.TotalCompanions > 0 {
-						compCnt = formatInt(a.status.Stats.TotalCompanions)
-					}
-					if a.status.Stats.TotalTripleTriadCards > 0 {
-						ttCnt = formatInt(a.status.Stats.TotalTripleTriadCards)
-					}
-					if a.status.Stats.TotalActions > 0 {
-						actionCnt = formatInt(a.status.Stats.TotalActions)
-					}
-				}
-				if kitSidebarItem(c, "nav-items", icoPackage, icoPackageFill, a.t("nav.items"), itemCnt, a.tab == tabWorkbench, false) {
-					a.navigateTab(tabWorkbench)
-				}
-				if kitSidebarItem(c, "nav-quests", icoScroll, icoScrollFill, a.t("nav.quests"), questCnt, a.tab == tabQuests, false) {
-					a.navigateTab(tabQuests)
-				}
-				if kitSidebarItem(c, "nav-leves", icoClipboard, icoClipboardFill, a.t("nav.leves"), leveCnt, a.tab == tabLeves, false) {
-					a.navigateTab(tabLeves)
-				}
-				if kitSidebarItem(c, "nav-achievements", icoTrophy, icoTrophyFill, a.t("nav.achievements"), achCnt, a.tab == tabAchievements, false) {
-					a.navigateTab(tabAchievements)
-				}
-				if kitSidebarItem(c, "nav-duties", icoDungeon, icoDungeonFill, a.t("nav.duties"), dutyCnt, a.tab == tabDuties, false) {
-					a.navigateTab(tabDuties)
-				}
-				if kitSidebarItem(c, "nav-mounts", icoMount, icoMountFill, a.t("nav.mounts"), mountCnt, a.tab == tabMounts, false) {
-					a.navigateTab(tabMounts)
-				}
-				if kitSidebarItem(c, "nav-companions", icoCompanion, icoCompanionFill, a.t("nav.companions"), compCnt, a.tab == tabCompanions, false) {
-					a.navigateTab(tabCompanions)
-				}
-				if kitSidebarItem(c, "nav-tripletriad", icoTripleTriad, icoTripleTriadFill, a.t("nav.tripletriad"), ttCnt, a.tab == tabTripleTriad, false) {
-					a.navigateTab(tabTripleTriad)
-				}
-				if kitSidebarItem(c, "nav-actions", icoAction, icoActionFill, a.t("nav.actions"), actionCnt, a.tab == tabActions, false) {
-					a.navigateTab(tabActions)
+			ui.DynamicOn(a.rx.globalSearchRev.Get, func(_ uint64) {
+				hits := a.globalSearchRes.Hits
+				targets := a.globalJumpTargets()
+				totalActions := len(hits) + len(targets)
+				if totalActions > 0 && (a.globalSearchIdx < 0 || a.globalSearchIdx >= totalActions) {
+					a.globalSearchIdx = a.defaultGlobalSearchIdx()
 				}
 
-				ui.Text(c, a.t("nav.section.resources")).FontSize(t.text.micro).FontWeight(500).TextColor(t.muted).Padding(8, 10, 2, 10)
-				musicCnt := ""
-				if a.status != nil && a.status.Stats.TotalMusic > 0 {
-					musicCnt = formatInt(a.status.Stats.TotalMusic)
-				}
-				if kitSidebarItem(c, "nav-music", icoMusic, icoMusicFill, a.t("nav.music"), musicCnt, a.tab == tabMusic, false) {
-					a.navigateTab(tabMusic)
-				}
-				iconCnt := ""
-				if a.status != nil && a.status.Stats.TotalIcons > 0 {
-					iconCnt = formatInt(a.status.Stats.TotalIcons)
-				}
-				if kitSidebarItem(c, "nav-icons", icoImage, icoImageFill, a.t("nav.icons"), iconCnt, a.tab == tabIcons, false) {
-					a.navigateTab(tabIcons)
-				}
-
-				ui.Text(c, a.t("nav.section.history")).FontSize(t.text.micro).FontWeight(500).TextColor(t.muted).Padding(8, 10, 2, 10)
-				recentCnt := ""
-				if cnt := len(a.records.Recent); cnt > 0 {
-					recentCnt = formatInt(cnt)
-				}
-				favCnt := ""
-				if cnt := len(a.records.Favorites); cnt > 0 {
-					favCnt = formatInt(cnt)
-				}
-				if kitSidebarItem(c, "nav-recent", icoClock, icoClockFill, a.t("nav.recent"), recentCnt, a.tab == tabRecent, false) {
-					a.navigateTab(tabRecent)
-				}
-				if kitSidebarItem(c, "nav-favorites", icoStar, icoStarFill, a.t("nav.favorites"), favCnt, a.tab == tabFavorites, false) {
-					a.navigateTab(tabFavorites)
-				}
-
-				ui.Text(c, a.t("nav.section.tools")).FontSize(t.text.micro).FontWeight(500).TextColor(t.muted).Padding(8, 10, 2, 10)
-
-				if kitSidebarItem(c, "nav-diff", icoCompare, icoCompare, a.t("nav.diff"), "", a.tab == tabDiff, false) {
-					a.navigateTab(tabDiff)
-				}
-				if kitSidebarItem(c, "nav-text-search", icoTextSearch, icoTextSearchFill, a.t("nav.text_search"), "", a.tab == tabTextSearch, false) {
-					a.navigateTab(tabTextSearch)
-				}
-				playlistCnt := ""
-				if cnt := len(a.records.Playlists); cnt > 0 {
-					playlistCnt = formatInt(cnt)
-				}
-				playlistPlayingDot := a.musicPlayer != nil && a.isPlaylistSessionActive(a.musicPlayer.Snapshot()) && a.musicPlayer.Snapshot().Playing
-				if kitSidebarItem(c, "nav-playlists", icoPlaylist, icoPlaylistFill, a.t("nav.playlists"), playlistCnt, a.tab == tabPlaylists, playlistPlayingDot) {
-					a.navigateTab(tabPlaylists)
-				}
-				if kitSidebarItem(c, "nav-translator", icoTranslate, icoTranslateFill, a.t("nav.translator"), "", a.tab == tabTranslator, a.transBusy) {
-					a.navigateTab(tabTranslator)
-				}
-				if kitSidebarItem(c, "nav-assistant", icoAssistant, icoAssistantFill, a.t("nav.assistant"), "", a.tab == tabAssistant, a.assistBusy) {
-					a.navigateTab(tabAssistant)
-				}
-			})
-		})
-
-		ui.Column(c).FillWidth().Gap(6).Padding(8, 0, 0, 0).Children(func() {
-			if a.updateState == updateReady {
-				a.renderSidebarAppRestartCard(c)
-			}
-
-			kitSeparator(c, false).Margin(0, 6)
-
-			ui.Column(c).FillWidth().Gap(2).Children(func() {
-				if kitSidebarItem(c, "nav-changelog", icoChangelog, icoChangelogFill, a.t("nav.changelog"), "", a.tab == tabChangelog, false) {
-					a.navigateTab(tabChangelog)
-				}
-
-				footRow := ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(4)
-				footRow.Children(func() {
-					ui.Box(c).Grow(1).Shrink(1).Children(func() {
-						if kitSidebarItem(c, "nav-settings", icoSettings, icoSettings, a.t("nav.settings"), "", a.tab == tabSettings, false) {
-							a.navigateTab(tabSettings)
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(6), s.Gap(0)).Children(func() {
+					// 1. 顶部结果摘要栏（固定高度）
+					ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.Padding(4, 8, 4, 8), s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
+						ui.Text(a.t("search.global_matches_header")).Style(s.FontSize(t.text.micro), s.FontWeight(500), s.TextColor(t.muted), s.SingleLine(true))
+						if a.globalSearchRes.TotalMatched > len(hits) {
+							numText(a.tf("search.global_matches_capped",
+								"shown", formatInt(len(hits)),
+								"count", formatInt(a.globalSearchRes.TotalMatched),
+							)).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true))
+						} else if a.globalSearchRes.TotalMatched > 0 {
+							numText(a.tf("search.global_matches_count", "count", formatInt(a.globalSearchRes.TotalMatched))).
+								Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true))
 						}
 					})
 
-					et := gamedata.GetCurrentEorzeaTime(time.Now())
-					stBtn := ui.ButtonBase(c.Key("sb-status-btn")).Label(a.t("shell.status_btn_label")).
-						Height(28).Padding(0, 8).Radius(t.radius.md).Gap(6).Shrink(0).
-						AlignItems(ui.Center).Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
-					if a.statusPopoverOpen || stBtn.Hovered() {
-						stBtn.Background(t.tint(1.25))
-					}
-					stBtn.Children(func() {
-						ui.Icon(c, icoClock).Size(iconXs, iconXs).Shrink(0).TextColor(t.muted)
-						numText(c, "ET "+et.Formatted).FontSize(t.text.micro).FontWeight(500).TextColor(t.muted).SingleLine()
+					// 2. 中部匹配结果区（占满剩余弹性高度并内部滚动）
+					ui.ScrollView().Key("global-search-scroll").TrackScroll(a.globalSearchScroll).Style(s.Grow(1), s.Shrink(1), s.Width(s.Fill)).Children(func() {
+						if len(hits) == 0 {
+							ui.Column().Style(s.Width(s.Fill), s.Padding(28, 12), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+								ui.Text(a.t("search.global_no_matches")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.TextAlign(s.Center))
+							})
+						} else {
+							ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+								for i, hit := range hits {
+									active := a.globalSearchIdx == i
+									modLabel, pillKind, fallbackIco := a.globalHitBadgeAndIcon(hit.Kind)
+									btn := ui.ButtonBase().Key(fmt.Sprintf("gs-hit-%s-%d", hit.Kind, hit.ID)).
+										Label(hit.Title).Style(
+										s.Width(s.Fill), s.Padding(6, 8), s.Gap(8), s.Radius(t.radius.md),
+										s.Justify(s.SpaceBetween), s.Align(s.Center),
+										s.Cursor(s.CursorPointer), colorTransition(motionFast),
+										s.Hover(s.Background(t.tint(1.25))),
+									)
+									if active {
+										btn.Style(s.Background(t.tint(1.25)))
+									}
+									if active && a.globalSearchScrollTo {
+										btn.ScrollIntoView(ui.ScrollIntoViewOptions{})
+										a.globalSearchScrollTo = false
+									}
+									btn.Children(func() {
+										ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
+											if hit.IconID > 0 {
+												a.drawGameIcon(hit.IconID, false, 28, t.radius.md)
+											} else {
+												ui.Box().Style(s.Width(28), s.Height(28), s.NoShrink(true), s.Radius(t.radius.md), s.Background(t.card), s.BorderWidth(hairline), s.BorderColor(t.border), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+													ui.Icon(fallbackIco).Style(s.Width(iconSm), s.Height(iconSm), s.TextColor(t.muted))
+												})
+											}
+											ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+												ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Baseline)).Children(func() {
+													fw := 500
+													if active {
+														fw = 600
+													}
+													ui.Text(hit.Title).Style(s.FontSize(t.text.sm), s.FontWeight(s.Weight(fw)), s.TextColor(t.foreground), s.SingleLine(true), s.Shrink(1))
+													if hit.MatchedAlias != "" {
+														ui.Text(hit.MatchedAlias).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true), s.Shrink(1))
+													}
+												})
+												numText(a.formatGlobalHitMeta(hit)).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true))
+											})
+										})
+										ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+											if a.isNewGlobalHit(hit) {
+												a.drawLatestBadge()
+											}
+											drawPill(modLabel, pillKind)
+										})
+									})
+									h := hit
+									btn.OnClick(func() {
+										a.openGlobalSearchHit(h)
+										a.markDirty()
+									})
+									if recKind := globalHitToRecordKind(hit); recKind != "" {
+										a.attachRecordContextMenu(btn, recKind, hit.ID)
+									}
+								}
+							})
+						}
 					})
-					if stBtn.Clicked() {
-						a.statusPopoverOpen = !a.statusPopoverOpen
-					}
-				})
 
-				ui.PopoverBase(c.Key("sb-status-popover"), footRow, &a.statusPopoverOpen, func(panel ui.Element) {
-					applyOverlaySurface(c, panel.AttachTo(footRow, ui.AnchorTopStart, ui.AnchorBottomStart).
-						Margin(0, 0, 6, 0).Width(236).Padding(12).Radius(t.radius.xl), shadowOverlay)
-					ui.Column(c).FillWidth().Gap(8).Children(func() {
-						if a.status != nil {
-							if a.status.HasCN {
-								ui.Row(c).FillWidth().Justify(ui.SpaceBetween).Children(func() {
-									ui.Text(c, a.t("shell.server_cn")).FontSize(t.text.xs).TextColor(t.muted)
-									numText(c, "v"+a.status.CNVersion).FontSize(t.text.xs).TextColor(t.foreground)
-								})
-							}
-							if a.status.HasGlobal {
-								ui.Row(c).FillWidth().Justify(ui.SpaceBetween).Children(func() {
-									ui.Text(c, a.t("shell.server_global")).FontSize(t.text.xs).TextColor(t.muted)
-									numText(c, "v"+a.status.GlobalVersion).FontSize(t.text.xs).TextColor(t.foreground)
-								})
-							}
-							ui.Row(c).FillWidth().Justify(ui.SpaceBetween).Children(func() {
-								ui.Text(c, a.t("shell.load_time")).FontSize(t.text.xs).TextColor(t.muted)
-								numTextf(c, "%d ms", a.status.Stats.LoadTimeMs).FontSize(t.text.xs).TextColor(t.muted)
+					kitSeparator(false).Style(s.Margin(4, 6))
+
+					// 3. 底部固定跳转搜索区（2 列紧凑排布，始终显示且不挤压上方结果滚动区）
+					ui.Column().Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(2)).Children(func() {
+						ui.Row().Style(s.Width(s.Fill), s.Padding(2, 8, 2, 8)).Children(func() {
+							ui.Text(a.t("search.global_jump_header")).Style(s.FontSize(t.text.micro), s.FontWeight(500), s.TextColor(t.muted), s.SingleLine(true))
+						})
+
+						trimmedQ := strings.TrimSpace(a.globalSearchQ)
+						for rowStart := 0; rowStart < len(targets); rowStart += 2 {
+							ui.Row().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+								for col := 0; col < 2; col++ {
+									j := rowStart + col
+									if j >= len(targets) {
+										ui.Box().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0))
+										continue
+									}
+									jt := targets[j]
+									actionIdx := len(hits) + j
+									active := a.globalSearchIdx == actionIdx
+									isCurrent := jt.tab == a.tab
+									actionLabel := a.tf("search.global_jump_action", "module", jt.label)
+									row := ui.ButtonBase().Key(fmt.Sprintf("gs-jump-%d", jt.tab)).
+										Label(actionLabel).Group().Style(
+										s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Height(26), s.Padding(0, 8), s.Gap(6),
+										s.Radius(t.radius.md), s.Justify(s.SpaceBetween), s.Align(s.Center),
+										s.Cursor(s.CursorPointer), colorTransition(motionFast),
+										s.Hover(s.Background(t.tint(1.25))),
+									)
+									if active {
+										row.Style(s.Background(t.tint(1.25)))
+									}
+									if active && a.globalSearchScrollTo {
+										a.globalSearchScrollTo = false
+									}
+									row.Children(func() {
+										ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
+											icoCol := t.muted
+											if active {
+												icoCol = t.primary
+											}
+											ic := ui.Icon(jt.icon).Style(s.Width(iconSm), s.Height(iconSm), s.NoShrink(true), s.TextColor(icoCol))
+											if !active {
+												ic.Style(s.GroupHover(s.TextColor(t.primary)))
+											}
+											ui.Text(actionLabel).Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(t.foreground), s.SingleLine(true), s.NoShrink(true))
+											if trimmedQ != "" && !isCurrent {
+												ui.Text(formatQuotedQuery(a.Language(), trimmedQ)).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true), s.Grow(1), s.Shrink(1))
+											}
+										})
+										ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+											if isCurrent {
+												drawPill(a.t("search.global_current_page"), pillOutline)
+											}
+											ui.Icon(icoArrowRight).Style(s.Width(iconXs), s.Height(iconXs), s.TextColor(t.muted))
+										})
+									})
+									targetTab := jt.tab
+									row.OnClick(func() {
+										a.jumpToModuleSearch(targetTab)
+										a.markDirty()
+									})
+								}
 							})
 						}
 					})
 				})
 			})
 		})
+
+	})
+}
+
+// renderShellBody 绘制主体容器：左通透可折叠侧栏 + 右主面板内容区。
+func (a *App) renderShellBody() {
+	const edgeGap float32 = 8
+	sbWSig := ui.NewSignal(a.sidebarW)
+	row := ui.Row().Style(s.Grow(1), s.Shrink(1), s.Width(s.Fill), s.Align(s.Stretch), s.Padding(0, edgeGap, edgeGap, edgeGap))
+
+	row.Children(func() {
+		ui.DynamicOn(func() bool {
+			_ = a.rx.sidebarRev.Get()
+			return a.sidebarHidden
+		}, func(hidden bool) {
+			if !hidden {
+				ui.Row().Style(
+					s.Width(sbWSig.Get),
+					s.Height(s.Fill),
+					s.NoShrink(true),
+					s.Overflow(s.ClipX),
+				).Children(func() {
+					ui.Column().Style(s.Width(sbWSig.Get), s.Height(s.Fill), s.NoShrink(true)).Children(func() {
+						a.renderSidebar()
+					})
+				})
+				renderSplitterGrip("sb-grip", &a.sidebarW, sbWSig, sidebarMinWidth, sidebarMaxWidth, edgeGap, a.t("shell.resize_sidebar"))
+			}
+		})
+
+		ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
+			ui.DynamicOn(func() [2]uint64 {
+				return [2]uint64{uint64(a.rx.tabSig.Get()), a.rx.contentRev.Get()}
+			}, func(_ [2]uint64) {
+				switch a.tab {
+				case tabQuests:
+					a.renderQuestsView()
+				case tabLeves:
+					a.renderLevesView()
+				case tabAchievements:
+					a.renderAchievementsView()
+				case tabDuties:
+					a.renderDutiesView()
+				case tabMounts:
+					a.renderMountsView()
+				case tabCompanions:
+					a.renderCompanionsView()
+				case tabTripleTriad:
+					a.renderTripleTriadView()
+				case tabActions:
+					a.renderActionsView()
+				case tabMusic:
+					a.renderMusicView()
+				case tabIcons:
+					a.renderIconsView()
+				case tabRecent:
+					a.renderRecentView()
+				case tabFavorites:
+					a.renderFavoritesView()
+				case tabDiff:
+					a.renderDiffView()
+				case tabTextSearch:
+					a.renderTextSearchView()
+				case tabPlaylists:
+					a.renderPlaylistsView()
+				case tabTranslator:
+					a.renderTranslatorView()
+				case tabAssistant:
+					a.renderAssistantView()
+				case tabChangelog:
+					a.renderChangelogView()
+				case tabSettings:
+					a.renderSettingsView()
+				default:
+					a.renderWorkbenchView()
+				}
+			})
+		})
+	})
+}
+
+// renderSidebar 绘制精简左侧菜单：默认主入口「物品」置首，底部固定设置与 ET 状态。
+func (a *App) renderSidebar() {
+	t := themeOf()
+	isTab := func(target activeTab) func() bool {
+		return func() bool {
+			_ = a.rx.sidebarRev.Get()
+			return a.rx.tabSig.Get() == target
+		}
+	}
+	statCnt := func(fn func(*gamedata.SystemStatus) int, hideZero bool) func() string {
+		return func() string {
+			_ = a.rx.sidebarRev.Get()
+			if a.status == nil {
+				return ""
+			}
+			v := fn(a.status)
+			if hideZero && v <= 0 {
+				return ""
+			}
+			return formatInt(v)
+		}
+	}
+
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(6, 4, 4, 4), s.Justify(s.SpaceBetween)).Children(func() {
+		ui.ScrollView().Key("sidebar-scroll").Style(s.Grow(1), s.Shrink(1)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(1)).Children(func() {
+				ui.Text(a.t("nav.section.data")).Style(s.FontSize(t.text.micro), s.FontWeight(500), s.TextColor(t.muted), s.Padding(2, 10, 2, 10))
+
+				kitSidebarItemReactive("nav-items", icoPackage, icoPackageFill, a.t("nav.items"),
+					statCnt(func(st *gamedata.SystemStatus) int { return st.Stats.TotalItems }, false), isTab(tabWorkbench), nil).OnClick(func() {
+					a.navigateTab(tabWorkbench)
+					a.markDirty()
+				})
+				kitSidebarItemReactive("nav-quests", icoScroll, icoScrollFill, a.t("nav.quests"),
+					statCnt(func(st *gamedata.SystemStatus) int { return st.Stats.TotalQuests }, false), isTab(tabQuests), nil).OnClick(func() {
+					a.navigateTab(tabQuests)
+					a.markDirty()
+				})
+				kitSidebarItemReactive("nav-leves", icoClipboard, icoClipboardFill, a.t("nav.leves"),
+					statCnt(func(st *gamedata.SystemStatus) int { return st.Stats.TotalLeves }, false), isTab(tabLeves), nil).OnClick(func() {
+					a.navigateTab(tabLeves)
+					a.markDirty()
+				})
+				kitSidebarItemReactive("nav-achievements", icoTrophy, icoTrophyFill, a.t("nav.achievements"),
+					statCnt(func(st *gamedata.SystemStatus) int { return st.Stats.TotalAchievements }, false), isTab(tabAchievements), nil).OnClick(func() {
+					a.navigateTab(tabAchievements)
+					a.markDirty()
+				})
+				kitSidebarItemReactive("nav-duties", icoDungeon, icoDungeonFill, a.t("nav.duties"),
+					statCnt(func(st *gamedata.SystemStatus) int { return st.Stats.TotalDuties }, false), isTab(tabDuties), nil).OnClick(func() {
+					a.navigateTab(tabDuties)
+					a.markDirty()
+				})
+				kitSidebarItemReactive("nav-mounts", icoMount, icoMountFill, a.t("nav.mounts"),
+					statCnt(func(st *gamedata.SystemStatus) int { return st.Stats.TotalMounts }, true), isTab(tabMounts), nil).OnClick(func() {
+					a.navigateTab(tabMounts)
+					a.markDirty()
+				})
+				kitSidebarItemReactive("nav-companions", icoCompanion, icoCompanionFill, a.t("nav.companions"),
+					statCnt(func(st *gamedata.SystemStatus) int { return st.Stats.TotalCompanions }, true), isTab(tabCompanions), nil).OnClick(func() {
+					a.navigateTab(tabCompanions)
+					a.markDirty()
+				})
+				kitSidebarItemReactive("nav-tripletriad", icoTripleTriad, icoTripleTriadFill, a.t("nav.tripletriad"),
+					statCnt(func(st *gamedata.SystemStatus) int { return st.Stats.TotalTripleTriadCards }, true), isTab(tabTripleTriad), nil).OnClick(func() {
+					a.navigateTab(tabTripleTriad)
+					a.markDirty()
+				})
+				kitSidebarItemReactive("nav-actions", icoAction, icoActionFill, a.t("nav.actions"),
+					statCnt(func(st *gamedata.SystemStatus) int { return st.Stats.TotalActions }, true), isTab(tabActions), nil).OnClick(func() {
+					a.navigateTab(tabActions)
+					a.markDirty()
+				})
+
+				ui.Text(a.t("nav.section.resources")).Style(s.FontSize(t.text.micro), s.FontWeight(500), s.TextColor(t.muted), s.Padding(8, 10, 2, 10))
+				kitSidebarItemReactive("nav-music", icoMusic, icoMusicFill, a.t("nav.music"),
+					statCnt(func(st *gamedata.SystemStatus) int { return st.Stats.TotalMusic }, true), isTab(tabMusic), nil).OnClick(func() {
+					a.navigateTab(tabMusic)
+					a.markDirty()
+				})
+				kitSidebarItemReactive("nav-icons", icoImage, icoImageFill, a.t("nav.icons"),
+					statCnt(func(st *gamedata.SystemStatus) int { return st.Stats.TotalIcons }, true), isTab(tabIcons), nil).OnClick(func() {
+					a.navigateTab(tabIcons)
+					a.markDirty()
+				})
+
+				ui.Text(a.t("nav.section.history")).Style(s.FontSize(t.text.micro), s.FontWeight(500), s.TextColor(t.muted), s.Padding(8, 10, 2, 10))
+				kitSidebarItemReactive("nav-recent", icoClock, icoClockFill, a.t("nav.recent"), func() string {
+					_ = a.rx.sidebarRev.Get()
+					if cnt := len(a.records.Recent); cnt > 0 {
+						return formatInt(cnt)
+					}
+					return ""
+				}, isTab(tabRecent), nil).OnClick(func() {
+					a.navigateTab(tabRecent)
+					a.markDirty()
+				})
+				kitSidebarItemReactive("nav-favorites", icoStar, icoStarFill, a.t("nav.favorites"), func() string {
+					_ = a.rx.sidebarRev.Get()
+					if cnt := len(a.records.Favorites); cnt > 0 {
+						return formatInt(cnt)
+					}
+					return ""
+				}, isTab(tabFavorites), nil).OnClick(func() {
+					a.navigateTab(tabFavorites)
+					a.markDirty()
+				})
+
+				ui.Text(a.t("nav.section.tools")).Style(s.FontSize(t.text.micro), s.FontWeight(500), s.TextColor(t.muted), s.Padding(8, 10, 2, 10))
+
+				kitSidebarItemReactive("nav-diff", icoCompare, icoCompare, a.t("nav.diff"), nil, isTab(tabDiff), nil).OnClick(func() {
+					a.navigateTab(tabDiff)
+					a.markDirty()
+				})
+				kitSidebarItemReactive("nav-text-search", icoTextSearch, icoTextSearchFill, a.t("nav.text_search"), nil, isTab(tabTextSearch), nil).OnClick(func() {
+					a.navigateTab(tabTextSearch)
+					a.markDirty()
+				})
+				kitSidebarItemReactive("nav-playlists", icoPlaylist, icoPlaylistFill, a.t("nav.playlists"), func() string {
+					_ = a.rx.sidebarRev.Get()
+					if cnt := len(a.records.Playlists); cnt > 0 {
+						return formatInt(cnt)
+					}
+					return ""
+				}, isTab(tabPlaylists), func() bool {
+					_ = a.rx.sidebarRev.Get()
+					_ = a.rx.tickRev.Get()
+					return a.musicPlayer != nil && a.isPlaylistSessionActive(a.musicPlayer.Snapshot()) && a.musicPlayer.Snapshot().Playing
+				}).OnClick(func() {
+					a.navigateTab(tabPlaylists)
+					a.markDirty()
+				})
+				kitSidebarItemReactive("nav-translator", icoTranslate, icoTranslateFill, a.t("nav.translator"), nil, isTab(tabTranslator), func() bool {
+					_ = a.rx.sidebarRev.Get()
+					return a.transBusy
+				}).OnClick(func() {
+					a.navigateTab(tabTranslator)
+					a.markDirty()
+				})
+				kitSidebarItemReactive("nav-assistant", icoAssistant, icoAssistantFill, a.t("nav.assistant"), nil, isTab(tabAssistant), func() bool {
+					_ = a.rx.sidebarRev.Get()
+					return a.assistBusy
+				}).OnClick(func() {
+					a.navigateTab(tabAssistant)
+					a.markDirty()
+				})
+			})
+		})
+
+		ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Padding(8, 0, 0, 0)).Children(func() {
+			ui.Show(func() bool {
+				_ = a.rx.sidebarRev.Get()
+				return a.updateState == updateReady
+			}, func() {
+				a.renderSidebarAppRestartCard()
+			})
+
+			kitSeparator(false).Style(s.Margin(0, 6))
+
+			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+				kitSidebarItemReactive("nav-changelog", icoChangelog, icoChangelogFill, a.t("nav.changelog"), nil, isTab(tabChangelog), nil).OnClick(func() {
+					a.navigateTab(tabChangelog)
+					a.markDirty()
+				})
+
+				footRow := ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(4))
+				footRow.Children(func() {
+					ui.Box().Style(s.Grow(1), s.Shrink(1)).Children(func() {
+						kitSidebarItemReactive("nav-settings", icoSettings, icoSettings, a.t("nav.settings"), nil, isTab(tabSettings), nil).OnClick(func() {
+							a.navigateTab(tabSettings)
+							a.markDirty()
+						})
+					})
+
+					stBtn := ui.ButtonBase().Key("sb-status-btn").Label(a.t("shell.status_btn_label")).Style(
+						s.Height(28), s.Padding(0, 8), s.Radius(t.radius.md), s.Gap(6), s.NoShrink(true),
+						s.Align(s.Center), s.Cursor(s.CursorPointer), colorTransition(motionFast),
+						s.Hover(s.Background(t.tint(1.25))),
+						s.Dynamic(func() s.Attr {
+							if a.boolSig(&a.statusPopoverOpen).Get() {
+								return s.Background(t.tint(1.25))
+							}
+							return s.Of()
+						}),
+					)
+					stBtn.Children(func() {
+						ui.Icon(icoClock).Style(s.Width(iconXs), s.Height(iconXs), s.NoShrink(true), s.TextColor(t.muted))
+						ui.Text(func() string {
+							a.rx.tickRev.Get()
+							return "ET " + gamedata.GetCurrentEorzeaTime(time.Now()).Formatted
+						}).Style(s.FontFeatures("tnum"), s.FontSize(t.text.micro), s.FontWeight(500), s.TextColor(t.muted), s.SingleLine(true))
+					})
+					stBtn.OnClick(func() {
+						a.statusPopoverOpen = !a.statusPopoverOpen
+						a.markDirty()
+					})
+				})
+
+				a.kitPopoverBase(footRow, &a.statusPopoverOpen, ui.Placement{Side: ui.SideTop, Align: s.Start, Offset: 6}, nil, func(panel ui.Element) {
+					applyOverlaySurface(panel.Style(s.Width(236), s.Padding(12), s.Radius(t.radius.xl)), shadowOverlay)
+					ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+						if a.status != nil {
+							if a.status.HasCN {
+								ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween)).Children(func() {
+									ui.Text(a.t("shell.server_cn")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted))
+									numText("v"+a.status.CNVersion).Style(s.FontSize(t.text.xs), s.TextColor(t.foreground))
+								})
+							}
+							if a.status.HasGlobal {
+								ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween)).Children(func() {
+									ui.Text(a.t("shell.server_global")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted))
+									numText("v"+a.status.GlobalVersion).Style(s.FontSize(t.text.xs), s.TextColor(t.foreground))
+								})
+							}
+							ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween)).Children(func() {
+								ui.Text(a.t("shell.load_time")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted))
+								numTextf("%d ms", a.status.Stats.LoadTimeMs).Style(s.FontSize(t.text.xs), s.TextColor(t.muted))
+							})
+						}
+					})
+				})
+
+			})
+		})
 	})
 }
 
 // renderSidebarAppRestartCard 在左下角显示应用新版本已就绪提醒与一键重启按钮。
-func (a *App) renderSidebarAppRestartCard(c *ui.Context) {
-	t := themeOf(c)
-	card := kitBlock(c, ui.Column(c.Key("sb-app-restart-card")).FillWidth().Padding(10).Gap(8), toneInfo)
+func (a *App) renderSidebarAppRestartCard() {
+	t := themeOf()
+	card := kitBlock(ui.Column().Key("sb-app-restart-card").Style(s.Width(s.Fill), s.Padding(10), s.Gap(8)), toneInfo)
 	card.Children(func() {
-		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(6).Children(func() {
-			ui.Text(c, a.t("update.sidebar_ready_title")).FontSize(t.text.xs).FontWeight(600).TextColor(t.foreground).SingleLine().Grow(1).Shrink(1)
+		ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(6)).Children(func() {
+			ui.Text(a.t("update.sidebar_ready_title")).Style(s.FontSize(t.text.xs), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true), s.Grow(1), s.Shrink(1))
 			if ver := formatAppVersionTag(a.updateReadyVer); ver != "" {
-				numText(c, ver).FontSize(t.text.micro).FontWeight(500).TextColor(t.infoText).SingleLine().Shrink(0)
+				numText(ver).Style(s.FontSize(t.text.micro), s.FontWeight(500), s.TextColor(t.infoText), s.SingleLine(true), s.NoShrink(true))
 			}
 		})
 
-		if kitButton(c, "sb-app-restart-btn", a.t("update.sidebar_restart_btn"), btnOpts{
+		kitButton("sb-app-restart-btn", a.t("update.sidebar_restart_btn"), btnOpts{
 			variant:   btnDefault,
 			size:      btnSizeSm,
 			icon:      icoRefresh,
 			fillWidth: true,
-		}) {
+		}).OnClick(func() {
 			a.restartForUpdate()
-		}
+			a.markDirty()
+		})
 	})
 }
 
@@ -1278,10 +1466,10 @@ func (a *App) renderSidebarAppRestartCard(c *ui.Context) {
 // 【物品】主工作台：左侧物品检索列表 + 右侧详情阅读区
 // ---------------------------------------------------------------------------
 
-func (a *App) renderWorkbenchView(c *ui.Context) {
-	kitResizer(c, "wb-split", &a.listW, itemListMinWidth, itemListMaxWidth, 8, a.t("shell.resize_item_list"),
-		func() { a.renderItemListPane(c) },
-		func() { a.renderItemDetailPane(c) },
+func (a *App) renderWorkbenchView() {
+	kitResizer("wb-split", &a.listW, itemListMinWidth, itemListMaxWidth, 8, a.t("shell.resize_item_list"),
+		func() { a.renderItemListPane() },
+		func() { a.renderItemDetailPane() },
 	)
 }
 
@@ -1308,29 +1496,35 @@ func (a *App) hasAnyItemFilter() bool {
 		a.countActiveAdvFilters() > 0
 }
 
-func (a *App) renderItemListPane(c *ui.Context) {
-	t := themeOf(c)
-	kitPanel(c, a.panelRadius(c)).Fill().Children(func() {
+func (a *App) renderItemListPane() {
+	t := themeOf()
+	kitPanel(a.panelRadius()).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		// 1. 列表头部：标题 + 结果数 + 重置/排序/筛选 + 途径过滤 + 按需展开职业/高级条件
-		ui.Column(c).FillWidth().Padding(10, 12, 10, 12).Gap(8).
-			BorderWidth(0, 0, hairline, 0).BorderColor(t.border).Children(func() {
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(6).Children(func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Baseline).Grow(1).Shrink(1).Children(func() {
-					ui.Text(c, a.t("items.title")).FontSize(t.text.base).FontWeight(600).TextColor(t.foreground).SingleLine()
-					numText(c, a.tf("common.items_count", "count", formatInt(a.itemRes.Total))).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
+		ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12, 10, 12), s.Gap(8), s.BorderColor(t.border), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(6)).Children(func() {
+				ui.Row().Style(s.Gap(6), s.Align(s.Baseline), s.Grow(1), s.Shrink(1)).Children(func() {
+					ui.Text(a.t("items.title")).Style(s.FontSize(t.text.base), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true))
+					ui.Text(func() string {
+						_ = a.rx.searchRev.Get()
+						return a.tf("common.items_count", "count", formatInt(a.itemRes.Total))
+					}).Style(s.FontFeatures("tnum"), s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
 				})
 
-				ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-					if a.hasAnyItemFilter() {
-						if kitButton(c, "wb-quick-reset", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}) {
-							a.resetItemFilters()
+				ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+					ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+						if a.hasAnyItemFilter() {
+							kitButton("wb-quick-reset", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
+								a.resetItemFilters()
+								a.markDirty()
+							})
 						}
-					}
+					})
 
-					if kitSelect(c, "wb-sort-select", &a.itemQuery.Sort, a.itemSortOptions(), 126, 184, true) {
+					kitSelect("wb-sort-select", &a.itemQuery.Sort, a.itemSortOptions(), 126, 184, true, func() {
 						a.itemQuery.Page = 1
 						a.refreshItemList()
-					}
+						a.markDirty()
+					})
 
 					advCnt := a.countActiveAdvFilters()
 					fltLbl := a.t("items.filter")
@@ -1341,57 +1535,59 @@ func (a *App) renderItemListPane(c *ui.Context) {
 					if a.itemAdvFilter || advCnt > 0 {
 						v = btnSecondary
 					}
-					if kitButton(c, "wb-adv-toggle", fltLbl, btnOpts{variant: v, size: btnSizeSm, icon: icoFilter}) {
+					kitButton("wb-adv-toggle", fltLbl, btnOpts{variant: v, size: btnSizeSm, icon: icoFilter}).OnClick(func() {
 						a.itemAdvFilter = !a.itemAdvFilter
-					}
+						a.markDirty()
+					})
 				})
 			})
 
 			// 页面内置搜索栏
-			a.renderPageSearchInput(c, "wb-page-search", &a.itemQuery.Q, a.t("search.item_placeholder"), a.t("search.item_label"), func() {
+			a.renderPageSearchInput("wb-page-search", &a.itemQuery.Q, a.t("search.item_placeholder"), a.t("search.item_label"), func() {
 				a.itemQuery.Page = 1
 				a.refreshItemList()
 			})
 
 			// 途径筛选条（去掉冗余千位数字，保持两行内清爽排列；有上一版本快照时附带最新版本新增筛选）
-			ui.Row(c).FillWidth().Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Wrap(true), s.Align(s.Center)).Children(func() {
 				for _, f := range a.itemScopeFilters() {
 					active := a.itemQuery.Filter == f.mode
-					if kitToggleChip(c, "scope-"+f.mode, f.label, "", active, nil) {
+					kitToggleChip("scope-"+f.mode, f.label, "", active, nil).OnClick(func() {
 						a.itemQuery.Filter = f.mode
 						if f.mode != "craftable" {
 							a.itemQuery.CraftTypeID = nil
 						}
 						a.itemQuery.Page = 1
 						a.refreshItemList()
-					}
+						a.markDirty()
+					})
 				}
-				if a.renderLatestFilterChip(c, "scope-latest-new", a.latestItemCount(), a.itemQuery.NewOnly) {
+				a.renderLatestFilterChip("scope-latest-new", a.latestItemCount(), a.itemQuery.NewOnly, func() {
 					a.itemQuery.NewOnly = !a.itemQuery.NewOnly
 					a.itemQuery.Page = 1
 					a.refreshItemList()
-				}
+				})
 			})
 
 			// 上下文展开：能工巧匠职业条（同平面 1px 顶部分割，避免卡片套卡片）
 			if (a.itemQuery.Filter == "craftable" || a.itemQuery.CraftTypeID != nil) && a.status != nil && len(a.status.CraftTypes) > 0 {
-				ui.Column(c).FillWidth().Padding(8, 0, 0, 0).Gap(6).
-					BorderWidth(hairline, 0, 0, 0).BorderColor(t.border).Children(func() {
-					ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, a.t("items.craft_jobs")).FontSize(t.text.micro).FontWeight(500).TextColor(t.muted)
+				ui.Column().Style(s.Width(s.Fill), s.Padding(8, 0, 0, 0), s.Gap(6), s.BorderColor(t.border), s.BorderWidth(hairline, 0, 0, 0)).Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
+						ui.Text(a.t("items.craft_jobs")).Style(s.FontSize(t.text.micro), s.FontWeight(500), s.TextColor(t.muted))
 						if a.itemQuery.CraftTypeID != nil {
-							if kitButton(c, "craft-clear", a.t("items.all_jobs"), btnOpts{variant: btnGhost, size: btnSizeXs}) {
+							kitButton("craft-clear", a.t("items.all_jobs"), btnOpts{variant: btnGhost, size: btnSizeXs}).OnClick(func() {
 								a.itemQuery.CraftTypeID = nil
 								a.itemQuery.Page = 1
 								a.refreshItemList()
-							}
+								a.markDirty()
+							})
 						}
 					})
-					ui.Row(c).FillWidth().Gap(4).Wrap().Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Wrap(true)).Children(func() {
 						for _, ct := range a.status.CraftTypes {
 							isSel := a.itemQuery.CraftTypeID != nil && *a.itemQuery.CraftTypeID == ct.ID
-							bmp := a.bitmaps.GetIcon(a.service, a.win, ct.IconID, false)
-							if kitToggleChip(c, fmt.Sprintf("craft-%d", ct.ID), ct.JobName, "", isSel, bmp) {
+							iconSig := a.bitmaps.GetIconSignal(a.service, a.win, ct.IconID, false)
+							kitToggleChipWithIconSig(fmt.Sprintf("craft-%d", ct.ID), ct.JobName, "", isSel, iconSig).OnClick(func() {
 								if isSel {
 									a.itemQuery.CraftTypeID = nil
 								} else {
@@ -1401,7 +1597,8 @@ func (a *App) renderItemListPane(c *ui.Context) {
 								}
 								a.itemQuery.Page = 1
 								a.refreshItemList()
-							}
+								a.markDirty()
+							})
 						}
 					})
 				})
@@ -1409,94 +1606,92 @@ func (a *App) renderItemListPane(c *ui.Context) {
 
 			// 按需展开：高级筛选区（同平面细线分隔）
 			if a.itemAdvFilter {
-				a.renderAdvancedFilterDrawer(c)
+				a.renderAdvancedFilterDrawer()
 			}
 		})
 
 		// 2. 物品列表主体（清爽无胶囊堆砌：左下角仅显示类型，右下角仅显示品级）
-		if len(a.itemRes.Items) == 0 {
-			kitEmpty(c, icoSearch, a.t("items.empty_title"), a.t("items.empty_desc"), func() {
-				if kitButton(c, "wb-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
-					a.resetItemFilters()
+		ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+			ui.Column().Style(s.Grow(1), s.Shrink(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+				if len(a.itemRes.Items) == 0 {
+					kitEmpty(icoSearch, a.t("items.empty_title"), a.t("items.empty_desc"), func() {
+						kitButton("wb-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
+							a.resetItemFilters()
+							a.markDirty()
+						})
+					})
+				} else {
+					ui.ScrollView().Key("item-list-scroll").TrackScroll(a.itemListScroll).Style(s.Grow(1), s.Shrink(1)).Children(func() {
+						ui.Column().Style(s.Width(s.Fill), s.Padding(6, 8), s.Gap(2)).Children(func() {
+							for _, item := range a.itemRes.Items {
+								isSel := item.ID == a.selectedItemID
+								fav := a.isFavorite(config.RecordKindItem, item.ID)
+								it := item
+								a.renderItemListRow(fmt.Sprintf("item-row-%d", it.ID), it, isSel, fav, &a.scrollItemListToID).OnClick(func() {
+									a.selectItem(it.ID)
+									a.markDirty()
+								})
+							}
+						})
+					})
 				}
-			})
-		} else {
-			ui.Scroll(c.Key("item-list-scroll")).TrackScroll(&a.itemListScroll).Grow(1).Shrink(1).Children(func() {
-				ui.Column(c).FillWidth().Padding(6, 8).Gap(2).Children(func() {
-					for _, item := range a.itemRes.Items {
-						isSel := item.ID == a.selectedItemID
-						fav := a.isFavorite(config.RecordKindItem, item.ID)
-						if a.renderItemListRow(c, fmt.Sprintf("item-row-%d", item.ID), item, isSel, fav, &a.scrollItemListToID) {
-							a.selectItem(item.ID)
-						}
-					}
-				})
-			})
-		}
 
-		// 3. 底部分页条
-		a.renderPaginationBar(
-			c,
-			"item-pg",
-			a.itemRes.Page,
-			a.itemRes.TotalPages,
-			&a.itemPageStr,
-			func(next int) {
-				a.itemQuery.Page = next
-				a.refreshItemList()
-			},
-		)
+				// 3. 底部分页条
+				a.renderPaginationBar(
+					"item-pg",
+					a.itemRes.Page,
+					a.itemRes.TotalPages,
+					&a.itemPageStr,
+					func(next int) {
+						a.itemQuery.Page = next
+						a.refreshItemList()
+					},
+				)
+			})
+		})
 	})
 }
 
 // renderItemListRow 绘制单条物品列表行（供「物品」工作台与「收藏」物品标签页复用）。
-func (a *App) renderItemListRow(c *ui.Context, key string, item gamedata.ItemSummary, isSel, favorited bool, scrollToID *int) bool {
-	t := themeOf(c)
-	row := ui.ButtonBase(c.Key(key)).
-		FillWidth().Padding(8, 10).Gap(10).Radius(t.radius.lg).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
-	switch {
-	case isSel && row.Hovered():
-		row.Background(t.tint(2.25))
-	case isSel:
-		row.Background(t.tint(1.75))
-	case row.Hovered():
-		row.Background(t.tint(1))
-	}
+func (a *App) renderItemListRow(key string, item gamedata.ItemSummary, isSel, favorited bool, scrollToID *int) ui.Element {
+	t := themeOf()
+	row := ui.ButtonBase().Key(key).
+		Style(s.Width(s.Fill), s.Padding(8, 10), s.Gap(10), s.Radius(t.radius.lg), s.Align(s.Center), s.Cursor(s.CursorPointer)).Style(colorTransition(motionFast))
+	row.Style(kitListRowStyle(isSel))
 	row.Children(func() {
-		a.drawGameIcon(c, item.IconID, false, 34, t.radius.md)
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(3).Children(func() {
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(6).Children(func() {
+		a.drawGameIcon(item.IconID, false, 34, t.radius.md)
+		ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(6)).Children(func() {
 				fw := 500
 				if isSel {
 					fw = 600
 				}
-				ui.Text(c, item.NameCn).FontSize(t.text.sm).FontWeight(fw).TextColor(t.foreground).SingleLine().Grow(1).Shrink(1)
-				ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+				ui.Text(item.NameCn).Style(s.FontSize(t.text.sm), s.FontWeight(s.Weight(fw)), s.TextColor(t.foreground), s.SingleLine(true), s.Grow(1), s.Shrink(1))
+				ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 					if a.isNewItem(item.ID) {
-						a.drawLatestBadge(c)
+						a.drawLatestBadge()
 					}
 					if favorited {
-						ui.Icon(c, icoStarFill).Size(11, 11).TextColor(t.attention)
+						ui.Icon(icoStarFill).Style(s.Width(11), s.Height(11), s.TextColor(t.attention))
 					}
-					numTextf(c, "#%d", item.ID).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+					numTextf("#%d", item.ID).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true))
 				})
 			})
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(8)).Children(func() {
 				sub := nonEmptyStr(item.CategoryName, a.t("common.other"))
-				ui.Text(c, sub).FontSize(t.text.xs).TextColor(t.muted).SingleLine().Grow(1).Shrink(1)
+				ui.Text(sub).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true), s.Grow(1), s.Shrink(1))
 
 				metaParts := buildItemRowMeta(item)
-				numText(c, metaParts).FontSize(t.text.micro).TextColor(t.muted).SingleLine().Shrink(0)
+				numText(metaParts).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true), s.NoShrink(true))
 			})
 		})
 	})
-	a.attachItemContextMenu(c, row, item)
+	a.attachItemContextMenu(row, item)
 	if scrollToID != nil && item.ID == *scrollToID {
-		row.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollCenter})
+		row.ScrollIntoView(ui.ScrollIntoViewOptions{Align: s.Center})
 		*scrollToID = 0
 	}
-	return row.Clicked()
+	return row
 }
 
 // buildItemRowMeta 生成物品列表行右下角的品级文本。
@@ -1504,10 +1699,9 @@ func buildItemRowMeta(item gamedata.ItemSummary) string {
 	return fmt.Sprintf("iLv %d", item.ItemLevel)
 }
 
-func (a *App) renderAdvancedFilterDrawer(c *ui.Context) {
-	t := themeOf(c)
-	ui.Column(c).FillWidth().Padding(8, 0, 2, 0).Gap(8).
-		BorderWidth(hairline, 0, 0, 0).BorderColor(t.border).Children(func() {
+func (a *App) renderAdvancedFilterDrawer() {
+	t := themeOf()
+	ui.Column().Style(s.Width(s.Fill), s.Padding(8, 0, 2, 0), s.Gap(8), s.BorderColor(t.border), s.BorderWidth(hairline, 0, 0, 0)).Children(func() {
 		catOpts := []selectOption[int]{{value: 0, label: a.t("items.all_categories")}}
 		if a.status != nil {
 			catOpts[0].label = a.tf("items.all_categories_count", "count", strconv.Itoa(len(a.status.Categories)))
@@ -1518,48 +1712,53 @@ func (a *App) renderAdvancedFilterDrawer(c *ui.Context) {
 				})
 			}
 		}
-		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Text(c, a.t("items.category_label")).FontSize(t.text.xs).TextColor(t.muted).Shrink(0)
-			if kitSelect(c, "wb-cat-select", &a.itemQuery.CategoryID, catOpts, 200, 240, true) {
+		ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(8)).Children(func() {
+			ui.Text(a.t("items.category_label")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.NoShrink(true))
+			kitSelect("wb-cat-select", &a.itemQuery.CategoryID, catOpts, 200, 240, true, func() {
 				a.itemQuery.Page = 1
 				a.refreshItemList()
-			}
+				a.markDirty()
+			})
 		})
 
-		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Text(c, a.t("items.ilvl_range")).FontSize(t.text.xs).TextColor(t.muted).Shrink(0)
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Width(74).Children(func() {
-					if kitInput(c, "wb-min-ilvl", &a.itemMinIlvlStr, kitInputOpts{
+		ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(8)).Children(func() {
+			ui.Text(a.t("items.ilvl_range")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.NoShrink(true))
+			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.Box().Style(s.Width(74)).Children(func() {
+					kitInput("wb-min-ilvl", &a.itemMinIlvlStr, kitInputOpts{
 						placeholder: a.t("items.ilvl_min"), label: a.t("items.ilvl_min_label"), size: btnSizeSm,
-					}).Changed() {
+						sig: a.strSig(&a.itemMinIlvlStr),
+					}).OnChange(func() {
 						a.itemQuery.Page = 1
 						a.refreshItemList()
-					}
+					})
 				})
-				ui.Text(c, "–").FontSize(t.text.xs).TextColor(t.muted)
-				ui.Box(c).Width(74).Children(func() {
-					if kitInput(c, "wb-max-ilvl", &a.itemMaxIlvlStr, kitInputOpts{
+				ui.Text("–").Style(s.FontSize(t.text.xs), s.TextColor(t.muted))
+				ui.Box().Style(s.Width(74)).Children(func() {
+					kitInput("wb-max-ilvl", &a.itemMaxIlvlStr, kitInputOpts{
 						placeholder: a.t("items.ilvl_max"), label: a.t("items.ilvl_max_label"), size: btnSizeSm,
-					}).Changed() {
+						sig: a.strSig(&a.itemMaxIlvlStr),
+					}).OnChange(func() {
 						a.itemQuery.Page = 1
 						a.refreshItemList()
-					}
+					})
 				})
 			})
 		})
 
-		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if kitSwitch(c, "wb-tradable", &a.itemQuery.TradableOnly, a.t("items.tradable_label")) {
+		ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				kitSwitch("wb-tradable", &a.itemQuery.TradableOnly, a.t("items.tradable_label"), func() {
 					a.itemQuery.Page = 1
 					a.refreshItemList()
-				}
-				ui.Text(c, a.t("items.tradable_only")).FontSize(t.text.xs).TextColor(t.subdued)
+					a.markDirty()
+				})
+				ui.Text(a.t("items.tradable_only")).Style(s.FontSize(t.text.xs), s.TextColor(t.subdued))
 			})
-			if kitButton(c, "wb-reset-btn", a.t("common.reset_filters"), btnOpts{variant: btnGhost, size: btnSizeXs, disabled: !a.hasAnyItemFilter()}) {
+			kitButton("wb-reset-btn", a.t("common.reset_filters"), btnOpts{variant: btnGhost, size: btnSizeXs, disabled: !a.hasAnyItemFilter()}).OnClick(func() {
 				a.resetItemFilters()
-			}
+				a.markDirty()
+			})
 		})
 	})
 }
@@ -1578,62 +1777,64 @@ func (a *App) resetItemFilters() {
 
 // renderPaginationBar 绘制紧凑列表底部分页条（仅图标 + 悬停提示，适配窄侧栏列表）。
 func (a *App) renderPaginationBar(
-	c *ui.Context,
+
 	keyPrefix string,
 	page, totalPages int,
 	pageInput *string,
 	onGo func(int),
 ) {
-	a.renderPaginationBarInternal(c, keyPrefix, page, totalPages, pageInput, false, onGo)
+	a.renderPaginationBarInternal(keyPrefix, page, totalPages, pageInput, false, onGo)
 }
 
 // renderWidePaginationBar 绘制宽幅页面底部分页条（图标 + 文字，适配成就/对比/文本检索等全宽页面）。
 func (a *App) renderWidePaginationBar(
-	c *ui.Context,
+
 	keyPrefix string,
 	page, totalPages int,
 	pageInput *string,
 	onGo func(int),
 ) {
-	a.renderPaginationBarInternal(c, keyPrefix, page, totalPages, pageInput, true, onGo)
+	a.renderPaginationBarInternal(keyPrefix, page, totalPages, pageInput, true, onGo)
 }
 
 func (a *App) renderPaginationBarInternal(
-	c *ui.Context,
+
 	keyPrefix string,
 	page, totalPages int,
 	pageInput *string,
 	showLabels bool,
 	onGo func(int),
 ) {
-	t := themeOf(c)
-	ui.Row(c).FillWidth().Height(40).Padding(0, 12).
-		BorderWidth(hairline, 0, 0, 0).BorderColor(t.border).
-		Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(6).Children(func() {
-		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+	t := themeOf()
+	ui.Row().Style(s.Width(s.Fill), s.Height(40), s.Padding(0, 12), s.BorderColor(t.border), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(6), s.BorderWidth(hairline, 0, 0, 0)).Children(func() {
+		ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
 			if showLabels {
-				if kitButton(c, keyPrefix+"-first", a.t("common.first_page"), btnOpts{variant: btnGhost, size: btnSizeXs, icon: icoChevronFirst, disabled: page <= 1}) {
+				kitButton(keyPrefix+"-first", a.t("common.first_page"), btnOpts{variant: btnGhost, size: btnSizeXs, icon: icoChevronFirst, disabled: page <= 1}).OnClick(func() {
 					onGo(1)
-				}
-				if kitButton(c, keyPrefix+"-prev", a.t("common.prev_page"), btnOpts{variant: btnOutline, size: btnSizeXs, icon: icoChevronLeft, disabled: page <= 1}) {
+					a.markDirty()
+				})
+				kitButton(keyPrefix+"-prev", a.t("common.prev_page"), btnOpts{variant: btnOutline, size: btnSizeXs, icon: icoChevronLeft, disabled: page <= 1}).OnClick(func() {
 					onGo(max(1, page-1))
-				}
+					a.markDirty()
+				})
 			} else {
-				if kitIconButton(c, keyPrefix+"-first", icoChevronFirst, a.t("common.first_page"), btnOpts{variant: btnGhost, size: btnSizeXs, disabled: page <= 1}) {
+				kitIconButton(keyPrefix+"-first", icoChevronFirst, a.t("common.first_page"), btnOpts{variant: btnGhost, size: btnSizeXs, disabled: page <= 1}).OnClick(func() {
 					onGo(1)
-				}
-				if kitIconButton(c, keyPrefix+"-prev", icoChevronLeft, a.t("common.prev_page"), btnOpts{variant: btnOutline, size: btnSizeXs, disabled: page <= 1}) {
+					a.markDirty()
+				})
+				kitIconButton(keyPrefix+"-prev", icoChevronLeft, a.t("common.prev_page"), btnOpts{variant: btnOutline, size: btnSizeXs, disabled: page <= 1}).OnClick(func() {
 					onGo(max(1, page-1))
-				}
+					a.markDirty()
+				})
 			}
 		})
 
-		ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Width(46).Children(func() {
-				inp := kitInput(c, keyPrefix+"-input", pageInput, kitInputOpts{
+		ui.Row().Style(s.Gap(5), s.Align(s.Center)).Children(func() {
+			ui.Box().Style(s.Width(46)).Children(func() {
+				inp := kitInput(keyPrefix+"-input", pageInput, kitInputOpts{
 					label: a.t("common.jump_page"), size: btnSizeXs,
 				})
-				if inp.Submitted() {
+				inp.OnSubmit(func() {
 					if p, err := strconv.Atoi(strings.TrimSpace(*pageInput)); err == nil {
 						p = max(1, min(totalPages, p))
 						*pageInput = strconv.Itoa(p)
@@ -1643,26 +1844,30 @@ func (a *App) renderPaginationBarInternal(
 					} else {
 						*pageInput = strconv.Itoa(page)
 					}
-				}
+				})
 			})
-			numTextf(c, "/ %d", totalPages).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
+			numTextf("/ %d", totalPages).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
 		})
 
-		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
 			if showLabels {
-				if kitButton(c, keyPrefix+"-next", a.t("common.next_page"), btnOpts{variant: btnOutline, size: btnSizeXs, trailingIcon: icoChevronRight, disabled: page >= totalPages}) {
+				kitButton(keyPrefix+"-next", a.t("common.next_page"), btnOpts{variant: btnOutline, size: btnSizeXs, trailingIcon: icoChevronRight, disabled: page >= totalPages}).OnClick(func() {
 					onGo(min(totalPages, page+1))
-				}
-				if kitButton(c, keyPrefix+"-last", a.t("common.last_page"), btnOpts{variant: btnGhost, size: btnSizeXs, trailingIcon: icoChevronLast, disabled: page >= totalPages}) {
+					a.markDirty()
+				})
+				kitButton(keyPrefix+"-last", a.t("common.last_page"), btnOpts{variant: btnGhost, size: btnSizeXs, trailingIcon: icoChevronLast, disabled: page >= totalPages}).OnClick(func() {
 					onGo(totalPages)
-				}
+					a.markDirty()
+				})
 			} else {
-				if kitIconButton(c, keyPrefix+"-next", icoChevronRight, a.t("common.next_page"), btnOpts{variant: btnOutline, size: btnSizeXs, disabled: page >= totalPages}) {
+				kitIconButton(keyPrefix+"-next", icoChevronRight, a.t("common.next_page"), btnOpts{variant: btnOutline, size: btnSizeXs, disabled: page >= totalPages}).OnClick(func() {
 					onGo(min(totalPages, page+1))
-				}
-				if kitIconButton(c, keyPrefix+"-last", icoChevronLast, a.t("common.last_page"), btnOpts{variant: btnGhost, size: btnSizeXs, disabled: page >= totalPages}) {
+					a.markDirty()
+				})
+				kitIconButton(keyPrefix+"-last", icoChevronLast, a.t("common.last_page"), btnOpts{variant: btnGhost, size: btnSizeXs, disabled: page >= totalPages}).OnClick(func() {
 					onGo(totalPages)
-				}
+					a.markDirty()
+				})
 			}
 		})
 	})

@@ -8,6 +8,7 @@ import (
 	"github.com/InfSein/xiv-explorer/internal/config"
 	"github.com/InfSein/xiv-explorer/internal/exporter"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -88,10 +89,16 @@ func (a *App) startDiffExportTask(opts exporter.DiffExportOptions) {
 		return
 	}
 	a.diffExportError = ""
+	isFile := opts.ToZip || (opts.Kind != exporter.DiffExportIcons && opts.Kind != exporter.DiffExportAudio)
+	revealed := false
 	onUpdate := func(p exporter.DiffExportProgress) {
 		cp := p
 		a.dispatchUI(func() {
 			a.diffExportProgress = &cp
+			if !revealed && cp.IsCompleted && !cp.IsCancelled && cp.ErrorMessage == "" && strings.TrimSpace(cp.OutputPath) != "" {
+				revealed = true
+				a.revealExportedPath(cp.OutputPath, isFile)
+			}
 		})
 	}
 	if err := a.diffExporterSvc.StartExport(opts, onUpdate); err != nil {
@@ -146,12 +153,18 @@ func (a *App) startDiffSingleFileExportFlow() {
 	ext := "csv"
 	filterName := a.t("diff_export.filter_csv")
 	switch a.diffExportKind {
+	case exporter.DiffExportXLSX:
+		ext = "xlsx"
+		filterName = a.t("diff_export.filter_xlsx")
 	case exporter.DiffExportJSON:
 		ext = "json"
 		filterName = a.t("diff_export.filter_json")
 	case exporter.DiffExportMarkdown:
 		ext = "md"
 		filterName = a.t("diff_export.filter_md")
+	case exporter.DiffExportNGABBCode:
+		ext = "txt"
+		filterName = a.t("diff_export.filter_nga")
 	}
 	base := exporter.DefaultDiffExportBaseName(a.diffRes, a.diffEntity, a.diffFilter, a.diffExportKind)
 	defaultName := base + "." + ext
@@ -186,6 +199,16 @@ func (a *App) diffExportEntityLabel(entity string) string {
 		return a.t("diff.entity_leve")
 	case "achievement":
 		return a.t("diff.entity_achievement")
+	case "duty":
+		return a.t("diff.entity_duty")
+	case "mount":
+		return a.t("diff.entity_mount")
+	case "companion":
+		return a.t("diff.entity_companion")
+	case "tripletriad":
+		return a.t("diff.entity_tripletriad")
+	case "action":
+		return a.t("diff.entity_action")
 	case "bgm":
 		return a.t("diff.entity_bgm")
 	case "icon":
@@ -253,13 +276,13 @@ func (a *App) diffExportAudioExampleName() string {
 	return "1024_BGM" + ext
 }
 
-// renderDiffExportModal 绘制「版本对比」统一导出弹窗（支持图标高清批量 PNG、物品图标按编号_名称导出、BGM 音频批量导出与 CSV/JSON/Markdown 报告）。
-func (a *App) renderDiffExportModal(c *ui.Context) {
+// renderDiffExportModal 绘制「版本对比」统一导出弹窗（支持图标高清批量 PNG、物品图标按编号_名称导出、BGM 音频批量导出与 XLSX/CSV/JSON/Markdown/NGA BBSCODE 报告）。
+func (a *App) renderDiffExportModal() {
 	isRunning := a.diffExportProgress != nil && a.diffExportProgress.IsRunning
 	if !a.diffExportOpen && !isRunning {
 		return
 	}
-	t := themeOf(c)
+	t := themeOf()
 
 	fromDisp := a.diffFromVer
 	toDisp := a.diffToVer
@@ -287,16 +310,18 @@ func (a *App) renderDiffExportModal(c *ui.Context) {
 
 	isBatchKind := a.diffExportKind == exporter.DiffExportIcons || a.diffExportKind == exporter.DiffExportAudio
 
-	ui.DialogBase(c.Key("diff-export-modal"), &a.diffExportOpen, func(backdrop, panel ui.Element) {
-		backdrop.Background(t.scrim)
-		applyOverlaySurface(c, panel.Width(580).Radius(t.radius.x2l).Clip(), shadowDialog)
+	a.kitDialogBase(func() {
+		if !isRunning {
+			a.diffExportOpen = false
+		}
+	}, func(backdrop, panel ui.Element) {
+		backdrop.Style(s.Background(t.scrim))
+		applyOverlaySurface(panel.Style(s.Width(580), s.Radius(t.radius.x2l), s.Overflow(s.Clip)), shadowDialog)
 
 		// 1. 弹窗标题栏
-		ui.Row(c).FillWidth().Padding(16, 20, 12, 20).
-			BorderWidth(0, 0, hairline, 0).BorderColor(t.border).
-			Justify(ui.SpaceBetween).AlignItems(ui.Start).Gap(12).Children(func() {
-			ui.Column(c).Gap(3).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-				ui.Text(c, a.t("diff_export.title")).FontSize(t.text.base).FontWeight(600).TextColor(t.foreground).SingleLine()
+		ui.Row().Style(s.Width(s.Fill), s.Padding(16, 20, 12, 20), s.BorderColor(t.border), s.Justify(s.SpaceBetween), s.Align(s.Start), s.Gap(12), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
+			ui.Column().Style(s.Gap(3), s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
+				ui.Text(a.t("diff_export.title")).Style(s.FontSize(t.text.base), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true))
 				var sub string
 				if q := strings.TrimSpace(a.diffSearch); q != "" {
 					sub = a.tf("diff_export.subtitle_with_q",
@@ -316,48 +341,78 @@ func (a *App) renderDiffExportModal(c *ui.Context) {
 						"count", formatInt(totalFiltered),
 					)
 				}
-				numText(c, sub).FontSize(t.text.xs).TextColor(t.muted)
+				numText(sub).Style(s.FontSize(t.text.xs), s.TextColor(t.muted))
 			})
-			if kitIconButton(c, "diff-exp-close-top", icoClose, a.t("common.close"), btnOpts{variant: btnGhost, size: btnSizeSm, disabled: isRunning}) {
+			kitIconButton("diff-exp-close-top", icoClose, a.t("common.close"), btnOpts{variant: btnGhost, size: btnSizeSm, disabled: isRunning}).OnClick(func() {
 				a.diffExportOpen = false
-			}
+				a.markDirty()
+			})
 		})
 
 		// 2. 可滚动配置区域（兼容 640px 最小窗口高度）
-		ui.Scroll(c.Key("diff-exp-body-scroll")).FillWidth().MaxHeight(410).Children(func() {
-			ui.Column(c).FillWidth().Padding(14, 20, 16, 20).Gap(14).Children(func() {
+		ui.ScrollView().Key("diff-exp-body-scroll").Style(s.Width(s.Fill), s.MaxHeight(410)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(14, 20, 16, 20), s.Gap(14)).Children(func() {
 				// 导出内容类型选择
-				ui.Column(c).FillWidth().Gap(6).Children(func() {
-					ui.Text(c, a.t("diff_export.kind_label")).FontSize(t.text.xs).FontWeight(500).TextColor(t.subdued)
-					ui.Row(c).FillWidth().Gap(6).Wrap().Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+					ui.Text(a.t("diff_export.kind_label")).Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(t.subdued))
+					ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Wrap(true)).Children(func() {
 						if exporter.DiffEntitySupportsIcons(a.diffEntity) {
 							lbl := a.t("diff_export.kind_icons")
 							if a.diffEntity == "item" {
 								lbl = a.t("diff_export.kind_item_icons")
 							}
-							if kitToggleChip(c, "diff-exp-kind-icons", lbl, "", a.diffExportKind == exporter.DiffExportIcons, nil) && !isRunning {
-								a.diffExportKind = exporter.DiffExportIcons
-								a.diffExportError = ""
-							}
+							kitToggleChip("diff-exp-kind-icons", lbl, "", a.diffExportKind == exporter.DiffExportIcons, nil).OnClick(func() {
+								if !isRunning {
+									a.diffExportKind = exporter.DiffExportIcons
+									a.diffExportError = ""
+									a.markModalDirty()
+								}
+							})
 						}
 						if exporter.DiffEntitySupportsAudio(a.diffEntity) {
-							if kitToggleChip(c, "diff-exp-kind-audio", a.t("diff_export.kind_audio"), "", a.diffExportKind == exporter.DiffExportAudio, nil) && !isRunning {
-								a.diffExportKind = exporter.DiffExportAudio
+							kitToggleChip("diff-exp-kind-audio", a.t("diff_export.kind_audio"), "", a.diffExportKind == exporter.DiffExportAudio, nil).OnClick(func() {
+								if !isRunning {
+									a.diffExportKind = exporter.DiffExportAudio
+									a.diffExportError = ""
+									a.markModalDirty()
+								}
+							})
+						}
+						kitToggleChip("diff-exp-kind-xlsx", a.t("diff_export.kind_xlsx"), "", a.diffExportKind == exporter.DiffExportXLSX, nil).OnClick(func() {
+							if !isRunning {
+								a.diffExportKind = exporter.DiffExportXLSX
 								a.diffExportError = ""
+								a.markModalDirty()
 							}
-						}
-						if kitToggleChip(c, "diff-exp-kind-csv", a.t("diff_export.kind_csv"), "", a.diffExportKind == exporter.DiffExportCSV, nil) && !isRunning {
-							a.diffExportKind = exporter.DiffExportCSV
-							a.diffExportError = ""
-						}
-						if kitToggleChip(c, "diff-exp-kind-json", a.t("diff_export.kind_json"), "", a.diffExportKind == exporter.DiffExportJSON, nil) && !isRunning {
-							a.diffExportKind = exporter.DiffExportJSON
-							a.diffExportError = ""
-						}
-						if kitToggleChip(c, "diff-exp-kind-md", a.t("diff_export.kind_markdown"), "", a.diffExportKind == exporter.DiffExportMarkdown, nil) && !isRunning {
-							a.diffExportKind = exporter.DiffExportMarkdown
-							a.diffExportError = ""
-						}
+						})
+						kitToggleChip("diff-exp-kind-csv", a.t("diff_export.kind_csv"), "", a.diffExportKind == exporter.DiffExportCSV, nil).OnClick(func() {
+							if !isRunning {
+								a.diffExportKind = exporter.DiffExportCSV
+								a.diffExportError = ""
+								a.markModalDirty()
+							}
+						})
+						kitToggleChip("diff-exp-kind-json", a.t("diff_export.kind_json"), "", a.diffExportKind == exporter.DiffExportJSON, nil).OnClick(func() {
+							if !isRunning {
+								a.diffExportKind = exporter.DiffExportJSON
+								a.diffExportError = ""
+								a.markModalDirty()
+							}
+						})
+						kitToggleChip("diff-exp-kind-md", a.t("diff_export.kind_markdown"), "", a.diffExportKind == exporter.DiffExportMarkdown, nil).OnClick(func() {
+							if !isRunning {
+								a.diffExportKind = exporter.DiffExportMarkdown
+								a.diffExportError = ""
+								a.markModalDirty()
+							}
+						})
+						kitToggleChip("diff-exp-kind-nga", a.t("diff_export.kind_nga"), "", a.diffExportKind == exporter.DiffExportNGABBCode, nil).OnClick(func() {
+							if !isRunning {
+								a.diffExportKind = exporter.DiffExportNGABBCode
+								a.diffExportError = ""
+								a.markModalDirty()
+							}
+						})
 					})
 				})
 
@@ -365,86 +420,117 @@ func (a *App) renderDiffExportModal(c *ui.Context) {
 				switch a.diffExportKind {
 				case exporter.DiffExportIcons:
 					// 清晰度选项：默认优先高清 (HD)，无高清回退标准图
-					ui.Column(c).FillWidth().Gap(6).Children(func() {
-						ui.Text(c, a.t("diff_export.res_label")).FontSize(t.text.xs).FontWeight(500).TextColor(t.subdued)
-						ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
-							if kitToggleChip(c, "diff-exp-res-hd", a.t("diff_export.res_hd_first"), "", a.diffExportPreferHR1, nil) && !isRunning {
-								a.diffExportPreferHR1 = true
-							}
-							if kitToggleChip(c, "diff-exp-res-std", a.t("diff_export.res_std_only"), "", !a.diffExportPreferHR1, nil) && !isRunning {
-								a.diffExportPreferHR1 = false
-							}
+					ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+						ui.Text(a.t("diff_export.res_label")).Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(t.subdued))
+						ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Wrap(true)).Children(func() {
+							kitToggleChip("diff-exp-res-hd", a.t("diff_export.res_hd_first"), "", a.diffExportPreferHR1, nil).OnClick(func() {
+								if !isRunning {
+									a.diffExportPreferHR1 = true
+									a.markModalDirty()
+								}
+							})
+							kitToggleChip("diff-exp-res-std", a.t("diff_export.res_std_only"), "", !a.diffExportPreferHR1, nil).OnClick(func() {
+								if !isRunning {
+									a.diffExportPreferHR1 = false
+									a.markModalDirty()
+								}
+							})
 						})
 					})
 
 					// 命名规则与实时示例
-					kitBlock(c, ui.Column(c).FillWidth().Padding(10, 12).Gap(8), toneCard).Children(func() {
-						ui.Text(c, a.t("diff_export.naming_label")).FontSize(t.text.xs).FontWeight(500).TextColor(t.subdued)
+					kitBlock(ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12), s.Gap(8)), toneCard).Children(func() {
+						ui.Text(a.t("diff_export.naming_label")).Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(t.subdued))
 						if a.diffEntity != "icon" {
 							idNameLbl := a.t("diff_export.naming_id_name")
 							if a.diffEntity == "item" {
 								idNameLbl = a.t("diff_export.naming_item_id_name")
 							}
-							ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
-								if kitToggleChip(c, "diff-exp-name-idname", idNameLbl, "", a.diffExportIconNaming == exporter.DiffIconNamingEntityIDName, nil) && !isRunning {
-									a.diffExportIconNaming = exporter.DiffIconNamingEntityIDName
-								}
-								if kitToggleChip(c, "diff-exp-name-iconid", a.t("diff_export.naming_icon_id"), "", a.diffExportIconNaming == exporter.DiffIconNamingIconID, nil) && !isRunning {
-									a.diffExportIconNaming = exporter.DiffIconNamingIconID
-								}
+							ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Wrap(true)).Children(func() {
+								kitToggleChip("diff-exp-name-idname", idNameLbl, "", a.diffExportIconNaming == exporter.DiffIconNamingEntityIDName, nil).OnClick(func() {
+									if !isRunning {
+										a.diffExportIconNaming = exporter.DiffIconNamingEntityIDName
+										a.markModalDirty()
+									}
+								})
+								kitToggleChip("diff-exp-name-iconid", a.t("diff_export.naming_icon_id"), "", a.diffExportIconNaming == exporter.DiffIconNamingIconID, nil).OnClick(func() {
+									if !isRunning {
+										a.diffExportIconNaming = exporter.DiffIconNamingIconID
+										a.markModalDirty()
+									}
+								})
 							})
 						}
-						numText(c, a.tf("diff_export.naming_preview", "example", a.diffExportIconExampleName())).
-							FontSize(t.text.xs).TextColor(t.foreground)
+						numText(a.tf("diff_export.naming_preview", "example", a.diffExportIconExampleName())).
+							Style(s.FontSize(t.text.xs), s.TextColor(t.foreground))
 
 						if a.diffEntity == "icon" && (a.diffFilter == "all" || a.diffFilter == "modified") {
-							if kitToggleChip(c, "diff-exp-old-icons", a.t("diff_export.include_old_icons"), "", a.diffExportIncludeOldIcon, nil) && !isRunning {
-								a.diffExportIncludeOldIcon = !a.diffExportIncludeOldIcon
-							}
+							kitToggleChip("diff-exp-old-icons", a.t("diff_export.include_old_icons"), "", a.diffExportIncludeOldIcon, nil).OnClick(func() {
+								if !isRunning {
+									a.diffExportIncludeOldIcon = !a.diffExportIncludeOldIcon
+									a.markModalDirty()
+								}
+							})
 						}
 					})
 
 				case exporter.DiffExportAudio:
-					ui.Column(c).FillWidth().Gap(6).Children(func() {
-						ui.Text(c, a.t("diff_export.audio_format_label")).FontSize(t.text.xs).FontWeight(500).TextColor(t.subdued)
-						ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
-							if kitToggleChip(c, "diff-exp-aud-ogg", a.t("diff_export.audio_ogg"), "", a.diffExportAudioFormat != exporter.DiffAudioSCD, nil) && !isRunning {
-								a.diffExportAudioFormat = exporter.DiffAudioOGG
-							}
-							if kitToggleChip(c, "diff-exp-aud-scd", a.t("diff_export.audio_scd"), "", a.diffExportAudioFormat == exporter.DiffAudioSCD, nil) && !isRunning {
-								a.diffExportAudioFormat = exporter.DiffAudioSCD
-							}
+					ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+						ui.Text(a.t("diff_export.audio_format_label")).Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(t.subdued))
+						ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Wrap(true)).Children(func() {
+							kitToggleChip("diff-exp-aud-ogg", a.t("diff_export.audio_ogg"), "", a.diffExportAudioFormat != exporter.DiffAudioSCD, nil).OnClick(func() {
+								if !isRunning {
+									a.diffExportAudioFormat = exporter.DiffAudioOGG
+									a.markModalDirty()
+								}
+							})
+							kitToggleChip("diff-exp-aud-scd", a.t("diff_export.audio_scd"), "", a.diffExportAudioFormat == exporter.DiffAudioSCD, nil).OnClick(func() {
+								if !isRunning {
+									a.diffExportAudioFormat = exporter.DiffAudioSCD
+									a.markModalDirty()
+								}
+							})
 						})
 					})
-					kitBlock(c, ui.Column(c).FillWidth().Padding(10, 12).Gap(4), toneCard).Children(func() {
-						numText(c, a.tf("diff_export.audio_naming_hint", "example", a.diffExportAudioExampleName())).
-							FontSize(t.text.xs).TextColor(t.muted)
+					kitBlock(ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12), s.Gap(4)), toneCard).Children(func() {
+						numText(a.tf("diff_export.audio_naming_hint", "example", a.diffExportAudioExampleName())).
+							Style(s.FontSize(t.text.xs), s.TextColor(t.muted))
 					})
 
+				case exporter.DiffExportXLSX:
+					kitBlock(ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Gap(4)), toneCard).Children(func() {
+						numText(a.tf("diff_export.report_xlsx_desc", "count", formatInt(totalFiltered))).
+							Style(s.FontSize(t.text.xs), s.LineHeight(lineProse), s.TextColor(t.subdued))
+					})
 				case exporter.DiffExportCSV:
-					kitBlock(c, ui.Column(c).FillWidth().Padding(12).Gap(4), toneCard).Children(func() {
-						numText(c, a.tf("diff_export.report_csv_desc", "count", formatInt(totalFiltered))).
-							FontSize(t.text.xs).LineHeight(lineProse).TextColor(t.subdued)
+					kitBlock(ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Gap(4)), toneCard).Children(func() {
+						numText(a.tf("diff_export.report_csv_desc", "count", formatInt(totalFiltered))).
+							Style(s.FontSize(t.text.xs), s.LineHeight(lineProse), s.TextColor(t.subdued))
 					})
 				case exporter.DiffExportJSON:
-					kitBlock(c, ui.Column(c).FillWidth().Padding(12).Gap(4), toneCard).Children(func() {
-						numText(c, a.tf("diff_export.report_json_desc", "count", formatInt(totalFiltered))).
-							FontSize(t.text.xs).LineHeight(lineProse).TextColor(t.subdued)
+					kitBlock(ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Gap(4)), toneCard).Children(func() {
+						numText(a.tf("diff_export.report_json_desc", "count", formatInt(totalFiltered))).
+							Style(s.FontSize(t.text.xs), s.LineHeight(lineProse), s.TextColor(t.subdued))
 					})
 				case exporter.DiffExportMarkdown:
-					kitBlock(c, ui.Column(c).FillWidth().Padding(12).Gap(4), toneCard).Children(func() {
-						numText(c, a.tf("diff_export.report_md_desc", "count", formatInt(totalFiltered))).
-							FontSize(t.text.xs).LineHeight(lineProse).TextColor(t.subdued)
+					kitBlock(ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Gap(4)), toneCard).Children(func() {
+						numText(a.tf("diff_export.report_md_desc", "count", formatInt(totalFiltered))).
+							Style(s.FontSize(t.text.xs), s.LineHeight(lineProse), s.TextColor(t.subdued))
+					})
+				case exporter.DiffExportNGABBCode:
+					kitBlock(ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Gap(4)), toneCard).Children(func() {
+						numText(a.tf("diff_export.report_nga_desc", "count", formatInt(totalFiltered))).
+							Style(s.FontSize(t.text.xs), s.LineHeight(lineProse), s.TextColor(t.subdued))
 					})
 				}
 
 				// 批量资源导出时展示本地输出目录选择
 				if isBatchKind {
-					ui.Column(c).FillWidth().Gap(6).Children(func() {
-						ui.Text(c, a.t("diff_export.output_dir")).FontSize(t.text.xs).FontWeight(500).TextColor(t.subdued)
-						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-							ui.Box(c).Grow(1).Shrink(1).Children(func() {
-								kitInput(c, "diff-exp-dir-input", &a.diffExportDirDraft, kitInputOpts{
+					ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+						ui.Text(a.t("diff_export.output_dir")).Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(t.subdued))
+						ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+							ui.Box().Style(s.Grow(1), s.Shrink(1)).Children(func() {
+								kitInput("diff-exp-dir-input", &a.diffExportDirDraft, kitInputOpts{
 									placeholder: a.t("diff_export.output_placeholder"),
 									label:       a.t("diff_export.output_dir"),
 									size:        btnSizeMd,
@@ -452,25 +538,26 @@ func (a *App) renderDiffExportModal(c *ui.Context) {
 									clearable:   true,
 								})
 							})
-							if kitButton(c, "diff-exp-dir-browse", a.t("common.browse_short"), btnOpts{
+							kitButton("diff-exp-dir-browse", a.t("common.browse_short"), btnOpts{
 								variant:  btnOutline,
 								size:     btnSizeMd,
 								icon:     icoFolder,
 								disabled: isRunning,
-							}) {
+							}).OnClick(func() {
 								cur := a.diffExportDirDraft
 								a.pickDirectoryAsync(a.t("diff_export.dialog_dir_title"), cur, func(picked string) {
 									a.diffExportDirDraft = picked
 									a.persistDiffExportDir(picked)
 								})
-							}
+								a.markDirty()
+							})
 						})
-						ui.Text(c, a.t("diff_export.dir_hint")).FontSize(t.text.micro).TextColor(t.muted)
+						ui.Text(a.t("diff_export.dir_hint")).Style(s.FontSize(t.text.micro), s.TextColor(t.muted))
 					})
 				}
 
 				if a.diffExportError != "" {
-					kitAlert(c, toneDanger, a.diffExportError)
+					kitAlert(toneDanger, a.diffExportError)
 				}
 			})
 		})
@@ -478,9 +565,8 @@ func (a *App) renderDiffExportModal(c *ui.Context) {
 		// 3. 实时导出进度条（固定于底栏上方，防止被滚动折叠）
 		if a.diffExportProgress != nil {
 			p := a.diffExportProgress
-			ui.Column(c).FillWidth().Padding(10, 20).Gap(6).Background(t.card).
-				BorderWidth(hairline, 0, 0, 0).BorderColor(t.border).Children(func() {
-				ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(10, 20), s.Gap(6), s.Background(t.card), s.BorderColor(t.border), s.BorderWidth(hairline, 0, 0, 0)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(8)).Children(func() {
 					statusTxt := a.t("diff_export.status_idle")
 					statusCol := t.muted
 					switch {
@@ -497,15 +583,15 @@ func (a *App) renderDiffExportModal(c *ui.Context) {
 						statusTxt = p.ErrorMessage
 						statusCol = t.dangerText
 					}
-					ui.Text(c, statusTxt).FontSize(t.text.xs).FontWeight(600).TextColor(statusCol).SingleLine().Grow(1).Shrink(1)
-					ui.Row(c).Gap(8).AlignItems(ui.Baseline).Shrink(0).Children(func() {
+					ui.Text(statusTxt).Style(s.FontSize(t.text.xs), s.FontWeight(600), s.TextColor(statusCol), s.SingleLine(true), s.Grow(1), s.Shrink(1))
+					ui.Row().Style(s.Gap(8), s.Align(s.Baseline), s.NoShrink(true)).Children(func() {
 						if p.TotalTasks > 0 {
-							numText(c, a.tf("diff_export.progress_count",
+							numText(a.tf("diff_export.progress_count",
 								"done", formatInt(p.ProcessedTasks),
 								"total", formatInt(p.TotalTasks),
-							)).FontSize(t.text.xs).TextColor(t.subdued)
+							)).Style(s.FontSize(t.text.xs), s.TextColor(t.subdued))
 						}
-						numTextf(c, "%d%%", p.Percent).FontSize(t.text.xs).FontWeight(600).TextColor(t.foreground)
+						numTextf("%d%%", p.Percent).Style(s.FontSize(t.text.xs), s.FontWeight(600), s.TextColor(t.foreground))
 					})
 				})
 
@@ -514,73 +600,72 @@ func (a *App) renderDiffExportModal(c *ui.Context) {
 				if p.IsRunning && done < 2 {
 					done = 2
 				}
-				kitProgressBar(c, done)
+				kitProgressBar(done)
 
 				if p.IsRunning && p.CurrentFile != "" {
-					ui.Text(c, p.CurrentFile).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+					ui.Text(p.CurrentFile).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true))
 				}
 				if p.IsCompleted || p.IsCancelled {
 					if p.SkippedCount > 0 || p.ErrorCount > 0 {
-						numText(c, a.tf("diff_export.progress_summary",
+						numText(a.tf("diff_export.progress_summary",
 							"ok", formatInt(p.SuccessCount),
 							"skipped", formatInt(p.SkippedCount),
 							"err", formatInt(p.ErrorCount),
-						)).FontSize(t.text.micro).TextColor(t.muted)
+						)).Style(s.FontSize(t.text.micro), s.TextColor(t.muted))
 					}
 				}
 			})
 		}
 
 		// 4. 底部操作条
-		ui.Row(c).FillWidth().Padding(12, 20).Background(t.sidebar).
-			BorderWidth(hairline, 0, 0, 0).BorderColor(t.border).
-			Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Padding(12, 20), s.Background(t.sidebar), s.BorderColor(t.border), s.Justify(s.SpaceBetween), s.Align(s.Center), s.BorderWidth(hairline, 0, 0, 0)).Children(func() {
 			if isRunning {
-				if kitButton(c, "diff-exp-cancel-btn", a.t("diff_export.cancel_task"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
+				kitButton("diff-exp-cancel-btn", a.t("diff_export.cancel_task"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
 					if a.diffExporterSvc != nil {
 						a.diffExporterSvc.Cancel()
 					}
-				}
+					a.markDirty()
+				})
 			} else {
-				if kitButton(c, "diff-exp-close-bottom", a.t("common.close"), btnOpts{variant: btnGhost, size: btnSizeSm}) {
+				kitButton("diff-exp-close-bottom", a.t("common.close"), btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
 					a.diffExportOpen = false
-				}
+					a.markDirty()
+				})
 			}
 
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 				canExport := !isRunning && totalFiltered > 0 && a.diffExporterSvc != nil
 				if isBatchKind {
-					if kitButton(c, "diff-exp-zip-btn", a.t("diff_export.zip_btn"), btnOpts{
+					kitButton("diff-exp-zip-btn", a.t("diff_export.zip_btn"), btnOpts{
 						variant:  btnOutline,
 						size:     btnSizeSm,
 						disabled: !canExport,
-					}) {
+					}).OnClick(func() {
 						a.startDiffZipBatchExportFlow()
-					}
+						a.markDirty()
+					})
 					canLocal := canExport && strings.TrimSpace(a.diffExportDirDraft) != ""
-					if kitButton(c, "diff-exp-local-btn", a.t("diff_export.local_btn"), btnOpts{
+					kitButton("diff-exp-local-btn", a.t("diff_export.local_btn"), btnOpts{
 						variant:  btnDefault,
 						size:     btnSizeSm,
 						icon:     icoDownload,
 						disabled: !canLocal,
-					}) {
+					}).OnClick(func() {
 						a.startDiffLocalBatchExportFlow()
-					}
+						a.markDirty()
+					})
 				} else {
-					if kitButton(c, "diff-exp-save-btn", a.t("diff_export.save_file_btn"), btnOpts{
+					kitButton("diff-exp-save-btn", a.t("diff_export.save_file_btn"), btnOpts{
 						variant:  btnDefault,
 						size:     btnSizeSm,
 						icon:     icoDownload,
 						disabled: !canExport,
-					}) {
+					}).OnClick(func() {
 						a.startDiffSingleFileExportFlow()
-					}
+						a.markDirty()
+					})
 				}
 			})
 		})
 	})
-
-	if isRunning && !a.diffExportOpen {
-		a.diffExportOpen = true
-	}
 }

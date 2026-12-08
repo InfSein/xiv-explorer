@@ -190,6 +190,7 @@ func TestModelViewerItemTryOnMountCompanionAndPresetPersistence(t *testing.T) {
 	}
 	// 还原为测试态 nil reader，避免影响后续无窗口界面测试
 	app.modelViewer.resetReader(nil)
+	app.SyncUI()
 	tt.Frame()
 
 	// 4. 点击「配置角色」应直接复用放大预览弹窗并自动切入试穿模式，且展示导入 .dat 按钮
@@ -256,6 +257,7 @@ func TestModelViewerItemTryOnMountCompanionAndPresetPersistence(t *testing.T) {
 	app.modelViewer.mu.Lock()
 	app.modelViewer.modalOpen = false
 	app.modelViewer.mu.Unlock()
+	app.SyncUI()
 	tt.Frame()
 
 	// 6. 坐骑页：含建模坐骑应展示 3D 模型区块且不出现装备试穿按钮

@@ -26,6 +26,7 @@ import (
 	"github.com/InfSein/xiv-explorer/internal/i18n"
 	"github.com/InfSein/xiv-explorer/internal/sqpack"
 	"github.com/InfSein/xiv-explorer/internal/updater"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -377,6 +378,8 @@ func TestQuestLeveAndCollectablesViews(t *testing.T) {
 	if !app.questSummaryOpen || !tt.HasText("缪恩正在等候新冒险者前来报到。") || !tt.HasText("和魔女咖啡馆的缪恩对话") {
 		t.Fatalf("展开任务概要后未展示正文与目的: open=%v texts=%v", app.questSummaryOpen, tt.Texts())
 	}
+	// 展开任务概要后详情区变高，先向下滚动以确保「任务对话」折叠栏进入视口可点击区域
+	tt.Scroll(ui.Point{X: 900, Y: 400}, 0, 260)
 	if err := tt.Click("任务对话"); err != nil {
 		t.Fatalf("展开任务对话失败: %v", err)
 	}
@@ -660,7 +663,7 @@ func TestDiffViewLayoutAndInteractions(t *testing.T) {
 	if removedRect, ok := tt.Find("已淘汰测试道具"); !ok {
 		t.Fatalf("未找到已移除测试条目")
 	} else {
-		tt.ClickAt(removedRect.X+removedRect.W/2, removedRect.Y+removedRect.H/2)
+		tt.ClickAt(ui.Point{X: removedRect.X + removedRect.W/2, Y: removedRect.Y + removedRect.H/2})
 		if app.tab != tabDiff {
 			t.Fatalf("已移除条目点击不应跳转页面，实际 tab=%v", app.tab)
 		}
@@ -723,6 +726,7 @@ func TestSetupModesDiagnosisAndLoadingView(t *testing.T) {
 	}
 	app.draftCNPath = filepath.Join(cnDir, "boot")
 	app.invalidatePathDiag()
+	app.SyncUI()
 	tt.Frame()
 	if !tt.HasText("启动器文件夹") || !tt.HasText("改选「最终幻想XIV」") {
 		t.Fatalf("未生成预期的启动器误选纠错提示: %v", tt.Texts())
@@ -745,6 +749,7 @@ func TestSetupModesDiagnosisAndLoadingView(t *testing.T) {
 	// 5. 选到上级目录应能探测出游戏子文件夹
 	app.draftCNPath = gamesRoot
 	app.invalidatePathDiag()
+	app.SyncUI()
 	tt.Frame()
 	if !tt.HasText("外层目录") {
 		t.Fatalf("选到上级目录时缺少提示: %v", tt.Texts())
@@ -766,6 +771,7 @@ func TestSetupModesDiagnosisAndLoadingView(t *testing.T) {
 	app.loadSheetsDone = 46
 	app.loadSheetsTotal = 92
 	app.loadingStatusTxt = "正在读取游戏数据表..."
+	app.SyncUI()
 	tt.Frame()
 	for _, want := range []string{"正在读取本地游戏数据", "所有游戏文件均从本地只读读取。", "读取游戏原始数据表", "46 / 92 张表", "构建物品、配方与任务索引"} {
 		if !tt.HasText(want) {
@@ -908,9 +914,9 @@ func TestAchievementsViewFiltersAndColumns(t *testing.T) {
 	if !okStart || !okEnd {
 		t.Fatalf("未定位到用于框选测试的表格文本")
 	}
-	tt.Press(startRect.X+2, startRect.Y+startRect.H/2)
-	tt.Move(endRect.X+endRect.W-2, endRect.Y+endRect.H/2)
-	tt.Release(endRect.X+endRect.W-2, endRect.Y+endRect.H/2)
+	tt.Press(ui.Point{X: startRect.X + 2, Y: startRect.Y + startRect.H/2}, 0)
+	tt.MoveTo(ui.Point{X: endRect.X + endRect.W - 2, Y: endRect.Y + endRect.H/2})
+	tt.Release(ui.Point{X: endRect.X + endRect.W - 2, Y: endRect.Y + endRect.H/2})
 	tt.Key(ui.Cmd, ui.KeyC)
 	copied := tt.Clipboard()
 	if !strings.Contains(copied, "勝利の栄光：ランク1") || !strings.Contains(copied, "To Crush Your Enemies I") || !strings.Contains(copied, "在副本中取得胜利") {
@@ -1011,11 +1017,16 @@ func TestDarkModeTransparentIconRendering(t *testing.T) {
 	app.bitmaps.put("icon:65001:false", bmp)
 
 	// 在深色模式下渲染 drawGameIcon（34×34 图标框位于 (8,8)..(42,42)）及筛选芯片图标
-	rendered := ui.Render(func(c *ui.Context) {
-		t := applyAppTheme(c, "dark")
-		ui.Row(c).Fill().Background(t.background).Padding(8).Gap(8).AlignItems(ui.Center).Children(func() {
-			app.drawGameIcon(c, 65001, false, 34, t.radius.md)
-			kitToggleChip(c, "dark-chip", "刻木", "", false, bmp)
+	rendered := ui.Render(func() {
+		ui.Themed(func() *ui.Theme {
+			th, _ := buildAppThemeWithLang(true, "dark", i18n.LangZH)
+			return th
+		}).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			t := themeOf()
+			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(t.background), s.Padding(8), s.Gap(8), s.Align(s.Center)).Children(func() {
+				app.drawGameIcon(65001, false, 34, t.radius.md)
+				kitToggleChip("dark-chip", "刻木", "", false, bmp)
+			})
 		})
 	}, 140, 50, 1)
 
@@ -1180,11 +1191,15 @@ func TestTopLeftBrandTitleAndVersion(t *testing.T) {
 	app := newZHApp(t, dataDir)
 	defer app.Close()
 
-	// 1. 验证品牌组件文本顺序与小字号高度
-	ttCap := ui.NewTester(func(c *ui.Context) {
-		applyAppTheme(c, "light")
-		ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
-			app.renderBrandCaption(c)
+	// 1. 验证品牌组件文本顺序与小字号高度（使用与 app.View 一致的主题与行高基线）
+	ttCap := ui.NewTester(func() {
+		ui.Themed(func() *ui.Theme {
+			th, _ := buildAppThemeWithLang(false, "light", i18n.LangZH)
+			return th
+		}).Style(s.LineHeight(lineUI)).Children(func() {
+			ui.Row().Style(s.Gap(7), s.Align(s.Center)).Children(func() {
+				app.renderBrandCaption()
+			})
 		})
 	}, 400, 60)
 	capTitleRect, okCapTitle := ttCap.Find(appBrandTitle)
@@ -1317,6 +1332,7 @@ func TestWelcomeAndSettingsLanguageSwitchAndPersistence(t *testing.T) {
 	app.status = &st
 	app.mode = modeReady
 	app.tab = tabWorkbench
+	app.SyncUI()
 	tt.Frame()
 
 	if err := tt.Click(i18n.T(i18n.LangZH, "nav.settings")); err != nil {
@@ -1437,6 +1453,7 @@ func TestSecondaryDataLanguageDisplayRules(t *testing.T) {
 	// 1. 中文模式下：四个实体均同时显示日语+英语（日语在先，英语在后）
 	app.SetLanguage(i18n.LangZH)
 	app.tab = tabWorkbench
+	app.SyncUI()
 	tt.Frame()
 	itemJaRect, okItemJA := tt.Find("JA  日本語アイテム")
 	itemEnRect, okItemEN := tt.Find("EN  English Item")
@@ -1445,6 +1462,7 @@ func TestSecondaryDataLanguageDisplayRules(t *testing.T) {
 	}
 
 	app.tab = tabQuests
+	app.SyncUI()
 	tt.Frame()
 	qJaRect, okQJA := tt.Find("JA  日本語クエスト")
 	qEnRect, okQEN := tt.Find("EN  English Quest")
@@ -1453,6 +1471,7 @@ func TestSecondaryDataLanguageDisplayRules(t *testing.T) {
 	}
 
 	app.tab = tabLeves
+	app.SyncUI()
 	tt.Frame()
 	lJaRect, okLJA := tt.Find("JA  日本語リーヴ")
 	lEnRect, okLEN := tt.Find("EN  English Leve")
@@ -1461,6 +1480,7 @@ func TestSecondaryDataLanguageDisplayRules(t *testing.T) {
 	}
 
 	app.tab = tabAchievements
+	app.SyncUI()
 	tt.Frame()
 	achJaRect, okAchJA := tt.Find("日本語アチーブ")
 	achEnRect, okAchEN := tt.Find("English Achievement")
@@ -1473,21 +1493,25 @@ func TestSecondaryDataLanguageDisplayRules(t *testing.T) {
 	// 2. 日语模式下：仅显示英语，不显示日语副语言
 	app.SetLanguage(i18n.LangJA)
 	app.tab = tabWorkbench
+	app.SyncUI()
 	tt.Frame()
 	if !tt.HasText("EN  English Item") || tt.HasText("JA  日本語アイテム") {
 		t.Fatalf("日语下物品详情应仅显示 EN 副语言: %v", tt.Texts())
 	}
 	app.tab = tabQuests
+	app.SyncUI()
 	tt.Frame()
 	if !tt.HasText("EN  English Quest") || tt.HasText("JA  日本語クエスト") {
 		t.Fatalf("日语下任务详情应仅显示 EN 副语言: %v", tt.Texts())
 	}
 	app.tab = tabLeves
+	app.SyncUI()
 	tt.Frame()
 	if !tt.HasText("EN  English Leve") || tt.HasText("JA  日本語リーヴ") {
 		t.Fatalf("日语下理符详情应仅显示 EN 副语言: %v", tt.Texts())
 	}
 	app.tab = tabAchievements
+	app.SyncUI()
 	tt.Frame()
 	if !tt.HasText("English Achievement") || tt.HasText("日本語アチーブ") || !tt.HasText("English Title") || tt.HasText("日本語称号") {
 		t.Fatalf("日语下成就与称号应仅显示英语副语言: %v", tt.Texts())
@@ -1496,21 +1520,25 @@ func TestSecondaryDataLanguageDisplayRules(t *testing.T) {
 	// 3. 英语模式下：仅显示日语，不显示英语副语言
 	app.SetLanguage(i18n.LangEN)
 	app.tab = tabWorkbench
+	app.SyncUI()
 	tt.Frame()
 	if !tt.HasText("JA  日本語アイテム") || tt.HasText("EN  English Item") {
 		t.Fatalf("英语下物品详情应仅显示 JA 副语言: %v", tt.Texts())
 	}
 	app.tab = tabQuests
+	app.SyncUI()
 	tt.Frame()
 	if !tt.HasText("JA  日本語クエスト") || tt.HasText("EN  English Quest") {
 		t.Fatalf("英语下任务详情应仅显示 JA 副语言: %v", tt.Texts())
 	}
 	app.tab = tabLeves
+	app.SyncUI()
 	tt.Frame()
 	if !tt.HasText("JA  日本語リーヴ") || tt.HasText("EN  English Leve") {
 		t.Fatalf("英语下理符详情应仅显示 JA 副语言: %v", tt.Texts())
 	}
 	app.tab = tabAchievements
+	app.SyncUI()
 	tt.Frame()
 	if !tt.HasText("日本語アチーブ") || tt.HasText("English Achievement") || !tt.HasText("日本語称号") || tt.HasText("English Title") {
 		t.Fatalf("英语下成就与称号应仅显示日语副语言: %v", tt.Texts())
@@ -1539,6 +1567,7 @@ func TestMinimumViewportInJapaneseAndEnglish(t *testing.T) {
 
 		for _, tab := range []activeTab{tabWorkbench, tabQuests, tabLeves, tabAchievements, tabDiff, tabChangelog, tabSettings} {
 			app.tab = tab
+			app.SyncUI()
 			tt.Frame()
 			if len(tt.Texts()) == 0 {
 				app.Close()
@@ -1574,7 +1603,7 @@ func TestTopRightLanguageSwitcherEverywhere(t *testing.T) {
 		t.Fatalf("点击全局语言按钮后未打开切换浮层")
 	}
 	// 点击浮层中的第二项（「日本語」：MarginTop 4 + PaddingTop 4 + Row1 28 + Gap 2 + Row2 半高 14）
-	tt.ClickAt(setupBtnRect.X+setupBtnRect.W/2, setupBtnRect.Y+setupBtnRect.H+52)
+	tt.ClickAt(ui.Point{X: setupBtnRect.X + setupBtnRect.W/2, Y: setupBtnRect.Y + setupBtnRect.H + 52})
 	if app.Language() != i18n.LangJA || app.langPopoverOpen || !tt.HasText(i18n.T(i18n.LangJA, "setup.title")) {
 		t.Fatalf("引导页浮层切换日语失败: lang=%q open=%v texts=%v", app.Language(), app.langPopoverOpen, tt.Texts())
 	}
@@ -1675,19 +1704,9 @@ func TestLanguageSwitchPreservesSelectionBitmapsAndCache(t *testing.T) {
 		t.Fatalf("无客户端模式下切语言也不应清空图标位图缓存")
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		_ = applyAppThemeWithLang(c, "light", i18n.LangZH)
-	}, 100, 100)
-	_ = tt
-	var thZH, thEN, thJA *ui.Theme
-	ui.NewTester(func(c *ui.Context) {
-		_ = applyAppThemeWithLang(c, "light", i18n.LangZH)
-		thZH = c.Theme()
-		_ = applyAppThemeWithLang(c, "light", i18n.LangEN)
-		thEN = c.Theme()
-		_ = applyAppThemeWithLang(c, "light", i18n.LangJA)
-		thJA = c.Theme()
-	}, 100, 100)
+	thZH, _ := buildAppThemeWithLang(false, "light", i18n.LangZH)
+	thEN, _ := buildAppThemeWithLang(false, "light", i18n.LangEN)
+	thJA, _ := buildAppThemeWithLang(false, "light", i18n.LangJA)
 	if thZH != thEN || thZH == thJA {
 		t.Fatalf("同字体栈语言应复用同一 Theme 指针且日语独立: zh=%p en=%p ja=%p", thZH, thEN, thJA)
 	}
@@ -1983,6 +2002,7 @@ func TestGlobalSearchAndBuiltInPageSearchBars(t *testing.T) {
 	ttMin := ui.NewTester(app.View, 1024, 640)
 	for _, pc := range pageChecks {
 		app.tab = pc.tab
+		app.SyncUI()
 		ttMin.Frame()
 		r, ok := ttMin.Find(pc.label)
 		if !ok || r.X < 0 || r.X+r.W > 1024 || r.Y < 48 {
@@ -2137,9 +2157,9 @@ func TestGlobalSearchFixedHeightAndJumpLocatesLeftList(t *testing.T) {
 	}
 
 	// 验证中部 50 条结果区域可独立滚动，同时底部跳转按钮位置不受滚动影响
-	tt.Scroll(jumpTop50.X+40, jumpTop50.Y-80, 0, 240)
-	if app.globalSearchScroll.Y <= 0 {
-		t.Fatalf("期望全局搜索中间结果区可内部滚动，实际 Scroll.Y=%v", app.globalSearchScroll.Y)
+	tt.Scroll(ui.Point{X: jumpTop50.X + 40, Y: jumpTop50.Y - 80}, 0, 240)
+	if app.globalSearchScroll.Y() <= 0 {
+		t.Fatalf("期望全局搜索中间结果区可内部滚动，实际 Scroll.Y=%v", app.globalSearchScroll.Y())
 	}
 	jumpEndAfterScroll, _ := tt.Find("在「版本对比」中搜索")
 	if math.Abs(float64(jumpEndAfterScroll.Y-jumpEnd50.Y)) > 1 {
@@ -2172,8 +2192,8 @@ func TestGlobalSearchFixedHeightAndJumpLocatesLeftList(t *testing.T) {
 	if app.tab != tabWorkbench || app.selectedItemID != 55 || app.itemQuery.Page != 2 || app.itemQuery.Q != "" {
 		t.Fatalf("从任务跳转物品后左侧列表未正确翻页定位: tab=%v item=%d page=%d q=%q", app.tab, app.selectedItemID, app.itemQuery.Page, app.itemQuery.Q)
 	}
-	if app.itemListScroll.Y <= 0 {
-		t.Fatalf("跳转到第 2 页末尾附近物品 #55 时左侧列表应自动滚动将其显示在视野内: scrollY=%v", app.itemListScroll.Y)
+	if app.itemListScroll.Y() <= 0 {
+		t.Fatalf("跳转到第 2 页末尾附近物品 #55 时左侧列表应自动滚动将其显示在视野内: scrollY=%v", app.itemListScroll.Y())
 	}
 	itemRowRect, okItemRow := tt.Find("#55")
 	if !okItemRow || itemRowRect.X >= app.sidebarW+app.listW || itemRowRect.Y < 160 || itemRowRect.Y+itemRowRect.H > 728 {
@@ -2184,8 +2204,8 @@ func TestGlobalSearchFixedHeightAndJumpLocatesLeftList(t *testing.T) {
 	if err := tt.Click("目标关联材料"); err != nil {
 		t.Fatalf("点击配方材料联动跳转失败: %v", err)
 	}
-	if app.selectedItemID != 60 || app.itemQuery.Page != 2 || app.itemListScroll.Y <= 0 {
-		t.Fatalf("物品详情内联动跳转未定位左侧列表 #60: item=%d page=%d scrollY=%v", app.selectedItemID, app.itemQuery.Page, app.itemListScroll.Y)
+	if app.selectedItemID != 60 || app.itemQuery.Page != 2 || app.itemListScroll.Y() <= 0 {
+		t.Fatalf("物品详情内联动跳转未定位左侧列表 #60: item=%d page=%d scrollY=%v", app.selectedItemID, app.itemQuery.Page, app.itemListScroll.Y())
 	}
 }
 
@@ -3136,9 +3156,10 @@ func TestGlobalControlBarLayoutThemeGitHubAndMiniPlayer(t *testing.T) {
 	}
 
 	// 3. 播放音乐时外部只显示歌曲名称与右侧声波图标，直接点击不跳转，光标移开时不显示详情面板
-	tt.Move(20, 20)
+	tt.MoveTo(ui.Point{X: 20, Y: 20})
 	app.musicPlayer.setMockPlaybackForTest(orch100.Key, true)
 	app.musicPlayer.setMockProgressForTest(42*time.Second, 198*time.Second) // 0:42 / 3:18
+	app.SyncUI()
 	tt.Frame()
 
 	playingLabel := app.tf("shell.player_status_playing", "title", "序曲 - 发现")
@@ -3157,7 +3178,7 @@ func TestGlobalControlBarLayoutThemeGitHubAndMiniPlayer(t *testing.T) {
 	}
 
 	// 直接点击外部播放组件不再跳转页面（但因为指针移入了播放组件，会自然悬停展开详情面板）
-	tt.ClickAt(pillRect.X+pillRect.W/2, pillRect.Y+pillRect.H/2)
+	tt.ClickAt(ui.Point{X: pillRect.X + pillRect.W/2, Y: pillRect.Y + pillRect.H/2})
 	if app.tab != tabWorkbench {
 		t.Fatalf("直接点击外部播放组件不应跳转页面，实际 tab=%v", app.tab)
 	}
@@ -3189,7 +3210,7 @@ func TestGlobalControlBarLayoutThemeGitHubAndMiniPlayer(t *testing.T) {
 	}
 
 	// 光标移出外部组件与详情面板后，详情面板自动收起，但外部曲名条继续保留
-	tt.Move(20, 20)
+	tt.MoveTo(ui.Point{X: 20, Y: 20})
 	if app.playerPopoverOpen || tt.HasText("0:42 / 3:18") {
 		t.Fatalf("光标移出后详情面板应自动收起: open=%v", app.playerPopoverOpen)
 	}
@@ -3198,7 +3219,7 @@ func TestGlobalControlBarLayoutThemeGitHubAndMiniPlayer(t *testing.T) {
 	}
 
 	// 再次悬停展开面板并点击「查看曲目」按钮，跳转到音乐详情页
-	tt.Move(pillRect.X+pillRect.W/2, pillRect.Y+pillRect.H/2)
+	tt.MoveTo(ui.Point{X: pillRect.X + pillRect.W/2, Y: pillRect.Y + pillRect.H/2})
 	if err := tt.Click(app.t("shell.player_jump_btn")); err != nil {
 		t.Fatalf("点击悬停面板中的跳转按钮失败: %v", err)
 	}
@@ -3214,7 +3235,7 @@ func TestGlobalControlBarLayoutThemeGitHubAndMiniPlayer(t *testing.T) {
 		t.Fatalf("1024x640 下播放组件或 GitHub 按钮越界: pill=%+v (%v) gh=%+v (%v)",
 			minPillRect, okMinPill, minGHRect, okMinGH)
 	}
-	ttMin.Move(minPillRect.X+minPillRect.W/2, minPillRect.Y+minPillRect.H/2)
+	ttMin.MoveTo(ui.Point{X: minPillRect.X + minPillRect.W/2, Y: minPillRect.Y + minPillRect.H/2})
 	if err := ttMin.Click(app.t("shell.player_stop")); err != nil {
 		t.Fatalf("1024x640 下点击悬停面板停止按钮失败: %v", err)
 	}

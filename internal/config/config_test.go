@@ -90,3 +90,42 @@ func TestConfigLanguagePersistenceAndNormalization(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigRevealAfterExportPersistence(t *testing.T) {
+	tmp := t.TempDir()
+
+	// 未配置时默认开启
+	emptyCfg, err := LoadAppConfig(tmp)
+	if err != nil {
+		t.Fatalf("LoadAppConfig 失败: %v", err)
+	}
+	if !emptyCfg.ShouldRevealAfterExport() {
+		t.Fatalf("默认应开启导出后自动定位文件")
+	}
+
+	// 显式关闭后应持久化为 false
+	disabled := false
+	if err := SaveAppConfig(tmp, AppConfig{RevealAfterExport: &disabled}); err != nil {
+		t.Fatalf("SaveAppConfig(false) 失败: %v", err)
+	}
+	gotFalse, err := LoadAppConfig(tmp)
+	if err != nil {
+		t.Fatalf("LoadAppConfig(false) 失败: %v", err)
+	}
+	if gotFalse.ShouldRevealAfterExport() {
+		t.Fatalf("关闭后重新读取仍返回 true")
+	}
+
+	// 重新开启后应持久化为 true
+	enabled := true
+	if err := SaveAppConfig(tmp, AppConfig{RevealAfterExport: &enabled}); err != nil {
+		t.Fatalf("SaveAppConfig(true) 失败: %v", err)
+	}
+	gotTrue, err := LoadAppConfig(tmp)
+	if err != nil {
+		t.Fatalf("LoadAppConfig(true) 失败: %v", err)
+	}
+	if !gotTrue.ShouldRevealAfterExport() {
+		t.Fatalf("重新开启后读取应为 true")
+	}
+}

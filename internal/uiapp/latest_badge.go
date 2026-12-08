@@ -2,7 +2,6 @@ package uiapp
 
 import (
 	"github.com/InfSein/xiv-explorer/internal/gamedata"
-	"github.com/egoist/mygo/ui"
 )
 
 // latestBadgeLabel 返回最新版本新增徽章与筛选按钮的展示文案：
@@ -25,17 +24,22 @@ func (a *App) latestCompactBadgeLabel() string {
 	return a.t("latest.badge_short")
 }
 
-func (a *App) drawLatestBadge(c *ui.Context) {
+func (a *App) drawLatestBadge() {
 	if lbl := a.latestBadgeLabel(); lbl != "" {
-		drawPill(c, lbl, pillPositive)
+		drawPill(lbl, pillPositive)
 	}
 }
 
-func (a *App) renderLatestFilterChip(c *ui.Context, key string, count int, active bool) bool {
+func (a *App) renderLatestFilterChip(key string, count int, active bool, onClick func()) {
 	if a.latestAdd == nil || count <= 0 {
-		return false
+		return
 	}
-	return kitToggleChip(c, key, a.latestBadgeLabel(), formatInt(count), active, nil)
+	kitToggleChip(key, a.latestBadgeLabel(), formatInt(count), active, nil).OnClick(func() {
+		if onClick != nil {
+			onClick()
+		}
+		a.markDirty()
+	})
 }
 
 func (a *App) latestItemCount() int {

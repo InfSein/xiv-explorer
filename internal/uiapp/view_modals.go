@@ -9,66 +9,74 @@ import (
 	"github.com/InfSein/xiv-explorer/internal/exporter"
 	"github.com/InfSein/xiv-explorer/internal/updater"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // renderMapModal 渲染原生游戏贴图坐标预览弹窗（含边界钳制，防止贴边标点被裁剪）。
-func (a *App) renderMapModal(c *ui.Context) {
+func (a *App) renderMapModal() {
 	if !a.mapOpen || a.mapMarker == nil {
 		return
 	}
-	t := themeOf(c)
+	t := themeOf()
 	m := a.mapMarker
-	ui.DialogBase(c.Key("map-modal"), &a.mapOpen, func(backdrop, panel ui.Element) {
-		backdrop.Background(t.scrim)
-		applyOverlaySurface(c, panel.Width(580).Radius(t.radius.x2l).Clip(), shadowDialog)
+	a.kitDialogBase(func() {
+		a.mapOpen = false
+	}, func(backdrop, panel ui.Element) {
+		backdrop.Style(s.Background(t.scrim))
+		applyOverlaySurface(panel.Style(s.Width(580), s.Radius(t.radius.x2l), s.Overflow(s.Clip)), shadowDialog)
 
 		// 标题栏
-		ui.Row(c).FillWidth().Padding(14, 18).
-			BorderWidth(0, 0, hairline, 0).BorderColor(t.border).
-			Justify(ui.SpaceBetween).AlignItems(ui.Start).Gap(12).Children(func() {
-			ui.Column(c).Gap(2).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Padding(14, 18), s.BorderColor(t.border), s.Justify(s.SpaceBetween), s.Align(s.Start), s.Gap(12), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
+			ui.Column().Style(s.Gap(2), s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
 				area := fmt.Sprintf("%s · %s", m.RegionName, m.ZoneName)
 				if m.PlaceName != "" && m.PlaceName != m.ZoneName {
 					area += formatParenMeta(a.Language(), m.PlaceName)
 				}
-				ui.Text(c, area).FontSize(t.text.base).FontWeight(600).TextColor(t.foreground).SingleLine()
-				numText(c, a.tf("map.subtitle_coords",
+				ui.Text(area).Style(s.FontSize(t.text.base), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true))
+				numText(a.tf("map.subtitle_coords",
 					"title", m.Title,
 					"x", fmt.Sprintf("%.1f", m.CoordX),
 					"y", fmt.Sprintf("%.1f", m.CoordY),
 					"sub", m.Subtitle,
-				)).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
+				)).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
 			})
-			if kitIconButton(c, "map-close-btn", icoClose, a.t("common.close"), btnOpts{variant: btnGhost, size: btnSizeSm}) {
+			kitIconButton("map-close-btn", icoClose, a.t("common.close"), btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
 				a.mapOpen = false
-			}
+				a.markDirty()
+			})
 		})
 
 		// 地图贴图与坐标定位标记（520×520，适配最小 640px 窗口高度）
 		const mapSize float32 = 520
-		ui.Box(c).FillWidth().Padding(16).Center().Children(func() {
-			ui.Box(c).Size(mapSize, mapSize).Radius(t.radius.lg).Background(t.card).Border(hairline, t.border).Clip().Children(func() {
-				bmp, loading := a.bitmaps.GetMap(a.service, a.win, m.MapPath)
-				if bmp != nil {
-					ui.Image(c, bmp).Size(mapSize, mapSize).Fit(ui.Cover)
-				} else {
-					ui.Column(c).Fill().Center().Gap(8).Children(func() {
-						if loading {
-							ui.Spinner(c).FontSize(spinnerSizeLg).TextColor(t.primary).Label(a.t("map.loading"))
-							ui.Text(c, a.t("map.loading_desc")).FontSize(t.text.xs).TextColor(t.muted)
-						} else {
-							ui.Text(c, a.t("map.unavailable")).FontSize(t.text.sm).TextColor(t.muted)
-						}
-					})
-				}
+		ui.Box().Style(s.Width(s.Fill), s.Padding(16), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			ui.Box().Style(s.Width(mapSize), s.Height(mapSize), s.Radius(t.radius.lg), s.Background(t.card), s.BorderWidth(hairline), s.BorderColor(t.border), s.Overflow(s.Clip)).Children(func() {
+				mapSig := a.bitmaps.GetMapSignal(a.service, a.win, m.MapPath)
+				ui.DynamicOn(func() mapBitmapState {
+					if mapSig == nil {
+						return mapBitmapState{}
+					}
+					return mapSig.Get()
+				}, func(st mapBitmapState) {
+					if st.bmp != nil {
+						ui.Image(st.bmp).Fit(ui.Cover).Style(s.Width(mapSize), s.Height(mapSize))
+					} else {
+						ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
+							if st.loading {
+								ui.Spinner().Style(s.FontSize(spinnerSizeLg), s.TextColor(t.primary)).Label(a.t("map.loading"))
+								ui.Text(a.t("map.loading_desc")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted))
+							} else {
+								ui.Text(a.t("map.unavailable")).Style(s.FontSize(t.text.sm), s.TextColor(t.muted))
+							}
+						})
+					}
+				})
 
 				// 钳制图钉与坐标标签位置，避免贴近边缘时被裁切出画布
 				cx := min(max(float32(m.NormX)*mapSize, 16), mapSize-16)
 				cy := min(max(float32(m.NormY)*mapSize, 16), mapSize-16)
-				ui.Box(c).Absolute().Left(cx-13).Top(cy-13).Size(26, 26).Radius(13).
-					Background(t.background).Border(2, t.primary).Center().Children(func() {
-					ui.Icon(c, icoMapPin).Size(14, 14).TextColor(t.danger)
+				ui.Box().Style(s.Position(s.Absolute), s.Left(cx-13), s.Top(cy-13), s.Width(26), s.Height(26), s.Radius(13), s.Background(t.background), s.BorderWidth(2), s.BorderColor(t.primary), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					ui.Icon(icoMapPin).Style(s.Width(14), s.Height(14), s.TextColor(t.danger))
 				})
 
 				const labelW float32 = 88
@@ -77,9 +85,8 @@ func (a *App) renderMapModal(c *ui.Context) {
 				if cy > mapSize-48 {
 					lblY = cy - 39
 				}
-				ui.Box(c).Absolute().Left(lblX).Top(lblY).Width(labelW).Padding(2, 6).Radius(t.radius.sm).
-					Background(t.foreground).Center().Children(func() {
-					numTextf(c, "%.1f, %.1f", m.CoordX, m.CoordY).FontSize(t.text.micro).FontWeight(600).TextColor(t.background).SingleLine()
+				ui.Box().Style(s.Position(s.Absolute), s.Left(lblX), s.Top(lblY), s.Width(labelW), s.Padding(2, 6), s.Radius(t.radius.sm), s.Background(t.foreground), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					numTextf("%.1f, %.1f", m.CoordX, m.CoordY).Style(s.FontSize(t.text.micro), s.FontWeight(600), s.TextColor(t.background), s.SingleLine(true))
 				})
 			})
 		})
@@ -87,11 +94,11 @@ func (a *App) renderMapModal(c *ui.Context) {
 }
 
 // renderExportModal 渲染全量 CSV 导出弹窗（内置滚动保护，适配最小 640px 窗口高度）。
-func (a *App) renderExportModal(c *ui.Context) {
+func (a *App) renderExportModal() {
 	if !a.exportOpen {
 		return
 	}
-	t := themeOf(c)
+	t := themeOf()
 	isRunning := a.exportProgress != nil && a.exportProgress.IsRunning
 	selectedCodes := a.selectedExportLangCodes()
 	totalSheets := a.exportTotalShts
@@ -100,76 +107,82 @@ func (a *App) renderExportModal(c *ui.Context) {
 	}
 	totalTasks := totalSheets * len(selectedCodes)
 
-	ui.DialogBase(c.Key("export-modal"), &a.exportOpen, func(backdrop, panel ui.Element) {
-		backdrop.Background(t.scrim)
-		applyOverlaySurface(c, panel.Width(600).Radius(t.radius.x2l).Clip(), shadowDialog)
+	a.kitDialogBase(func() {
+		if !isRunning {
+			a.exportOpen = false
+		}
+	}, func(backdrop, panel ui.Element) {
+		backdrop.Style(s.Background(t.scrim))
+		applyOverlaySurface(panel.Style(s.Width(600), s.Radius(t.radius.x2l), s.Overflow(s.Clip)), shadowDialog)
 
 		// 标题栏
-		ui.Row(c).FillWidth().Padding(16, 20, 12, 20).
-			Justify(ui.SpaceBetween).AlignItems(ui.Start).Gap(12).Children(func() {
-			ui.Column(c).Gap(2).Grow(1).Shrink(1).Children(func() {
-				ui.Text(c, a.t("export.title")).FontSize(t.text.base).FontWeight(600).TextColor(t.foreground)
-				numText(c, a.tf("export.subtitle", "sheets", formatInt(totalSheets), "tasks", formatInt(totalTasks))).
-					FontSize(t.text.xs).TextColor(t.muted)
+		ui.Row().Style(s.Width(s.Fill), s.Padding(16, 20, 12, 20), s.Justify(s.SpaceBetween), s.Align(s.Start), s.Gap(12)).Children(func() {
+			ui.Column().Style(s.Gap(2), s.Grow(1), s.Shrink(1)).Children(func() {
+				ui.Text(a.t("export.title")).Style(s.FontSize(t.text.base), s.FontWeight(600), s.TextColor(t.foreground))
+				numText(a.tf("export.subtitle", "sheets", formatInt(totalSheets), "tasks", formatInt(totalTasks))).
+					Style(s.FontSize(t.text.xs), s.TextColor(t.muted))
 			})
-			if kitIconButton(c, "exp-close-top", icoClose, a.t("common.close"), btnOpts{variant: btnGhost, size: btnSizeSm, disabled: isRunning}) {
+			kitIconButton("exp-close-top", icoClose, a.t("common.close"), btnOpts{variant: btnGhost, size: btnSizeSm, disabled: isRunning}).OnClick(func() {
 				a.exportOpen = false
-			}
+				a.markDirty()
+			})
 		})
 
 		// 主体内容（限高可滚动，保证在 640px 窗口高度下底部操作条始终可见）
-		ui.Scroll(c.Key("exp-body-scroll")).FillWidth().MaxHeight(440).Children(func() {
-			ui.Column(c).FillWidth().Padding(4, 20, 16, 20).Gap(16).Children(func() {
+		ui.ScrollView().Key("exp-body-scroll").Style(s.Width(s.Fill), s.MaxHeight(440)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(4, 20, 16, 20), s.Gap(16)).Children(func() {
 				// 语言选择网格
-				ui.Column(c).FillWidth().Gap(8).Children(func() {
-					ui.Text(c, a.t("export.langs_label")).FontSize(t.text.xs).FontWeight(500).TextColor(t.subdued)
-					ui.Grid(c).FillWidth().Columns(5).Gap(8).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+					ui.Text(a.t("export.langs_label")).Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(t.subdued))
+					ui.Box().Style(s.Width(s.Fill), s.Columns(s.Repeat(5, s.Fr(1))), s.Gap(8)).Children(func() {
 						for _, lang := range exporter.AllSupportedLangs {
 							avail := a.exporterSvc != nil && a.exporterSvc.IsLangAvailable(lang.Code)
 							selected := avail && a.exportLangs[lang.Code]
-							btn := ui.ButtonBase(c.Key("exp-lang-"+lang.Code)).Label(lang.Label).Padding(8, 6).Radius(t.radius.lg).
-								Disabled(!avail || isRunning).DimDisabled(false).
-								Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
+							btn := ui.ButtonBase().Key("exp-lang-"+lang.Code).Label(lang.Label).Disabled(!avail || isRunning).DimDisabled(false).
+								Style(s.Padding(8, 6), s.Radius(t.radius.lg), s.Cursor(s.CursorPointer), colorTransition(motionFast))
 							switch {
 							case !avail:
-								btn.Background(t.card).Border(hairline, t.border).Opacity(0.55)
+								btn.Style(s.Background(t.card), s.BorderWidth(hairline), s.BorderColor(t.border), s.Opacity(0.55))
 							case selected:
-								btn.Background(t.accentSoft).Border(strokeWidth, t.primary)
-							case btn.Hovered():
-								btn.Background(t.hover).Border(hairline, t.border)
+								btn.Style(s.Background(t.accentSoft), s.BorderWidth(strokeWidth), s.BorderColor(t.primary))
 							default:
-								btn.Background(t.background).Border(hairline, t.border)
+								btn.Style(s.Background(t.background), s.BorderWidth(hairline), s.BorderColor(t.border), s.Hover(s.Background(t.hover)))
 							}
 							btn.Children(func() {
-								ui.Column(c).FillWidth().AlignItems(ui.Center).Gap(2).Children(func() {
+								ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(2)).Children(func() {
 									fg := t.subdued
 									if selected {
 										fg = t.infoText
 									}
-									ui.Text(c, lang.Code+"/").FontSize(t.text.xs).FontWeight(600).TextColor(fg)
-									ui.Text(c, lang.Label).FontSize(t.text.xs).TextColor(t.foreground)
+									ui.Text(lang.Code+"/").Style(s.FontSize(t.text.xs), s.FontWeight(600), s.TextColor(fg))
+									ui.Text(lang.Label).Style(s.FontSize(t.text.xs), s.TextColor(t.foreground))
 									srv := lang.ServerLabel(a.Language())
 									if !avail {
 										srv = a.t("export.server_unset")
 									}
-									ui.Text(c, srv).FontSize(t.text.micro).TextColor(t.muted)
+									ui.Text(srv).Style(s.FontSize(t.text.micro), s.TextColor(t.muted))
 								})
 							})
-							if avail && !isRunning && btn.Clicked() {
-								if !(selected && len(selectedCodes) <= 1) {
-									a.exportLangs[lang.Code] = !selected
-								}
+							if avail && !isRunning {
+								langCode := lang.Code
+								selCopy := selected
+								btn.OnClick(func() {
+									if !(selCopy && len(selectedCodes) <= 1) {
+										a.exportLangs[langCode] = !selCopy
+										a.markModalDirty()
+									}
+								})
 							}
 						}
 					})
 				})
 
 				// 本地解包输出目录
-				kitBlock(c, ui.Column(c).FillWidth().Padding(14).Gap(8), toneCard).Children(func() {
-					ui.Text(c, a.t("export.output_dir")).FontSize(t.text.xs).FontWeight(600).TextColor(t.foreground)
-					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Box(c).Grow(1).Shrink(1).Children(func() {
-							kitInput(c, "exp-dir-input", &a.exportDirDraft, kitInputOpts{
+				kitBlock(ui.Column().Style(s.Width(s.Fill), s.Padding(14), s.Gap(8)), toneCard).Children(func() {
+					ui.Text(a.t("export.output_dir")).Style(s.FontSize(t.text.xs), s.FontWeight(600), s.TextColor(t.foreground))
+					ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+						ui.Box().Style(s.Grow(1), s.Shrink(1)).Children(func() {
+							kitInput("exp-dir-input", &a.exportDirDraft, kitInputOpts{
 								placeholder: a.t("export.output_placeholder"),
 								label:       a.t("export.output_dir"),
 								size:        btnSizeMd,
@@ -177,23 +190,24 @@ func (a *App) renderExportModal(c *ui.Context) {
 								clearable:   true,
 							})
 						})
-						if kitButton(c, "exp-dir-browse", a.t("common.browse_short"), btnOpts{variant: btnOutline, size: btnSizeMd, icon: icoFolder, disabled: isRunning}) {
+						kitButton("exp-dir-browse", a.t("common.browse_short"), btnOpts{variant: btnOutline, size: btnSizeMd, icon: icoFolder, disabled: isRunning}).OnClick(func() {
 							cur := a.exportDirDraft
 							a.pickDirectoryAsync(a.t("export.dialog_dir_title"), cur, func(picked string) {
 								a.exportDirDraft = picked
 								a.persistExportDir(picked)
 							})
-						}
+							a.markDirty()
+						})
 					})
-					ui.Text(c, a.t("export.dir_hint")).
-						FontSize(t.text.micro).TextColor(t.muted)
+					ui.Text(a.t("export.dir_hint")).
+						Style(s.FontSize(t.text.micro), s.TextColor(t.muted))
 				})
 
 				// 实时进度面板
 				if a.exportProgress != nil {
 					p := a.exportProgress
-					kitBlock(c, ui.Column(c).FillWidth().Padding(14).Gap(8), toneCard).Children(func() {
-						ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Children(func() {
+					kitBlock(ui.Column().Style(s.Width(s.Fill), s.Padding(14), s.Gap(8)), toneCard).Children(func() {
+						ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(8)).Children(func() {
 							statusTxt := a.t("export.status_idle")
 							statusCol := t.muted
 							switch {
@@ -210,56 +224,54 @@ func (a *App) renderExportModal(c *ui.Context) {
 								statusTxt = a.tf("export.status_failed", "err", p.ErrorMessage)
 								statusCol = t.dangerText
 							}
-							ui.Text(c, statusTxt).FontSize(t.text.xs).FontWeight(500).TextColor(statusCol).SingleLine().Grow(1).Shrink(1)
-							numTextf(c, "%d%%", p.Percent).FontSize(t.text.xs).FontWeight(600).TextColor(t.foreground).Shrink(0)
+							ui.Text(statusTxt).Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(statusCol), s.SingleLine(true), s.Grow(1), s.Shrink(1))
+							numTextf("%d%%", p.Percent).Style(s.FontSize(t.text.xs), s.FontWeight(600), s.TextColor(t.foreground), s.NoShrink(true))
 						})
-						kitProgressBar(c, float32(p.Percent))
-						ui.Row(c).FillWidth().Justify(ui.SpaceBetween).Children(func() {
-							numText(c, a.tf("export.processed", "done", formatInt(p.ProcessedTasks), "total", formatInt(p.TotalTasks))).FontSize(t.text.micro).TextColor(t.muted)
+						kitProgressBar(float32(p.Percent))
+						ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween)).Children(func() {
+							numText(a.tf("export.processed", "done", formatInt(p.ProcessedTasks), "total", formatInt(p.TotalTasks))).Style(s.FontSize(t.text.micro), s.TextColor(t.muted))
 							if p.ErrorCount > 0 {
-								numText(c, a.tf("export.skipped", "count", fmt.Sprintf("%d", p.ErrorCount))).FontSize(t.text.micro).TextColor(t.dangerText)
+								numText(a.tf("export.skipped", "count", fmt.Sprintf("%d", p.ErrorCount))).Style(s.FontSize(t.text.micro), s.TextColor(t.dangerText))
 							}
 						})
 					})
 				}
 
 				if a.exportError != "" {
-					kitAlert(c, toneDanger, a.exportError)
+					kitAlert(toneDanger, a.exportError)
 				}
 			})
 		})
 
 		// 底部操作条
-		ui.Row(c).FillWidth().Padding(12, 20).Background(t.sidebar).
-			BorderWidth(hairline, 0, 0, 0).BorderColor(t.border).
-			Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Padding(12, 20), s.Background(t.sidebar), s.BorderColor(t.border), s.Justify(s.SpaceBetween), s.Align(s.Center), s.BorderWidth(hairline, 0, 0, 0)).Children(func() {
 			if isRunning {
-				if kitButton(c, "exp-cancel-btn", a.t("export.cancel_task"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
+				kitButton("exp-cancel-btn", a.t("export.cancel_task"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
 					if a.exporterSvc != nil {
 						a.exporterSvc.Cancel()
 					}
-				}
+					a.markDirty()
+				})
 			} else {
-				if kitButton(c, "exp-close-bottom", a.t("common.close"), btnOpts{variant: btnGhost, size: btnSizeSm}) {
+				kitButton("exp-close-bottom", a.t("common.close"), btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
 					a.exportOpen = false
-				}
+					a.markDirty()
+				})
 			}
 
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if kitButton(c, "exp-zip-btn", a.t("export.zip_btn"), btnOpts{variant: btnOutline, size: btnSizeSm, disabled: isRunning || len(selectedCodes) == 0}) {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				kitButton("exp-zip-btn", a.t("export.zip_btn"), btnOpts{variant: btnOutline, size: btnSizeSm, disabled: isRunning || len(selectedCodes) == 0}).OnClick(func() {
 					a.startSaveZipFlow(selectedCodes)
-				}
+					a.markDirty()
+				})
 				canLocal := !isRunning && len(selectedCodes) > 0 && strings.TrimSpace(a.exportDirDraft) != ""
-				if kitButton(c, "exp-local-btn", a.t("export.local_btn"), btnOpts{variant: btnDefault, size: btnSizeSm, disabled: !canLocal}) {
+				kitButton("exp-local-btn", a.t("export.local_btn"), btnOpts{variant: btnDefault, size: btnSizeSm, disabled: !canLocal}).OnClick(func() {
 					a.startLocalUnpackFlow(selectedCodes)
-				}
+					a.markDirty()
+				})
 			})
 		})
 	})
-
-	if isRunning && !a.exportOpen {
-		a.exportOpen = true
-	}
 }
 
 func (a *App) selectedExportLangCodes() []string {
@@ -289,15 +301,16 @@ func (a *App) startLocalUnpackFlow(langs []string) {
 	a.exportError = ""
 	a.persistExportDir(dir)
 
+	revealed := false
 	onUpdate := func(p exporter.ExportProgress) {
 		cp := p
-		if a.win != nil {
-			a.win.Update(func() {
-				a.exportProgress = &cp
-			})
-		} else {
+		a.dispatchUI(func() {
 			a.exportProgress = &cp
-		}
+			if !revealed && cp.IsCompleted && !cp.IsCancelled && cp.ErrorMessage == "" && strings.TrimSpace(cp.OutputPath) != "" {
+				revealed = true
+				a.revealExportedPath(cp.OutputPath, false)
+			}
+		})
 	}
 
 	if err := a.exporterSvc.StartUnpackToLocalDirectory(dir, langs, nil, onUpdate); err != nil {
@@ -322,11 +335,16 @@ func (a *App) startSaveZipFlow(langs []string) {
 		if err != nil || strings.TrimSpace(savePath) == "" {
 			return
 		}
-		a.win.Update(func() {
+		a.dispatchUI(func() {
+			revealed := false
 			onUpdate := func(p exporter.ExportProgress) {
 				cp := p
-				a.win.Update(func() {
+				a.dispatchUI(func() {
 					a.exportProgress = &cp
+					if !revealed && cp.IsCompleted && !cp.IsCancelled && cp.ErrorMessage == "" && strings.TrimSpace(cp.OutputPath) != "" {
+						revealed = true
+						a.revealExportedPath(cp.OutputPath, true)
+					}
 				})
 			}
 			if err := a.exporterSvc.StartExportToZipFile(savePath, langsCopy, nil, onUpdate); err != nil {
@@ -337,11 +355,12 @@ func (a *App) startSaveZipFlow(langs []string) {
 }
 
 // renderUpdateModal 渲染用户主动检查更新、下载进度与重启提醒弹窗。
-func (a *App) renderUpdateModal(c *ui.Context) {
+func (a *App) renderUpdateModal() {
+	c := ui.Current()
 	if !a.updateModalOpen {
 		return
 	}
-	t := themeOf(c)
+	t := themeOf()
 	isDownloading := a.updateState == updateDownloading
 	curVer := strings.TrimPrefix(strings.TrimSpace(a.appVersion), "v")
 	if curVer == "" {
@@ -354,70 +373,72 @@ func (a *App) renderUpdateModal(c *ui.Context) {
 		canSelfUpdate, disableReason = a.updaterClient.CanSelfUpdate()
 	}
 
-	openDialog := true
-	ui.DialogBase(c.Key("update-modal"), &openDialog, func(backdrop, panel ui.Element) {
-		backdrop.Background(t.scrim)
-		applyOverlaySurface(c, panel.Width(500).Radius(t.radius.x2l).Clip(), shadowDialog)
+	a.kitDialogBase(func() {
+		if !isDownloading {
+			a.closeUpdateModal()
+		}
+	}, func(backdrop, panel ui.Element) {
+		backdrop.Style(s.Background(t.scrim))
+		applyOverlaySurface(panel.Style(s.Width(500), s.Radius(t.radius.x2l), s.Overflow(s.Clip)), shadowDialog)
 
 		// 标题栏
-		ui.Row(c).FillWidth().Padding(16, 20, 12, 20).
-			BorderWidth(0, 0, hairline, 0).BorderColor(t.border).
-			Justify(ui.SpaceBetween).AlignItems(ui.Start).Gap(12).Children(func() {
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Grow(1).Shrink(1).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Padding(16, 20, 12, 20), s.BorderColor(t.border), s.Justify(s.SpaceBetween), s.Align(s.Start), s.Gap(12), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
+			ui.Row().Style(s.Gap(10), s.Align(s.Center), s.Grow(1), s.Shrink(1)).Children(func() {
 				if bmp := appLogoBitmap(); bmp != nil {
-					ui.Image(c, bmp).Size(34, 34).Fit(ui.Contain).Shrink(0)
+					ui.Image(bmp).Fit(ui.Contain).Style(s.Width(34), s.Height(34), s.NoShrink(true))
 				}
-				ui.Column(c).Gap(3).Grow(1).Shrink(1).Children(func() {
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, a.t("update.modal_title")).FontSize(t.text.base).FontWeight(600).TextColor(t.foreground)
+				ui.Column().Style(s.Gap(3), s.Grow(1), s.Shrink(1)).Children(func() {
+					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+						ui.Text(a.t("update.modal_title")).Style(s.FontSize(t.text.base), s.FontWeight(600), s.TextColor(t.foreground))
 						switch a.updateState {
 						case updateAvailable:
-							drawPill(c, a.t("update.available_badge"), pillAccent)
+							drawPill(a.t("update.available_badge"), pillAccent)
 						case updateReady:
-							drawPill(c, a.t("update.ready_badge"), pillPositive)
+							drawPill(a.t("update.ready_badge"), pillPositive)
 						}
 					})
-					numText(c, a.tf("update.current_version", "version", curVer)).FontSize(t.text.xs).TextColor(t.muted)
+					numText(a.tf("update.current_version", "version", curVer)).Style(s.FontSize(t.text.xs), s.TextColor(t.muted))
 				})
 			})
-			if kitIconButton(c, "upd-close-top", icoClose, a.t("common.close"), btnOpts{variant: btnGhost, size: btnSizeSm, disabled: isDownloading}) {
+			kitIconButton("upd-close-top", icoClose, a.t("common.close"), btnOpts{variant: btnGhost, size: btnSizeSm, disabled: isDownloading}).OnClick(func() {
 				a.closeUpdateModal()
-			}
+				a.markDirty()
+			})
 		})
 
 		// 主体内容
-		ui.Scroll(c.Key("upd-body-scroll")).FillWidth().MaxHeight(360).Children(func() {
-			ui.Column(c).FillWidth().Padding(16, 20).Gap(12).Children(func() {
+		ui.ScrollView().Key("upd-body-scroll").Style(s.Width(s.Fill), s.MaxHeight(360)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(16, 20), s.Gap(12)).Children(func() {
 				switch a.updateState {
 				case updateChecking:
-					ui.Row(c).FillWidth().Padding(12, 4).Gap(12).AlignItems(ui.Center).Children(func() {
-						ui.Spinner(c).FontSize(spinnerSizeLg).TextColor(t.primary).Label(a.t("update.checking"))
-						ui.Text(c, a.t("update.checking")).FontSize(t.text.sm).FontWeight(500).TextColor(t.foreground)
+					ui.Row().Style(s.Width(s.Fill), s.Padding(12, 4), s.Gap(12), s.Align(s.Center)).Children(func() {
+						ui.Spinner().Style(s.FontSize(spinnerSizeLg), s.TextColor(t.primary)).Label(a.t("update.checking"))
+						ui.Text(a.t("update.checking")).Style(s.FontSize(t.text.sm), s.FontWeight(500), s.TextColor(t.foreground))
 					})
 
 				case updateUpToDate:
-					kitBlock(c, ui.Row(c).FillWidth().Padding(14).Gap(10).AlignItems(ui.Start), toneSuccess).Children(func() {
-						ui.Icon(c, icoCheck).Size(iconMd, iconMd).Margin(2, 0, 0, 0).Shrink(0)
-						ui.Column(c).Gap(3).Grow(1).Shrink(1).Children(func() {
-							ui.Text(c, a.t("update.up_to_date_title")).FontSize(t.text.sm).FontWeight(600)
-							numText(c, a.tf("update.up_to_date_desc", "version", curVer)).FontSize(t.text.xs)
+					kitBlock(ui.Row().Style(s.Width(s.Fill), s.Padding(14), s.Gap(10), s.Align(s.Start)), toneSuccess).Children(func() {
+						ui.Icon(icoCheck).Style(s.Width(iconMd), s.Height(iconMd), s.Margin(2, 0, 0, 0), s.NoShrink(true))
+						ui.Column().Style(s.Gap(3), s.Grow(1), s.Shrink(1)).Children(func() {
+							ui.Text(a.t("update.up_to_date_title")).Style(s.FontSize(t.text.sm), s.FontWeight(600))
+							numText(a.tf("update.up_to_date_desc", "version", curVer)).Style(s.FontSize(t.text.xs))
 						})
 					})
 					if a.updateRelease != nil && a.updateRelease.Version != "" {
-						kitBlock(c, ui.Row(c).FillWidth().Padding(10, 12).Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8), toneCard).Children(func() {
-							numText(c, a.tf("update.latest_tag_meta", "version", a.updateRelease.Version)).FontSize(t.text.xs).TextColor(t.subdued)
+						kitBlock(ui.Row().Style(s.Width(s.Fill), s.Padding(10, 12), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(8)), toneCard).Children(func() {
+							numText(a.tf("update.latest_tag_meta", "version", a.updateRelease.Version)).Style(s.FontSize(t.text.xs), s.TextColor(t.subdued))
 							if !a.updateRelease.PublishedAt.IsZero() {
-								numText(c, a.tf("update.published_at", "date", a.updateRelease.PublishedAt.Local().Format("2006-01-02"))).FontSize(t.text.xs).TextColor(t.muted)
+								numText(a.tf("update.published_at", "date", a.updateRelease.PublishedAt.Local().Format("2006-01-02"))).Style(s.FontSize(t.text.xs), s.TextColor(t.muted))
 							}
 						})
 					}
 
 				case updateAvailable:
 					if rel := a.updateRelease; rel != nil {
-						kitBlock(c, ui.Column(c).FillWidth().Padding(14).Gap(6), toneCard).Children(func() {
-							ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Children(func() {
-								ui.Text(c, a.tf("update.available_title", "version", rel.Version)).FontSize(t.text.sm).FontWeight(600).TextColor(t.foreground).Grow(1).Shrink(1)
-								numText(c, a.tf("update.version_arrow", "from", curVer, "to", rel.Version)).FontSize(t.text.xs).FontWeight(500).TextColor(t.infoText).Shrink(0)
+						kitBlock(ui.Column().Style(s.Width(s.Fill), s.Padding(14), s.Gap(6)), toneCard).Children(func() {
+							ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(8)).Children(func() {
+								ui.Text(a.tf("update.available_title", "version", rel.Version)).Style(s.FontSize(t.text.sm), s.FontWeight(600), s.TextColor(t.foreground), s.Grow(1), s.Shrink(1))
+								numText(a.tf("update.version_arrow", "from", curVer, "to", rel.Version)).Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(t.infoText), s.NoShrink(true))
 							})
 							var metaParts []string
 							if rel.AssetSize > 0 {
@@ -427,7 +448,7 @@ func (a *App) renderUpdateModal(c *ui.Context) {
 								metaParts = append(metaParts, a.tf("update.published_at", "date", rel.PublishedAt.Local().Format("2006-01-02")))
 							}
 							if len(metaParts) > 0 {
-								numText(c, strings.Join(metaParts, " · ")).FontSize(t.text.xs).TextColor(t.muted)
+								numText(strings.Join(metaParts, " · ")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted))
 							}
 						})
 
@@ -435,10 +456,10 @@ func (a *App) renderUpdateModal(c *ui.Context) {
 						if notes == "" {
 							notes = a.t("update.notes_empty")
 						}
-						kitBlock(c, ui.Column(c).FillWidth().Padding(12, 14).Gap(6), toneOutline).Children(func() {
-							ui.Text(c, a.t("update.release_notes")).FontSize(t.text.xs).FontWeight(600).TextColor(t.subdued)
-							ui.Scroll(c.Key("upd-notes-scroll")).FillWidth().MaxHeight(168).Children(func() {
-								ui.Text(c, notes).FontSize(t.text.xs).LineHeight(lineProse).TextColor(t.foreground).Selectable()
+						kitBlock(ui.Column().Style(s.Width(s.Fill), s.Padding(12, 14), s.Gap(6)), toneOutline).Children(func() {
+							ui.Text(a.t("update.release_notes")).Style(s.FontSize(t.text.xs), s.FontWeight(600), s.TextColor(t.subdued))
+							ui.ScrollView().Key("upd-notes-scroll").Style(s.Width(s.Fill), s.MaxHeight(168)).Children(func() {
+								ui.Text(notes).Style(s.FontSize(t.text.xs), s.LineHeight(lineProse), s.TextColor(t.foreground)).Selectable()
 							})
 						})
 
@@ -452,7 +473,7 @@ func (a *App) renderUpdateModal(c *ui.Context) {
 							default:
 								msg = a.t("update.disabled_permission")
 							}
-							kitAlert(c, toneWarning, msg)
+							kitAlert(toneWarning, msg)
 						}
 					}
 
@@ -471,49 +492,49 @@ func (a *App) renderUpdateModal(c *ui.Context) {
 						pct = 96
 					}
 
-					kitBlock(c, ui.Column(c).FillWidth().Padding(14).Gap(10), toneCard).Children(func() {
-						ui.Text(c, a.tf("update.downloading_title", "version", targetVer)).FontSize(t.text.sm).FontWeight(600).TextColor(t.foreground)
-						ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Children(func() {
-							ui.Text(c, phaseText).FontSize(t.text.xs).FontWeight(500).TextColor(t.subdued).SingleLine().Grow(1).Shrink(1)
-							numTextf(c, "%d%%", pct).FontSize(t.text.xs).FontWeight(600).TextColor(t.foreground).Shrink(0)
+					kitBlock(ui.Column().Style(s.Width(s.Fill), s.Padding(14), s.Gap(10)), toneCard).Children(func() {
+						ui.Text(a.tf("update.downloading_title", "version", targetVer)).Style(s.FontSize(t.text.sm), s.FontWeight(600), s.TextColor(t.foreground))
+						ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(8)).Children(func() {
+							ui.Text(phaseText).Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(t.subdued), s.SingleLine(true), s.Grow(1), s.Shrink(1))
+							numTextf("%d%%", pct).Style(s.FontSize(t.text.xs), s.FontWeight(600), s.TextColor(t.foreground), s.NoShrink(true))
 						})
-						kitProgressBar(c, float32(max(4, pct)))
+						kitProgressBar(float32(max(4, pct)))
 						if a.updateDownTotal > 0 {
-							numText(c, a.tf("update.download_progress_bytes",
+							numText(a.tf("update.download_progress_bytes",
 								"done", formatByteSize(a.updateDownBytes),
 								"total", formatByteSize(a.updateDownTotal),
-							)).FontSize(t.text.micro).TextColor(t.muted)
+							)).Style(s.FontSize(t.text.micro), s.TextColor(t.muted))
 						}
 					})
 
 				case updateReady:
-					kitBlock(c, ui.Row(c).FillWidth().Padding(14).Gap(10).AlignItems(ui.Start), toneSuccess).Children(func() {
-						ui.Icon(c, icoCheck).Size(iconMd, iconMd).Margin(2, 0, 0, 0).Shrink(0)
-						ui.Column(c).Gap(3).Grow(1).Shrink(1).Children(func() {
-							ui.Text(c, a.tf("update.ready_title", "version", a.updateReadyVer)).FontSize(t.text.sm).FontWeight(600)
-							ui.Text(c, a.t("update.ready_desc")).FontSize(t.text.xs).LineHeight(lineProse)
+					kitBlock(ui.Row().Style(s.Width(s.Fill), s.Padding(14), s.Gap(10), s.Align(s.Start)), toneSuccess).Children(func() {
+						ui.Icon(icoCheck).Style(s.Width(iconMd), s.Height(iconMd), s.Margin(2, 0, 0, 0), s.NoShrink(true))
+						ui.Column().Style(s.Gap(3), s.Grow(1), s.Shrink(1)).Children(func() {
+							ui.Text(a.tf("update.ready_title", "version", a.updateReadyVer)).Style(s.FontSize(t.text.sm), s.FontWeight(600))
+							ui.Text(a.t("update.ready_desc")).Style(s.FontSize(t.text.xs), s.LineHeight(lineProse))
 						})
 					})
 					if a.updateRelease != nil && strings.TrimSpace(a.updateRelease.Notes) != "" {
-						kitBlock(c, ui.Column(c).FillWidth().Padding(12, 14).Gap(6), toneOutline).Children(func() {
-							ui.Text(c, a.t("update.release_notes")).FontSize(t.text.xs).FontWeight(600).TextColor(t.subdued)
-							ui.Scroll(c.Key("upd-ready-notes-scroll")).FillWidth().MaxHeight(148).Children(func() {
-								ui.Text(c, updater.FormatReleaseNotes(a.updateRelease.Notes)).FontSize(t.text.xs).LineHeight(lineProse).TextColor(t.foreground).Selectable()
+						kitBlock(ui.Column().Style(s.Width(s.Fill), s.Padding(12, 14), s.Gap(6)), toneOutline).Children(func() {
+							ui.Text(a.t("update.release_notes")).Style(s.FontSize(t.text.xs), s.FontWeight(600), s.TextColor(t.subdued))
+							ui.ScrollView().Key("upd-ready-notes-scroll").Style(s.Width(s.Fill), s.MaxHeight(148)).Children(func() {
+								ui.Text(updater.FormatReleaseNotes(a.updateRelease.Notes)).Style(s.FontSize(t.text.xs), s.LineHeight(lineProse), s.TextColor(t.foreground)).Selectable()
 							})
 						})
 					}
 
 				case updateError:
-					kitBlock(c, ui.Row(c).FillWidth().Padding(12, 14).Gap(10).AlignItems(ui.Start), toneDanger).Children(func() {
-						ui.Icon(c, icoAlertCircle).Size(iconMd, iconMd).Margin(2, 0, 0, 0).Shrink(0)
-						ui.Column(c).Gap(3).Grow(1).Shrink(1).Children(func() {
-							ui.Text(c, a.t("update.error_title")).FontSize(t.text.sm).FontWeight(600)
-							ui.Text(c, a.t("update.error_desc")).FontSize(t.text.xs).LineHeight(lineProse)
+					kitBlock(ui.Row().Style(s.Width(s.Fill), s.Padding(12, 14), s.Gap(10), s.Align(s.Start)), toneDanger).Children(func() {
+						ui.Icon(icoAlertCircle).Style(s.Width(iconMd), s.Height(iconMd), s.Margin(2, 0, 0, 0), s.NoShrink(true))
+						ui.Column().Style(s.Gap(3), s.Grow(1), s.Shrink(1)).Children(func() {
+							ui.Text(a.t("update.error_title")).Style(s.FontSize(t.text.sm), s.FontWeight(600))
+							ui.Text(a.t("update.error_desc")).Style(s.FontSize(t.text.xs), s.LineHeight(lineProse))
 						})
 					})
 					if strings.TrimSpace(a.updateErrorMsg) != "" {
-						kitBlock(c, ui.Column(c).FillWidth().Padding(12).Gap(4), toneCard).Children(func() {
-							ui.Text(c, a.tf("update.error_detail", "err", a.updateErrorMsg)).FontSize(t.text.xs).LineHeight(lineProse).TextColor(t.muted).Selectable()
+						kitBlock(ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Gap(4)), toneCard).Children(func() {
+							ui.Text(a.tf("update.error_detail", "err", a.updateErrorMsg)).Style(s.FontSize(t.text.xs), s.LineHeight(lineProse), s.TextColor(t.muted)).Selectable()
 						})
 					}
 				}
@@ -521,67 +542,72 @@ func (a *App) renderUpdateModal(c *ui.Context) {
 		})
 
 		// 底部操作条
-		ui.Row(c).FillWidth().Padding(12, 20).Background(t.sidebar).
-			BorderWidth(hairline, 0, 0, 0).BorderColor(t.border).
-			Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Padding(12, 20), s.Background(t.sidebar), s.BorderColor(t.border), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(8), s.BorderWidth(hairline, 0, 0, 0)).Children(func() {
 			if a.updateState == updateAvailable || a.updateState == updateUpToDate || a.updateState == updateError {
-				if kitButton(c, "upd-open-rel", a.t("update.btn_open_release"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
+				kitButton("upd-open-rel", a.t("update.btn_open_release"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
 					c.OpenURL(a.releasePageURL())
-				}
+					a.markDirty()
+				})
 			} else {
-				ui.Box(c)
+				ui.Box()
 			}
 
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 				switch a.updateState {
 				case updateChecking:
-					if kitButton(c, "upd-cancel-chk", a.t("common.close"), btnOpts{variant: btnGhost, size: btnSizeSm}) {
+					kitButton("upd-cancel-chk", a.t("common.close"), btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
 						a.closeUpdateModal()
-					}
+						a.markDirty()
+					})
 				case updateUpToDate:
-					if kitButton(c, "upd-recheck", a.t("update.btn_check_again"), btnOpts{variant: btnOutline, size: btnSizeSm, icon: icoRefresh}) {
+					kitButton("upd-recheck", a.t("update.btn_check_again"), btnOpts{variant: btnOutline, size: btnSizeSm, icon: icoRefresh}).OnClick(func() {
 						a.startManualUpdateCheck()
-					}
-					if kitButton(c, "upd-ok-latest", a.t("common.close"), btnOpts{variant: btnDefault, size: btnSizeSm}) {
+						a.markDirty()
+					})
+					kitButton("upd-ok-latest", a.t("common.close"), btnOpts{variant: btnDefault, size: btnSizeSm}).OnClick(func() {
 						a.closeUpdateModal()
-					}
+						a.markDirty()
+					})
 				case updateAvailable:
 					if canSelfUpdate {
-						if kitButton(c, "upd-later", a.t("update.btn_later"), btnOpts{variant: btnGhost, size: btnSizeSm}) {
+						kitButton("upd-later", a.t("update.btn_later"), btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
 							a.closeUpdateModal()
-						}
-						if kitButton(c, "upd-install", a.t("update.btn_download_install"), btnOpts{variant: btnDefault, size: btnSizeSm, icon: icoDownload}) {
+							a.markDirty()
+						})
+						kitButton("upd-install", a.t("update.btn_download_install"), btnOpts{variant: btnDefault, size: btnSizeSm, icon: icoDownload}).OnClick(func() {
 							a.startManualUpdateInstall()
-						}
+							a.markDirty()
+						})
 					} else {
-						if kitButton(c, "upd-close-disabled", a.t("common.close"), btnOpts{variant: btnDefault, size: btnSizeSm}) {
+						kitButton("upd-close-disabled", a.t("common.close"), btnOpts{variant: btnDefault, size: btnSizeSm}).OnClick(func() {
 							a.closeUpdateModal()
-						}
+							a.markDirty()
+						})
 					}
 				case updateDownloading:
 					// 下载与文件替换中禁止误关弹窗
 				case updateReady:
-					if kitButton(c, "upd-restart-later", a.t("update.btn_restart_later"), btnOpts{variant: btnGhost, size: btnSizeSm}) {
+					kitButton("upd-restart-later", a.t("update.btn_restart_later"), btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
 						a.closeUpdateModal()
-					}
-					if kitButton(c, "upd-restart-now", a.t("update.btn_restart_now"), btnOpts{variant: btnDefault, size: btnSizeSm, icon: icoRefresh}) {
+						a.markDirty()
+					})
+					kitButton("upd-restart-now", a.t("update.btn_restart_now"), btnOpts{variant: btnDefault, size: btnSizeSm, icon: icoRefresh}).OnClick(func() {
 						a.restartForUpdate()
-					}
+						a.markDirty()
+					})
 				case updateError:
-					if kitButton(c, "upd-err-close", a.t("common.close"), btnOpts{variant: btnGhost, size: btnSizeSm}) {
+					kitButton("upd-err-close", a.t("common.close"), btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
 						a.closeUpdateModal()
-					}
-					if kitButton(c, "upd-retry", a.t("update.btn_retry"), btnOpts{variant: btnDefault, size: btnSizeSm, icon: icoRefresh}) {
+						a.markDirty()
+					})
+					kitButton("upd-retry", a.t("update.btn_retry"), btnOpts{variant: btnDefault, size: btnSizeSm, icon: icoRefresh}).OnClick(func() {
 						a.startManualUpdateCheck()
-					}
+						a.markDirty()
+					})
 				}
 			})
 		})
 	})
-
-	if !openDialog && !isDownloading {
-		a.closeUpdateModal()
-	}
 }
 
 func (a *App) updatePhaseLabel() string {

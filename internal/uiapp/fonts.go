@@ -6,6 +6,7 @@ import (
 	"log"
 	"sync"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -56,12 +57,11 @@ func prewarmLanguageFonts() {
 			for _, sp := range specs {
 				for _, w := range weights {
 					for _, sz := range sizes {
-						_ = ui.ShapeText(sample, ui.Font{
-							Family: sp.family,
-							Size:   sz,
-							Weight: w,
-							Lang:   sp.lang,
-						}, 0)
+						_ = ui.ShapeText(sample, style.Of(
+							style.Font(sp.family),
+							style.FontSize(sz),
+							style.FontWeight(style.Weight(w)),
+						), 0)
 					}
 				}
 			}

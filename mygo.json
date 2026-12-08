@@ -2,7 +2,7 @@
   "name": "FFXIV Explorer",
   "slug": "xiv-explorer",
   "identifier": "io.github.infsein.xivexplorer",
-  "version": "3.1.0",
+  "version": "3.1.1",
   "copyright": "© 2026 InfSein",
   "publisher": "InfSein",
   "license": "MIT",
@@ -10,7 +10,7 @@
   "out": "build",
   "windows": {
     "displayName": "FFXIV Explorer",
-    "installDirName": "FFXIVExplorer"
+    "installDirName": "FFXIV Explorer"
   },
   "linux": {
     "webview": false,

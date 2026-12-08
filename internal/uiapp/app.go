@@ -7,7 +7,6 @@ import (
 	"image/png"
 	"io/fs"
 	"math"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -27,6 +26,7 @@ import (
 	"github.com/InfSein/xiv-explorer/internal/sqpack"
 	"github.com/InfSein/xiv-explorer/internal/updater"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -111,6 +111,7 @@ type langSessionCache struct {
 
 // App 维护 FFXIV Explorer 纯 Go 原生客户端的全部运行态与界面状态。
 type App struct {
+	rx         reactiveState
 	win        *mygo.Window
 	vibrancy   bool
 	appVersion string
@@ -132,7 +133,7 @@ type App struct {
 	globalSearchOpen     bool
 	globalSearchIdx      int
 	globalSearchScrollTo bool
-	globalSearchScroll   ui.ScrollState
+	globalSearchScroll   *ui.ScrollState
 	globalSearchRes      gamedata.GlobalSearchResult
 	statusPopoverOpen    bool
 	langPopoverOpen      bool
@@ -231,16 +232,16 @@ type App struct {
 	activeRecipeIdx    int
 	copiedKey          string
 	copiedUntil        time.Time
-	detailScroll       ui.ScrollState
-	itemListScroll     ui.ScrollState
+	detailScroll       *ui.ScrollState
+	itemListScroll     *ui.ScrollState
 	scrollItemListToID int
 
 	// 任务视图状态
 	questQuery             gamedata.QuestSearchQuery
 	questPageStr           string
 	questRes               gamedata.QuestSearchResponse
-	questListScroll        ui.ScrollState
-	questDetailScroll      ui.ScrollState
+	questListScroll        *ui.ScrollState
+	questDetailScroll      *ui.ScrollState
 	scrollQuestListToID    int
 	selectedQuestID        int
 	selectedQuest          *gamedata.QuestEntry
@@ -257,8 +258,8 @@ type App struct {
 	leveQuery          gamedata.LeveSearchQuery
 	levePageStr        string
 	leveRes            gamedata.LeveSearchResponse
-	leveListScroll     ui.ScrollState
-	leveDetailScroll   ui.ScrollState
+	leveListScroll     *ui.ScrollState
+	leveDetailScroll   *ui.ScrollState
 	scrollLeveListToID int
 	selectedLeveID     int
 	selectedLeve       *gamedata.LeveEntry
@@ -267,15 +268,15 @@ type App struct {
 	achQuery      gamedata.AchievementSearchQuery
 	achPageStr    string
 	achRes        gamedata.AchievementSearchResponse
-	achScroll     ui.ScrollState
+	achScroll     *ui.ScrollState
 	scrollAchToID int
 
 	// 副本视图状态
 	dutyQuery          gamedata.DutySearchQuery
 	dutyPageStr        string
 	dutyRes            gamedata.DutySearchResponse
-	dutyListScroll     ui.ScrollState
-	dutyDetailScroll   ui.ScrollState
+	dutyListScroll     *ui.ScrollState
+	dutyDetailScroll   *ui.ScrollState
 	scrollDutyListToID int
 	selectedDutyID     int
 	selectedDuty       *gamedata.DutyEntry
@@ -284,8 +285,8 @@ type App struct {
 	mountQuery          gamedata.MountSearchQuery
 	mountPageStr        string
 	mountRes            gamedata.MountSearchResponse
-	mountListScroll     ui.ScrollState
-	mountDetailScroll   ui.ScrollState
+	mountListScroll     *ui.ScrollState
+	mountDetailScroll   *ui.ScrollState
 	scrollMountListToID int
 	selectedMountID     int
 	selectedMount       *gamedata.MountEntry
@@ -294,8 +295,8 @@ type App struct {
 	companionQuery          gamedata.CompanionSearchQuery
 	companionPageStr        string
 	companionRes            gamedata.CompanionSearchResponse
-	companionListScroll     ui.ScrollState
-	companionDetailScroll   ui.ScrollState
+	companionListScroll     *ui.ScrollState
+	companionDetailScroll   *ui.ScrollState
 	scrollCompanionListToID int
 	selectedCompanionID     int
 	selectedCompanion       *gamedata.CompanionEntry
@@ -304,8 +305,8 @@ type App struct {
 	ttQuery          gamedata.TripleTriadCardSearchQuery
 	ttPageStr        string
 	ttRes            gamedata.TripleTriadCardSearchResponse
-	ttListScroll     ui.ScrollState
-	ttDetailScroll   ui.ScrollState
+	ttListScroll     *ui.ScrollState
+	ttDetailScroll   *ui.ScrollState
 	scrollTTListToID int
 	selectedTTCardID int
 	selectedTTCard   *gamedata.TripleTriadCardEntry
@@ -314,7 +315,7 @@ type App struct {
 	actionJobsW          float32
 	actionDetailW        float32
 	actionJobs           []gamedata.JobSkillGroup
-	actionJobsScroll     ui.ScrollState
+	actionJobsScroll     *ui.ScrollState
 	scrollActionJobToID  int
 	selectedActionJobID  int
 	actionMode           string // "pve" | "pvp"
@@ -322,8 +323,8 @@ type App struct {
 	actionSearchQ        string
 	actionCrossJob       bool
 	actionNewOnly        bool
-	actionGridScroll     ui.ScrollState
-	actionDetailScroll   ui.ScrollState
+	actionGridScroll     *ui.ScrollState
+	actionDetailScroll   *ui.ScrollState
 	scrollActionCardToID int
 	selectedActionID     int
 	selectedAction       *gamedata.JobActionEntry
@@ -333,8 +334,8 @@ type App struct {
 	musicQuery          gamedata.MusicSearchQuery
 	musicPageStr        string
 	musicRes            gamedata.MusicSearchResponse
-	musicListScroll     ui.ScrollState
-	musicDetailScroll   ui.ScrollState
+	musicListScroll     *ui.ScrollState
+	musicDetailScroll   *ui.ScrollState
 	scrollMusicListKey  string
 	selectedMusicKey    string
 	selectedMusicKind   string
@@ -347,8 +348,8 @@ type App struct {
 
 	// 「列表播放」视图与队列播放状态
 	playlistListW           float32
-	playlistListScroll      ui.ScrollState
-	playlistTrackScroll     ui.ScrollState
+	playlistListScroll      *ui.ScrollState
+	playlistTrackScroll     *ui.ScrollState
 	selectedPlaylistID      string
 	playlistCreateOpen      bool
 	playlistCreateDraft     string
@@ -381,11 +382,11 @@ type App struct {
 	iconGroupFilterQ       string
 	iconQuery              gamedata.IconSearchQuery
 	iconRes                gamedata.IconSearchResponse
-	iconGroupScroll        ui.ScrollState
-	iconGridState          ui.GridState
+	iconGroupScroll        *ui.ScrollState
+	iconGridScroll         *ui.ScrollState
 	iconGridSelIdx         int
 	iconPendingScrollToSel bool
-	iconInspectorScroll    ui.ScrollState
+	iconInspectorScroll    *ui.ScrollState
 	selectedIconID         int // < 0 表示未选中（注意 #0 为有效图标编号）
 	selectedIconDetail     *gamedata.IconEntry
 	iconInspectorVariant   string
@@ -418,13 +419,13 @@ type App struct {
 	recentQueryQ                string
 	recentPage                  int
 	recentPageStr               string
-	recentListScroll            ui.ScrollState
+	recentListScroll            *ui.ScrollState
 	scrollRecentListKey         string
 	recentSelectedKind          config.RecordKind
 	recentSelectedID            int
 	recentItemDetail            *gamedata.ItemDetail
 	recentItemRecipeIdx         int
-	recentItemScroll            ui.ScrollState
+	recentItemScroll            *ui.ScrollState
 	recentQuest                 *gamedata.QuestEntry
 	recentQuestText             *gamedata.QuestTextData
 	recentQuestTextLoading      bool
@@ -434,21 +435,21 @@ type App struct {
 	recentQuestCutscenes        []gamedata.QuestCutsceneEntry
 	recentQuestCutscenesLoading bool
 	recentQuestCutscenesSeq     uint64
-	recentQuestScroll           ui.ScrollState
+	recentQuestScroll           *ui.ScrollState
 	recentLeve                  *gamedata.LeveEntry
-	recentLeveScroll            ui.ScrollState
+	recentLeveScroll            *ui.ScrollState
 	recentDuty                  *gamedata.DutyEntry
-	recentDutyScroll            ui.ScrollState
+	recentDutyScroll            *ui.ScrollState
 	recentMount                 *gamedata.MountEntry
-	recentMountScroll           ui.ScrollState
+	recentMountScroll           *ui.ScrollState
 	recentCompanion             *gamedata.CompanionEntry
-	recentCompanionScroll       ui.ScrollState
+	recentCompanionScroll       *ui.ScrollState
 	recentTTCard                *gamedata.TripleTriadCardEntry
-	recentTTScroll              ui.ScrollState
+	recentTTScroll              *ui.ScrollState
 	recentAction                *gamedata.JobActionEntry
-	recentActionScroll          ui.ScrollState
+	recentActionScroll          *ui.ScrollState
 	recentMusicDetail           *gamedata.MusicEntry
-	recentMusicScroll           ui.ScrollState
+	recentMusicScroll           *ui.ScrollState
 	recentMusicAudioSlot        musicAudioSlot
 
 	// 「收藏」视图状态
@@ -457,17 +458,17 @@ type App struct {
 	favItemSort              string // added|id_asc|id_desc|ilvl_desc
 	favItemPage              int
 	favItemPageStr           string
-	favItemScroll            ui.ScrollState
+	favItemScroll            *ui.ScrollState
 	scrollFavItemListToID    int
 	favSelectedItemID        int
 	favItemDetail            *gamedata.ItemDetail
 	favItemRecipeIdx         int
-	favItemDetailScroll      ui.ScrollState
+	favItemDetailScroll      *ui.ScrollState
 	favQuestQ                string
 	favQuestFilter           string // all|msq|feature|repeatable|with_item
 	favQuestPage             int
 	favQuestPageStr          string
-	favQuestScroll           ui.ScrollState
+	favQuestScroll           *ui.ScrollState
 	scrollFavQuestListToID   int
 	favSelectedQuestID       int
 	favQuest                 *gamedata.QuestEntry
@@ -479,74 +480,74 @@ type App struct {
 	favQuestCutscenes        []gamedata.QuestCutsceneEntry
 	favQuestCutscenesLoading bool
 	favQuestCutscenesSeq     uint64
-	favQuestDetailScroll     ui.ScrollState
+	favQuestDetailScroll     *ui.ScrollState
 	favLeveQ                 string
 	favLeveKind              string // all|craft|gathering|battle|company
 	favLevePage              int
 	favLevePageStr           string
-	favLeveScroll            ui.ScrollState
+	favLeveScroll            *ui.ScrollState
 	scrollFavLeveListToID    int
 	favSelectedLeveID        int
 	favLeve                  *gamedata.LeveEntry
-	favLeveDetailScroll      ui.ScrollState
+	favLeveDetailScroll      *ui.ScrollState
 	favDutyQ                 string
 	favDutyFilter            string // all|dungeon|trial|raid|highend|duty_support|pvp
 	favDutyPage              int
 	favDutyPageStr           string
-	favDutyScroll            ui.ScrollState
+	favDutyScroll            *ui.ScrollState
 	scrollFavDutyListToID    int
 	favSelectedDutyID        int
 	favDuty                  *gamedata.DutyEntry
-	favDutyDetailScroll      ui.ScrollState
+	favDutyDetailScroll      *ui.ScrollState
 	favMountQ                string
 	favMountFilter           string // all|flying|multi_seat|with_action|with_bgm
 	favMountPage             int
 	favMountPageStr          string
-	favMountScroll           ui.ScrollState
+	favMountScroll           *ui.ScrollState
 	scrollFavMountListToID   int
 	favSelectedMountID       int
 	favMount                 *gamedata.MountEntry
-	favMountDetailScroll     ui.ScrollState
+	favMountDetailScroll     *ui.ScrollState
 	favCompanionQ            string
 	favCompanionFilter       string // all|race_1..4|strength_gate..
 	favCompanionPage         int
 	favCompanionPageStr      string
-	favCompanionScroll       ui.ScrollState
+	favCompanionScroll       *ui.ScrollState
 	scrollFavCompanionToID   int
 	favSelectedCompanionID   int
 	favCompanion             *gamedata.CompanionEntry
-	favCompanionDetailScroll ui.ScrollState
+	favCompanionDetailScroll *ui.ScrollState
 	favTTQ                   string
 	favTTFilter              string // all|star_1..5|ex|with_npc
 	favTTPage                int
 	favTTPageStr             string
-	favTTScroll              ui.ScrollState
+	favTTScroll              *ui.ScrollState
 	scrollFavTTListToID      int
 	favSelectedTTCardID      int
 	favTTCard                *gamedata.TripleTriadCardEntry
-	favTTDetailScroll        ui.ScrollState
+	favTTDetailScroll        *ui.ScrollState
 	favActionQ               string
 	favActionFilter          string // all|pve|pvp|role
 	favActionPage            int
 	favActionPageStr         string
-	favActionScroll          ui.ScrollState
+	favActionScroll          *ui.ScrollState
 	favSelectedActionID      int
 	favAction                *gamedata.JobActionEntry
-	favActionDetailScroll    ui.ScrollState
+	favActionDetailScroll    *ui.ScrollState
 	favAchQ                  string
 	favAchFilter             string // all|with_title|with_item
 	favAchPage               int
 	favAchPageStr            string
-	favAchScroll             ui.ScrollState
+	favAchScroll             *ui.ScrollState
 	favMusicQ                string
 	favMusicKind             string // all|bgm|orchestrion
 	favMusicPage             int
 	favMusicPageStr          string
-	favMusicScroll           ui.ScrollState
+	favMusicScroll           *ui.ScrollState
 	scrollFavMusicListKey    string
 	favSelectedMusicKey      string
 	favMusicDetail           *gamedata.MusicEntry
-	favMusicDetailScroll     ui.ScrollState
+	favMusicDetailScroll     *ui.ScrollState
 	favMusicAudioSlot        musicAudioSlot
 
 	// 版本 Diff 与 GitHub 快照管理状态（统一按版本号下载，严格同服对比）
@@ -563,14 +564,14 @@ type App struct {
 	diffSeq                  uint64
 	diffNotice               string
 	diffError                string
-	diffScroll               ui.ScrollState
+	diffScroll               *ui.ScrollState
 	diffIconCache            map[string]*ui.Bitmap
 	diffTextExpanded         map[string]bool
 	diffTextCopiedKey        string
 	diffTextCopiedEnd        time.Time
 	snapMgrOpen              bool
 	snapMgrFilter            string // all|downloaded|not_downloaded
-	snapMgrScroll            ui.ScrollState
+	snapMgrScroll            *ui.ScrollState
 	snapCatalogBusy          bool
 	snapCatalogTried         bool
 	snapDownID               string
@@ -608,7 +609,7 @@ type App struct {
 	textSearchPageSize   int
 	textSearchPageStr    string
 	textSearchRes        gamedata.TextSearchResponse
-	textSearchScroll     ui.ScrollState
+	textSearchScroll     *ui.ScrollState
 	textSearchIdxBusy    bool
 	textSearchIdxErr     string
 	textSearchIdxProg    gamedata.TextIndexProgress
@@ -629,19 +630,20 @@ type App struct {
 	changelogVerFilter string
 	changelogSearch    string
 	changelogCollapsed map[string]bool
-	changelogScroll    ui.ScrollState
+	changelogScroll    *ui.ScrollState
 
 	// 地图预览弹窗状态
 	mapOpen   bool
 	mapMarker *MapMarkerData
 
-	// CSV 导出弹窗状态
-	exportOpen      bool
-	exportLangs     map[string]bool
-	exportDirDraft  string
-	exportProgress  *exporter.ExportProgress
-	exportError     string
-	exportTotalShts int
+	// CSV 导出弹窗状态与通用导出偏好
+	revealAfterExport bool
+	exportOpen        bool
+	exportLangs       map[string]bool
+	exportDirDraft    string
+	exportProgress    *exporter.ExportProgress
+	exportError       string
+	exportTotalShts   int
 
 	// 应用内置更新状态（GitHub Release）
 	updaterClient       *updater.Client
@@ -698,10 +700,10 @@ type App struct {
 	transStartedAt       time.Time
 	transError           string
 	transCopiedUntil     time.Time
-	transGlossaryScroll  ui.ScrollState
-	transResultScroll    ui.ScrollState
+	transGlossaryScroll  *ui.ScrollState
+	transResultScroll    *ui.ScrollState
 	transHistoryOpen     bool
-	transHistoryScroll   ui.ScrollState
+	transHistoryScroll   *ui.ScrollState
 	transActiveHistoryID string
 
 	// 「工具 / 智能助手」状态
@@ -710,13 +712,13 @@ type App struct {
 	assistBusy          bool
 	assistSeq           uint64
 	assistCancel        context.CancelFunc
-	assistScroll        ui.ScrollState
+	assistScroll        *ui.ScrollState
 	assistScrollBottom  bool
 	assistCopiedIdx     int
 	assistCopiedUntil   time.Time
 	assistSessionID     string
 	assistHistoryOpen   bool
-	assistHistoryScroll ui.ScrollState
+	assistHistoryScroll *ui.ScrollState
 }
 
 type appUpdateState uint8
@@ -898,6 +900,7 @@ func NewApp(appVersion, dataDir string, schemasFS fs.FS) *App {
 			"de":  true,
 			"fr":  true,
 		},
+		revealAfterExport:     cfg.ShouldRevealAfterExport(),
 		exportDirDraft:        cfg.ExportOutputDir,
 		pendingInspectIconID:  -1,
 		iconGroupListW:        iconGroupListDefWidth,
@@ -921,6 +924,7 @@ func NewApp(appVersion, dataDir string, schemasFS fs.FS) *App {
 			CurrentVersion: appVersion,
 		}),
 	}
+	a.initScrolls()
 	a.rebuildFavIndex()
 	if a.musicPlayer != nil {
 		a.musicPlayer.SetVolume(initVol / 100.0)
@@ -941,6 +945,7 @@ func NewApp(appVersion, dataDir string, schemasFS fs.FS) *App {
 		a.mode = modeLoading
 		a.prepareLoadingState(resolved)
 	}
+	a.ensureReactive()
 	return a
 }
 
@@ -1141,6 +1146,25 @@ func (a *App) setMusicVolume(vol float64) {
 	}
 }
 
+// SetRevealAfterExport 切换导出完成后是否自动打开资源管理器并定位导出文件，并持久化到配置。
+func (a *App) SetRevealAfterExport(enabled bool) {
+	a.revealAfterExport = enabled
+	v := enabled
+	if a.cfg.RevealAfterExport == nil || *a.cfg.RevealAfterExport != v {
+		a.cfg.RevealAfterExport = &v
+		a.saveConfigAsync()
+	}
+	a.SyncUI()
+}
+
+// revealExportedPath 在导出完成后根据用户设置决定是否自动打开资源管理器并定位输出文件或目录。
+func (a *App) revealExportedPath(targetPath string, isFile bool) {
+	if !a.revealAfterExport {
+		return
+	}
+	a.openLocalDirectoryInExplorer(targetPath, isFile)
+}
+
 func (a *App) openLocalDirectoryInExplorer(targetPath string, isFile bool) {
 	p := strings.TrimSpace(targetPath)
 	if p == "" {
@@ -1155,18 +1179,7 @@ func (a *App) openLocalDirectoryInExplorer(targetPath string, isFile bool) {
 		return
 	}
 	go func() {
-		if isFile {
-			if _, err := os.Stat(p); err == nil {
-				mygo.Shell.ShowItemInFolder(p)
-				return
-			}
-			dir := filepath.Dir(p)
-			_ = os.MkdirAll(dir, 0o755)
-			_ = mygo.Shell.OpenPath(dir)
-			return
-		}
-		_ = os.MkdirAll(p, 0o755)
-		_ = mygo.Shell.OpenPath(p)
+		revealPathInFileManager(p, isFile)
 	}()
 }
 
@@ -1242,6 +1255,7 @@ func (a *App) toggleFavorite(kind config.RecordKind, id int) bool {
 	if !fav {
 		a.syncFavoritesSelectionAfterRemoval(kind, id)
 	}
+	a.markDirty()
 	return fav
 }
 
@@ -1361,6 +1375,7 @@ func (a *App) SetLanguage(next i18n.Lang) {
 		return
 	}
 	a.saveConfigAsync()
+	defer a.SyncUI()
 
 	if a.mode == modeSetup {
 		if !a.setupModeTouched && strings.TrimSpace(a.draftCNPath) == "" && strings.TrimSpace(a.draftGlobalPath) == "" {
@@ -1473,6 +1488,7 @@ func (a *App) SetThemeMode(mode string) {
 		mygo.Theme.SetSource(a.ThemeSource())
 	}
 	a.saveConfigAsync()
+	a.SyncUI()
 }
 
 // AttachWindow 绑定主窗口实例与窗口材质状态，触发启动静默更新并在已有有效路径配置时启动异步加载。
@@ -1520,6 +1536,7 @@ func (a *App) navigateTab(next activeTab) {
 	a.tabAhead = nil
 	a.switchTabSideEffects(next)
 	a.tab = next
+	a.markDirty()
 }
 
 func (a *App) goBack() {
@@ -1531,6 +1548,7 @@ func (a *App) goBack() {
 	a.tabAhead = append(a.tabAhead, a.tab)
 	a.switchTabSideEffects(prev)
 	a.tab = prev
+	a.markDirty()
 }
 
 func (a *App) goForward() {
@@ -1542,6 +1560,7 @@ func (a *App) goForward() {
 	a.tabHistory = append(a.tabHistory, a.tab)
 	a.switchTabSideEffects(next)
 	a.tab = next
+	a.markDirty()
 }
 
 func (a *App) switchTabSideEffects(next activeTab) {
@@ -1583,8 +1602,8 @@ func (a *App) switchTabSideEffects(next activeTab) {
 }
 
 // panelRadius 根据当前平台返回悬浮面板圆角（Windows 8px、macOS/Linux 12px，对齐 Godwit chromeMetrics）。
-func (a *App) panelRadius(c *ui.Context) float32 {
-	t := themeOf(c)
+func (a *App) panelRadius() float32 {
+	t := themeOf()
 	if runtime.GOOS == "windows" {
 		return t.radius.lg
 	}
@@ -1592,91 +1611,226 @@ func (a *App) panelRadius(c *ui.Context) float32 {
 }
 
 // windowBackground 返回根窗口画布色（启用 Mica/Vibrancy 时保持通透，否则回退中性底色）。
-func (a *App) windowBackground(t uiTokens) ui.Color {
+func (a *App) windowBackground(t uiTokens) style.Color {
 	if a.vibrancy && !a.mapOpen && !a.exportOpen && !a.iconExportOpen && !a.iconLightboxOpen && !a.updateModalOpen && !a.snapMgrOpen && !a.diffExportOpen && !a.actionExportOpen {
 		if t.dark {
-			return ui.Transparent
+			return style.Transparent
 		}
 		return t.window.Alpha(materialTint)
 	}
 	return t.window
 }
 
-// View 为 MyGo 原生窗口构建每帧用户界面。
-func (a *App) View(c *ui.Context) {
-	t := applyAppThemeWithLang(c, a.cfg.Theme, a.Language())
-	switch a.mode {
-	case modeLoading:
-		// 驱动加载页已用时间秒数平稳刷新
-		c.After(150 * time.Millisecond)
-	case modeReady:
-		// 播放音乐或执行后台批量导出/快照下载时提升刷新频率，确保进度条与时间计数平滑推进
-		musicPlaying := (a.musicPlayer != nil && a.musicPlayer.Snapshot().Playing) || a.playlistLoadingKey != ""
-		exportRunning := (a.iconExportProgress != nil && a.iconExportProgress.IsRunning) ||
-			(a.exportProgress != nil && a.exportProgress.IsRunning) ||
-			(a.diffExportProgress != nil && a.diffExportProgress.IsRunning) ||
-			(a.actionExportProgress != nil && a.actionExportProgress.IsRunning)
-		snapActive := a.diffBusy || a.snapCatalogBusy || a.snapDownID != ""
-		iconLoadingActive := a.iconIndexLoading && (a.tab == tabIcons || a.iconExportOpen)
-		textLoadingActive := (a.textSearchIdxBusy || a.textSearchBusy) && a.tab == tabTextSearch
-		aiActive := a.aiModelsBusy || a.aiTestBusy || a.transMatchBusy || a.transBusy || a.assistBusy
-		if musicPlaying || exportRunning || textLoadingActive || snapActive || iconLoadingActive || aiActive {
-			c.After(120 * time.Millisecond)
-		} else {
-			c.After(time.Second)
-		}
-
-		// 全局快捷键（参考 Godwit 桌面端交互）
-		if c.Shortcut(ui.Cmd, ui.KeyB) {
-			a.sidebarHidden = !a.sidebarHidden
-		}
-		if c.Shortcut(ui.Cmd, ui.KeyK) {
-			a.focusSearch = true
-		}
-		if c.Shortcut(ui.Cmd, ui.KeyF) && a.tab != tabSettings {
-			a.focusPageSearch = true
-		}
-		if c.Shortcut(ui.Cmd, ui.KeyBracketLeft) {
-			a.goBack()
-		}
-		if c.Shortcut(ui.Cmd, ui.KeyBracketRight) {
-			a.goForward()
-		}
+// hasActiveTicker 判断当前是否存在需要高频周期刷新（加载计时、音乐进度、批量导出、快照/AI 异步任务或复制提示）的活动状态。
+func (a *App) hasActiveTicker() bool {
+	if a.mode == modeLoading {
+		return true
 	}
+	if a.copiedKey != "" && time.Now().Before(a.copiedUntil) {
+		return true
+	}
+	if a.mode != modeReady {
+		return false
+	}
+	musicPlaying := (a.musicPlayer != nil && a.musicPlayer.Snapshot().Playing) || a.playlistLoadingKey != ""
+	exportRunning := (a.iconExportProgress != nil && a.iconExportProgress.IsRunning) ||
+		(a.exportProgress != nil && a.exportProgress.IsRunning) ||
+		(a.diffExportProgress != nil && a.diffExportProgress.IsRunning) ||
+		(a.actionExportProgress != nil && a.actionExportProgress.IsRunning)
+	snapActive := a.diffBusy || a.snapCatalogBusy || a.snapDownID != ""
+	iconLoadingActive := a.iconIndexLoading && (a.tab == tabIcons || a.iconExportOpen)
+	textLoadingActive := (a.textSearchIdxBusy || a.textSearchBusy) && a.tab == tabTextSearch
+	aiActive := a.aiModelsBusy || a.aiTestBusy || a.transMatchBusy || a.transBusy || a.assistBusy
+	return musicPlaying || exportRunning || textLoadingActive || snapActive || iconLoadingActive || aiActive
+}
 
-	rootBg := a.windowBackground(t)
-	root := ui.Column(c).Fill().Background(rootBg).Font(t.font).FontSize(t.text.sm).TextColor(t.foreground)
-	root.Children(func() {
-		switch a.mode {
-		case modeSetup:
-			a.renderSetupView(c)
-		case modeLoading:
-			a.renderLoadingView(c)
-		default:
-			a.renderMainShell(c)
+// startViewTicker 按需启动轻量定时器，在存在活跃动画/进度/音乐播放时每 150ms 刷新局部状态，空闲时自动停止。
+func (a *App) startViewTicker(c *ui.Context) {
+	var cancel func()
+	var schedule func()
+	schedule = func() {
+		if cancel != nil {
+			cancel()
+			cancel = nil
 		}
-	})
-
-	// 若静默更新已完成但当前页面无侧边栏或侧边栏已折叠，在左下角显示重启提醒卡片（位于模态弹窗之下）
-	if a.updateState == updateReady && (a.mode != modeReady || a.sidebarHidden) {
-		ui.Box(c).Absolute().Left(14).Bottom(14).Width(212).Children(func() {
-			a.renderSidebarAppRestartCard(c)
+		if !a.hasActiveTicker() {
+			return
+		}
+		cancel = c.After(150*time.Millisecond, func() {
+			cancel = nil
+			if a.copiedKey != "" && !time.Now().Before(a.copiedUntil) {
+				a.copiedKey = ""
+				a.markContentDirty()
+			} else {
+				a.markTickDirty()
+			}
+			schedule()
 		})
 	}
+	ui.Watch(func() [5]uint64 {
+		return [5]uint64{
+			uint64(a.rx.modeSig.Get()),
+			a.rx.headerRev.Get(),
+			a.rx.sidebarRev.Get(),
+			a.rx.contentRev.Get(),
+			a.rx.modalRev.Get(),
+		}
+	}, func(_, _ [5]uint64) {
+		if a.hasActiveTicker() && cancel == nil {
+			schedule()
+		}
+	})
+	ui.OnCleanup(func() {
+		if cancel != nil {
+			cancel()
+			cancel = nil
+		}
+	})
+}
 
-	// 全局模态弹窗层（地图预览、CSV 导出、图标导出、图标大图预览、版本快照管理、版本对比导出、应用检查更新）
-	a.renderMapModal(c)
-	a.renderModelModal(c)
-	a.renderExportModal(c)
-	a.renderIconExportModal(c)
-	a.renderIconLightboxModal(c)
-	a.renderSnapshotManagerModal(c)
-	a.renderDiffExportModal(c)
-	a.renderActionExportModal(c)
-	a.renderUpdateModal(c)
+// View 为 MyGo 1.0 原生窗口构建保留式响应式用户界面。
+func (a *App) View() {
+	a.prepareViewSignals()
+	c := ui.Current()
+	a.rx.uiCtx = c
 
-	// 末尾同步 Root 背景，防止 SetTheme 重置透明材质底色
-	c.Root().Background(rootBg)
+	// 全局快捷键（参考 Godwit 桌面端交互）
+	ui.Shortcut(ui.Cmd, ui.KeyB, func() {
+		if a.mode != modeReady {
+			return
+		}
+		a.sidebarHidden = !a.sidebarHidden
+		a.markDirty()
+	})
+	ui.Shortcut(ui.Cmd, ui.KeyK, func() {
+		if a.mode != modeReady {
+			return
+		}
+		if a.rx.globalSearchInputEl != nil && a.rx.globalSearchInputEl.Valid() {
+			a.rx.globalSearchInputEl.Focus()
+			a.focusSearch = false
+			if strings.TrimSpace(a.globalSearchQ) != "" {
+				a.refreshGlobalSearch()
+				a.globalSearchOpen = true
+				a.globalSearchIdx = a.defaultGlobalSearchIdx()
+			}
+			a.markGlobalSearchDirty()
+			return
+		}
+		a.focusSearch = true
+		a.markGlobalSearchDirty()
+	})
+	ui.Shortcut(ui.Cmd, ui.KeyF, func() {
+		if a.mode != modeReady || a.tab == tabSettings {
+			return
+		}
+		if a.rx.pageSearchInputEl != nil && a.rx.pageSearchInputEl.Valid() {
+			a.rx.pageSearchInputEl.Focus()
+			a.focusPageSearch = false
+			return
+		}
+		a.focusPageSearch = true
+		a.markContentDirty()
+	})
+	ui.Shortcut(ui.Cmd, ui.KeyBracketLeft, func() {
+		if a.mode != modeReady {
+			return
+		}
+		a.goBack()
+		a.markDirty()
+	})
+	ui.Shortcut(ui.Cmd, ui.KeyBracketRight, func() {
+		if a.mode != modeReady {
+			return
+		}
+		a.goForward()
+		a.markDirty()
+	})
+
+	a.startViewTicker(c)
+
+	// 顶层 Themed 容器自动跟随系统暗色状态与应用主题/语言切换，避免覆写窗口主题
+	themed := ui.Themed(func() *ui.Theme {
+		_ = a.rx.themeRev.Get()
+		th, _ := buildAppThemeWithLang(c.Theme().Dark, a.cfg.Theme, a.Language())
+		return th
+	}).Style(
+		style.Width(style.Fill),
+		style.Height(style.Fill),
+		style.LineHeight(lineUI),
+		style.Background(func() style.Color {
+			_ = a.rx.themeRev.Get()
+			_, t := buildAppThemeWithLang(c.Theme().Dark, a.cfg.Theme, a.Language())
+			return a.windowBackground(t)
+		}),
+	)
+
+	themed.Children(func() {
+		type rootShellKey struct {
+			mode     appMode
+			themeRev uint64
+			sysDark  bool
+		}
+		ui.DynamicOn(func() rootShellKey {
+			return rootShellKey{
+				mode:     a.rx.modeSig.Get(),
+				themeRev: a.rx.themeRev.Get(),
+				sysDark:  c.Theme().Dark,
+			}
+		}, func(k rootShellKey) {
+			t := themeOf()
+			rootBg := a.windowBackground(t)
+			ui.Column().Style(
+				style.Width(style.Fill),
+				style.Height(style.Fill),
+				style.Background(rootBg),
+				style.Font(t.font),
+				style.FontSize(t.text.sm),
+				style.TextColor(t.foreground),
+			).Children(func() {
+				switch k.mode {
+				case modeSetup:
+					ui.DynamicOn(a.rx.contentRev.Get, func(uint64) {
+						a.renderSetupView()
+					})
+				case modeLoading:
+					ui.DynamicOn(func() uint64 {
+						return a.rx.contentRev.Get() ^ a.rx.tickRev.Get()
+					}, func(uint64) {
+						a.renderLoadingView()
+					})
+				default:
+					a.renderMainShell()
+				}
+			})
+		})
+
+		// 若静默更新已完成但当前页面无侧边栏或侧边栏已折叠，在左下角显示重启提醒卡片（位于模态弹窗之下）
+		ui.DynamicOn(func() uint64 {
+			return a.rx.sidebarRev.Get() ^ a.rx.themeRev.Get()
+		}, func(uint64) {
+			if a.updateState == updateReady && (a.mode != modeReady || a.sidebarHidden) {
+				ui.Box().Style(style.Position(style.Absolute), style.Left(14), style.Bottom(14), style.Width(212)).Children(func() {
+					a.renderSidebarAppRestartCard()
+				})
+			}
+		})
+
+		// 全局模态弹窗层（地图预览、3D 模型、CSV 导出、图标导出、图标大图预览、版本快照管理、版本对比导出、技能图导出、应用检查更新）
+		ui.DynamicOn(func() uint64 {
+			return a.rx.modalRev.Get() ^ a.rx.themeRev.Get()
+		}, func(uint64) {
+			a.renderMapModal()
+			a.renderModelModal()
+			a.renderExportModal()
+			a.renderIconExportModal()
+			a.renderIconLightboxModal()
+			a.renderSnapshotManagerModal()
+			a.renderDiffExportModal()
+			a.renderActionExportModal()
+			a.renderUpdateModal()
+		})
+	})
 }
 
 // SaveAndReloadPaths 校验并持久化国服/国际服路径配置，然后异步重载游戏数据仓库。
@@ -1690,6 +1844,7 @@ func (a *App) SaveAndReloadPaths(cnPath, globalPath string) bool {
 	if err != nil {
 		a.draftError = a.friendlyConfigError(err, nextCfg)
 		a.draftNotice = ""
+		a.markDirty()
 		return false
 	}
 
@@ -1708,6 +1863,7 @@ func (a *App) SaveAndReloadPaths(cnPath, globalPath string) bool {
 	if err := config.SaveAppConfig(a.dataDir, nextCfg); err != nil {
 		a.draftError = err.Error()
 		a.draftNotice = ""
+		a.markDirty()
 		return false
 	}
 
@@ -1786,6 +1942,7 @@ func (a *App) startBackgroundIconIndexLoad() {
 		if a.backupSvc != nil {
 			a.refreshLatestAdditions()
 		}
+		a.markDirty()
 	}
 
 	if a.win == nil {
@@ -1959,7 +2116,7 @@ func (a *App) activateLangState(state *langSessionCache, preserveSelection bool)
 		return
 	}
 	prevItemID := a.selectedItemID
-	prevDetailScroll := a.detailScroll.Y
+	prevDetailScroll := a.detailScroll.Y()
 	prevQuestID := a.selectedQuestID
 	prevLeveID := a.selectedLeveID
 	prevDutyID := a.selectedDutyID
@@ -2135,7 +2292,9 @@ func (a *App) activateLangState(state *langSessionCache, preserveSelection bool)
 
 	if preserveSelection && prevItemID > 0 && a.service.GetItemDetail(prevItemID) != nil {
 		a.jumpToItemInternal(prevItemID, false)
-		a.detailScroll.Y = prevDetailScroll
+		if a.detailScroll != nil {
+			a.detailScroll.ScrollTo(0, prevDetailScroll)
+		}
 	} else if !preserveSelection && a.records.LastVisited.ItemID > 0 && a.service.GetItemDetail(a.records.LastVisited.ItemID) != nil {
 		a.jumpToItemInternal(a.records.LastVisited.ItemID, false)
 	} else if a.service.GetItemDetail(44099) != nil {
@@ -2209,6 +2368,7 @@ func (a *App) startBackgroundLangSwitch(cfg config.AppConfig, resolved *config.R
 		if a.loadSeq == seq && a.mode == modeReady && a.Language() == targetLang {
 			a.langSwitching = false
 			a.activateLangState(state, true)
+			a.markDirty()
 		}
 	}
 
@@ -2220,7 +2380,7 @@ func (a *App) startBackgroundLangSwitch(cfg config.AppConfig, resolved *config.R
 
 	go func() {
 		state, cnR, glR, err := a.buildLangSessionState(resolved, targetLang, baseStore, nil)
-		a.win.Update(func() {
+		a.dispatchUI(func() {
 			apply(state, cnR, glR, err)
 		})
 	}()
@@ -2270,7 +2430,7 @@ func (a *App) startAsyncLoadWithTarget(cfg config.AppConfig, returnTab activeTab
 			applyProgress(stage, done, total, msg)
 			return
 		}
-		a.win.Update(func() {
+		a.dispatchUI(func() {
 			applyProgress(stage, done, total, msg)
 		})
 	}
@@ -2306,6 +2466,7 @@ func (a *App) startAsyncLoadWithTarget(cfg config.AppConfig, returnTab activeTab
 			a.loadError = err.Error()
 			a.draftError = a.tf("setup.err_load", "err", err.Error())
 			a.mode = modeSetup
+			a.markDirty()
 			return
 		}
 		if a.langCachePathSig != sig {
@@ -2329,6 +2490,7 @@ func (a *App) startAsyncLoadWithTarget(cfg config.AppConfig, returnTab activeTab
 		if a.win != nil {
 			prewarmLanguageFonts()
 		}
+		a.markDirty()
 	}
 
 	if a.win == nil {
@@ -2339,7 +2501,7 @@ func (a *App) startAsyncLoadWithTarget(cfg config.AppConfig, returnTab activeTab
 
 	go func() {
 		state, cnR, glR, err := runLoad()
-		a.win.Update(func() {
+		a.dispatchUI(func() {
 			applyResult(state, cnR, glR, err)
 		})
 	}()
@@ -2378,7 +2540,8 @@ func (a *App) refreshItemList() {
 	a.itemRes = a.service.SearchItems(a.itemQuery)
 	a.itemQuery.Page = a.itemRes.Page
 	a.itemPageStr = strconv.Itoa(a.itemRes.Page)
-	a.itemListScroll.Y = 0
+	resetScroll(a.itemListScroll)
+	a.markSearchDirty()
 }
 
 func (a *App) selectItem(itemID int) {
@@ -2396,7 +2559,7 @@ func (a *App) selectItemInternal(itemID int, record bool) {
 	a.selectedItemID = itemID
 	a.selectedDetail = detail
 	a.activeRecipeIdx = 0
-	a.detailScroll.Y = 0
+	resetScroll(a.detailScroll)
 
 	if record {
 		changed := a.records.LastVisited.ItemID != itemID
@@ -2405,6 +2568,7 @@ func (a *App) selectItemInternal(itemID int, record bool) {
 			a.saveRecordsAsync()
 		}
 	}
+	a.markContentDirty()
 }
 
 func (a *App) locateItemInList(itemID int) {
@@ -2435,7 +2599,7 @@ func (a *App) locateItemInList(itemID int) {
 	}
 	if ok {
 		if a.itemQuery.Page != res.Page {
-			a.itemListScroll.Y = 0
+			resetScroll(a.itemListScroll)
 		}
 		a.itemQuery.Page = res.Page
 		a.itemPageStr = strconv.Itoa(res.Page)
@@ -2468,7 +2632,8 @@ func (a *App) refreshQuests() {
 	a.questRes = a.service.SearchQuests(a.questQuery)
 	a.questQuery.Page = a.questRes.Page
 	a.questPageStr = strconv.Itoa(a.questRes.Page)
-	a.questListScroll.Y = 0
+	resetScroll(a.questListScroll)
+	a.markSearchDirty()
 }
 
 func loadQuestAsyncData[T any](
@@ -2497,7 +2662,7 @@ func loadQuestAsyncData[T any](
 	*loadingPtr = true
 	go func() {
 		val := fetch(svc, questID)
-		a.win.Update(func() {
+		a.dispatchUI(func() {
 			if *seqPtr != seq || !isStillSelected() {
 				return
 			}
@@ -2553,7 +2718,7 @@ func (a *App) selectQuestInternal(questID int, record bool) {
 	}
 	a.selectedQuestID = questID
 	a.selectedQuest = detail
-	a.questDetailScroll.Y = 0
+	resetScroll(a.questDetailScroll)
 	// 切换任务时默认折叠任务概要与对话文本，避免剧透
 	a.questSummaryOpen = false
 	a.questDialogueOpen = false
@@ -2587,6 +2752,7 @@ func (a *App) selectQuestInternal(questID int, record bool) {
 	} else {
 		a.questCutscenesLoading = false
 	}
+	a.markContentDirty()
 }
 
 func (a *App) locateQuestInList(questID int) {
@@ -2610,7 +2776,7 @@ func (a *App) locateQuestInList(questID int) {
 	}
 	if ok {
 		if a.questQuery.Page != res.Page {
-			a.questListScroll.Y = 0
+			resetScroll(a.questListScroll)
 		}
 		a.questQuery.Page = res.Page
 		a.questPageStr = strconv.Itoa(res.Page)
@@ -2643,7 +2809,8 @@ func (a *App) refreshLeves() {
 	a.leveRes = a.service.SearchLeves(a.leveQuery)
 	a.leveQuery.Page = a.leveRes.Page
 	a.levePageStr = strconv.Itoa(a.leveRes.Page)
-	a.leveListScroll.Y = 0
+	resetScroll(a.leveListScroll)
+	a.markSearchDirty()
 }
 
 func (a *App) selectLeve(leveID int) {
@@ -2660,7 +2827,7 @@ func (a *App) selectLeveInternal(leveID int, record bool) {
 	}
 	a.selectedLeveID = leveID
 	a.selectedLeve = detail
-	a.leveDetailScroll.Y = 0
+	resetScroll(a.leveDetailScroll)
 	if record {
 		changed := a.records.LastVisited.LeveID != leveID
 		a.records.LastVisited.LeveID = leveID
@@ -2668,6 +2835,7 @@ func (a *App) selectLeveInternal(leveID int, record bool) {
 			a.saveRecordsAsync()
 		}
 	}
+	a.markContentDirty()
 }
 
 func (a *App) locateLeveInList(leveID int) {
@@ -2689,7 +2857,7 @@ func (a *App) locateLeveInList(leveID int) {
 	}
 	if ok {
 		if a.leveQuery.Page != res.Page {
-			a.leveListScroll.Y = 0
+			resetScroll(a.leveListScroll)
 		}
 		a.leveQuery.Page = res.Page
 		a.levePageStr = strconv.Itoa(res.Page)
@@ -2722,7 +2890,8 @@ func (a *App) refreshDuties() {
 	a.dutyRes = a.service.SearchDuties(a.dutyQuery)
 	a.dutyQuery.Page = a.dutyRes.Page
 	a.dutyPageStr = strconv.Itoa(a.dutyRes.Page)
-	a.dutyListScroll.Y = 0
+	resetScroll(a.dutyListScroll)
+	a.markSearchDirty()
 }
 
 func (a *App) selectDuty(dutyID int) {
@@ -2739,7 +2908,7 @@ func (a *App) selectDutyInternal(dutyID int, record bool) {
 	}
 	a.selectedDutyID = dutyID
 	a.selectedDuty = detail
-	a.dutyDetailScroll.Y = 0
+	resetScroll(a.dutyDetailScroll)
 	if record {
 		changed := a.records.LastVisited.DutyID != dutyID
 		a.records.LastVisited.DutyID = dutyID
@@ -2747,6 +2916,7 @@ func (a *App) selectDutyInternal(dutyID int, record bool) {
 			a.saveRecordsAsync()
 		}
 	}
+	a.markContentDirty()
 }
 
 func (a *App) locateDutyInList(dutyID int) {
@@ -2769,7 +2939,7 @@ func (a *App) locateDutyInList(dutyID int) {
 	}
 	if ok {
 		if a.dutyQuery.Page != res.Page {
-			a.dutyListScroll.Y = 0
+			resetScroll(a.dutyListScroll)
 		}
 		a.dutyQuery.Page = res.Page
 		a.dutyPageStr = strconv.Itoa(res.Page)
@@ -2802,7 +2972,8 @@ func (a *App) refreshMounts() {
 	a.mountRes = a.service.SearchMounts(a.mountQuery)
 	a.mountQuery.Page = a.mountRes.Page
 	a.mountPageStr = strconv.Itoa(a.mountRes.Page)
-	a.mountListScroll.Y = 0
+	resetScroll(a.mountListScroll)
+	a.markSearchDirty()
 }
 
 func (a *App) selectMount(mountID int) {
@@ -2819,7 +2990,7 @@ func (a *App) selectMountInternal(mountID int, record bool) {
 	}
 	a.selectedMountID = mountID
 	a.selectedMount = detail
-	a.mountDetailScroll.Y = 0
+	resetScroll(a.mountDetailScroll)
 	if record {
 		changed := a.records.LastVisited.MountID != mountID
 		a.records.LastVisited.MountID = mountID
@@ -2827,6 +2998,7 @@ func (a *App) selectMountInternal(mountID int, record bool) {
 			a.saveRecordsAsync()
 		}
 	}
+	a.markContentDirty()
 }
 
 func (a *App) locateMountInList(mountID int) {
@@ -2848,7 +3020,7 @@ func (a *App) locateMountInList(mountID int) {
 	}
 	if ok {
 		if a.mountQuery.Page != res.Page {
-			a.mountListScroll.Y = 0
+			resetScroll(a.mountListScroll)
 		}
 		a.mountQuery.Page = res.Page
 		a.mountPageStr = strconv.Itoa(res.Page)
@@ -2881,7 +3053,8 @@ func (a *App) refreshCompanions() {
 	a.companionRes = a.service.SearchCompanions(a.companionQuery)
 	a.companionQuery.Page = a.companionRes.Page
 	a.companionPageStr = strconv.Itoa(a.companionRes.Page)
-	a.companionListScroll.Y = 0
+	resetScroll(a.companionListScroll)
+	a.markSearchDirty()
 }
 
 func (a *App) selectCompanion(compID int) {
@@ -2898,7 +3071,7 @@ func (a *App) selectCompanionInternal(compID int, record bool) {
 	}
 	a.selectedCompanionID = compID
 	a.selectedCompanion = detail
-	a.companionDetailScroll.Y = 0
+	resetScroll(a.companionDetailScroll)
 	if record {
 		changed := a.records.LastVisited.CompanionID != compID
 		a.records.LastVisited.CompanionID = compID
@@ -2906,6 +3079,7 @@ func (a *App) selectCompanionInternal(compID int, record bool) {
 			a.saveRecordsAsync()
 		}
 	}
+	a.markContentDirty()
 }
 
 func (a *App) locateCompanionInList(compID int) {
@@ -2927,7 +3101,7 @@ func (a *App) locateCompanionInList(compID int) {
 	}
 	if ok {
 		if a.companionQuery.Page != res.Page {
-			a.companionListScroll.Y = 0
+			resetScroll(a.companionListScroll)
 		}
 		a.companionQuery.Page = res.Page
 		a.companionPageStr = strconv.Itoa(res.Page)
@@ -2960,7 +3134,8 @@ func (a *App) refreshTripleTriad() {
 	a.ttRes = a.service.SearchTripleTriadCards(a.ttQuery)
 	a.ttQuery.Page = a.ttRes.Page
 	a.ttPageStr = strconv.Itoa(a.ttRes.Page)
-	a.ttListScroll.Y = 0
+	resetScroll(a.ttListScroll)
+	a.markSearchDirty()
 }
 
 func (a *App) selectTripleTriadCard(cardID int) {
@@ -2977,7 +3152,7 @@ func (a *App) selectTripleTriadInternal(cardID int, record bool) {
 	}
 	a.selectedTTCardID = cardID
 	a.selectedTTCard = detail
-	a.ttDetailScroll.Y = 0
+	resetScroll(a.ttDetailScroll)
 	if record {
 		changed := a.records.LastVisited.TripleTriadCardID != cardID
 		a.records.LastVisited.TripleTriadCardID = cardID
@@ -2985,6 +3160,7 @@ func (a *App) selectTripleTriadInternal(cardID int, record bool) {
 			a.saveRecordsAsync()
 		}
 	}
+	a.markContentDirty()
 }
 
 func (a *App) locateTripleTriadInList(cardID int) {
@@ -3007,7 +3183,7 @@ func (a *App) locateTripleTriadInList(cardID int) {
 	}
 	if ok {
 		if a.ttQuery.Page != res.Page {
-			a.ttListScroll.Y = 0
+			resetScroll(a.ttListScroll)
 		}
 		a.ttQuery.Page = res.Page
 		a.ttPageStr = strconv.Itoa(res.Page)
@@ -3109,7 +3285,7 @@ func (a *App) selectActionJob(jobID int, record bool) {
 	}
 	a.selectedActionJobID = jobID
 	a.selectedActionTrait = nil
-	a.actionGridScroll.Y = 0
+	resetScroll(a.actionGridScroll)
 	if a.actionMode == "pvp" && !roster.Job.HasPvP {
 		a.actionMode = "pve"
 	}
@@ -3180,7 +3356,7 @@ func (a *App) selectAction(actionID int, record bool) {
 	a.selectedActionTrait = nil
 	a.selectedActionID = actionID
 	a.selectedAction = detail
-	a.actionDetailScroll.Y = 0
+	resetScroll(a.actionDetailScroll)
 	if record {
 		changed := a.records.LastVisited.ActionID != actionID ||
 			a.records.LastVisited.ActionJobID != a.selectedActionJobID ||
@@ -3192,12 +3368,14 @@ func (a *App) selectAction(actionID int, record bool) {
 			a.saveRecordsAsync()
 		}
 	}
+	a.markContentDirty()
 }
 
 func (a *App) selectActionTrait(tr gamedata.JobTraitEntry) {
 	cp := tr
 	a.selectedActionTrait = &cp
-	a.actionDetailScroll.Y = 0
+	resetScroll(a.actionDetailScroll)
+	a.markContentDirty()
 }
 
 func (a *App) inspectActionFromOtherTab(actionID int) {
@@ -3263,7 +3441,7 @@ func (a *App) inspectAchievementFromOtherTab(achID, fallbackRewardItemID int) {
 		a.achQuery = query
 		a.achRes = res
 		a.achPageStr = strconv.Itoa(res.Page)
-		a.achScroll.Y = 0
+		resetScroll(a.achScroll)
 		a.scrollAchToID = achID
 		a.navigateTab(tabAchievements)
 		return
@@ -3280,7 +3458,8 @@ func (a *App) refreshAchievements() {
 	a.achRes = a.service.SearchAchievements(a.achQuery)
 	a.achQuery.Page = a.achRes.Page
 	a.achPageStr = strconv.Itoa(a.achRes.Page)
-	a.achScroll.Y = 0
+	resetScroll(a.achScroll)
+	a.markSearchDirty()
 }
 
 func (a *App) refreshGlobalSearch() {
@@ -3353,7 +3532,7 @@ func (a *App) jumpToModuleSearch(target activeTab) {
 	case tabActions:
 		a.actionSearchQ = q
 		a.actionCrossJob = q != ""
-		a.actionGridScroll.Y = 0
+		resetScroll(a.actionGridScroll)
 	case tabMusic:
 		a.musicQuery.Q = q
 		a.musicQuery.Page = 1
@@ -3455,7 +3634,6 @@ func (a *App) inspectIconFromOtherTab(iconID int) {
 		a.refreshIcons(false)
 	}
 	if a.iconGridSelIdx >= 0 {
-		a.iconGridState.ScrollIntoView(a.iconGridSelIdx)
 		a.iconPendingScrollToSel = true
 	}
 	a.persistLastVisitedIcon(a.selectedIconID, a.iconQuery.GroupID)
@@ -3505,7 +3683,7 @@ func (a *App) switchDiffRegion(region string) {
 	}
 	a.diffPage = 1
 	a.diffPageStr = "1"
-	a.diffScroll.Y = 0
+	resetScroll(a.diffScroll)
 	a.refreshDiff()
 }
 
@@ -3549,8 +3727,9 @@ func (a *App) refreshDiff() {
 		a.diffRes = &res
 		a.diffPage = res.Page
 		a.diffPageStr = strconv.Itoa(res.Page)
-		a.diffScroll.Y = 0
+		resetScroll(a.diffScroll)
 		clear(a.diffTextExpanded)
+		a.markSearchDirty()
 	}
 
 	if a.win == nil {
@@ -3698,6 +3877,7 @@ func (a *App) startSnapshotDownload(patch, displayName string) {
 			if !errors.Is(err, context.Canceled) {
 				a.snapMgrError = a.tf("diff.snap_err_download", "err", err.Error())
 			}
+			a.markDirty()
 			return
 		}
 		a.snapMgrNotice = a.tf("diff.snap_notice_downloaded", "name", displayName)
@@ -3724,6 +3904,7 @@ func (a *App) startSnapshotDownload(patch, displayName string) {
 			a.refreshDiff()
 		}
 		a.refreshLatestAdditions()
+		a.markDirty()
 	}
 
 	onProgress := func(down, total int64) {
@@ -3917,6 +4098,7 @@ func (a *App) openMap(marker MapMarkerData) {
 	cp := marker
 	a.mapMarker = &cp
 	a.mapOpen = true
+	a.markModalDirty()
 }
 
 func (a *App) openExportModal() {
@@ -3926,6 +4108,7 @@ func (a *App) openExportModal() {
 	a.globalSearchOpen = false
 	a.exportError = ""
 	a.exportOpen = true
+	a.markModalDirty()
 }
 
 // SetUpdaterClient 允许注入自定义更新客户端（供测试替换 GitHub 端点）。
@@ -3941,11 +4124,7 @@ func (a *App) SetChangelogFS(fsys fs.FS) {
 }
 
 func (a *App) dispatchUI(fn func()) {
-	if a.win == nil {
-		fn()
-		return
-	}
-	a.win.Update(fn)
+	a.postUI(fn)
 }
 
 // StartStartupUpdateCheck 在应用启动时于后台静默检查 GitHub Release 更新；
@@ -3973,7 +4152,7 @@ func (a *App) StartStartupUpdateCheck() {
 			claimed := true
 			if a.win != nil {
 				ch := make(chan bool, 1)
-				a.win.Update(func() {
+				a.dispatchUI(func() {
 					if a.updateState == updateReady || a.updateManualActive || a.updateState == updateChecking || a.updateState == updateDownloading {
 						ch <- false
 						return
@@ -4141,7 +4320,7 @@ func (a *App) startManualUpdateCheck() {
 	}
 	go func() {
 		res, err := client.Check(ctx)
-		a.win.Update(func() {
+		a.dispatchUI(func() {
 			apply(res, err)
 		})
 	}()
@@ -4201,7 +4380,7 @@ func (a *App) startManualUpdateInstall() {
 	go func() {
 		err := client.DownloadAndInstall(ctx, relCopy, func(p updater.Progress) {
 			cp := p
-			a.win.Update(func() {
+			a.dispatchUI(func() {
 				if a.updateSeq != seq {
 					return
 				}
@@ -4210,7 +4389,7 @@ func (a *App) startManualUpdateInstall() {
 				a.updateDownTotal = cp.Total
 			})
 		})
-		a.win.Update(func() {
+		a.dispatchUI(func() {
 			apply(err)
 		})
 	}()
@@ -4250,7 +4429,7 @@ func (a *App) pickDirectoryAsync(title, defaultPath string, onPicked func(dir st
 			return
 		}
 		picked := paths[0]
-		a.win.Update(func() {
+		a.dispatchUI(func() {
 			onPicked(picked)
 		})
 	}()
@@ -4258,7 +4437,8 @@ func (a *App) pickDirectoryAsync(title, defaultPath string, onPicked func(dir st
 
 const projectGitHubRepoURL = updater.DefaultWebBaseURL + "/" + updater.DefaultRepo
 
-func (a *App) openExternalURL(c *ui.Context, rawURL string) {
+func (a *App) openExternalURL(rawURL string) {
+	c := ui.Current()
 	u := strings.TrimSpace(rawURL)
 	if u == "" {
 		return

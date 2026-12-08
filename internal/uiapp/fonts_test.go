@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -47,11 +48,11 @@ func TestGoogleSansRegisteredWeightsAndTabularNums(t *testing.T) {
 
 	// 验证等宽数字 (tnum) 与默认比例数字区分
 	measureWidth := func(family, text, feat string) float32 {
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Column(c).Fill().Background(ui.RGB(255, 255, 255)).AlignItems(ui.Start).Children(func() {
-				el := ui.Text(c, text).Font(family).FontSize(24).TextColor(ui.RGB(0, 0, 0))
+		tt := ui.NewTester(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(255, 255, 255)), s.Align(s.Start)).Children(func() {
+				el := ui.Text(text).Style(s.Font(family), s.FontSize(24), s.TextColor(s.RGB(0, 0, 0)))
 				if feat != "" {
-					el.FontFeatures(feat)
+					el.Style(s.FontFeatures(feat))
 				}
 			})
 		}, 600, 80)
@@ -81,9 +82,9 @@ func TestGoogleSansRegisteredWeightsAndTabularNums(t *testing.T) {
 
 	// 验证不同字重在 fontStack 下可正常区分（Regular < Medium < Bold）
 	inkByWeight := func(weight int) int64 {
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Column(c).Fill().Background(ui.RGB(255, 255, 255)).AlignItems(ui.Start).Children(func() {
-				ui.Text(c, "HHWW Lv.100 收藏品").Font(fontStack).FontSize(28).FontWeight(weight).TextColor(ui.RGB(0, 0, 0))
+		tt := ui.NewTester(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(255, 255, 255)), s.Align(s.Start)).Children(func() {
+				ui.Text("HHWW Lv.100 收藏品").Style(s.Font(fontStack), s.FontSize(28), s.FontWeight(s.Weight(weight)), s.TextColor(s.RGB(0, 0, 0)))
 			})
 		}, 600, 80)
 		img := tt.Image()
@@ -134,10 +135,10 @@ func TestFFXIVAxisIconFontEmbeddedAndRenderable(t *testing.T) {
 		}
 		t.Fatalf("注册内嵌图标字体失败: %v", fontsErr)
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Fill().Background(ui.RGB(255, 255, 255)).Gap(12).Children(func() {
-			ui.Text(c, xivGlyphHQ).Font(xivIconFont).FontSize(20).TextColor(ui.RGB(0, 0, 0))
-			ui.Text(c, "100 "+xivGlyphGil).Font(fontStack).FontSize(20).TextColor(ui.RGB(0, 0, 0))
+	tt := ui.NewTester(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(255, 255, 255)), s.Gap(12)).Children(func() {
+			ui.Text(xivGlyphHQ).Style(s.Font(xivIconFont), s.FontSize(20), s.TextColor(s.RGB(0, 0, 0)))
+			ui.Text("100 "+xivGlyphGil).Style(s.Font(fontStack), s.FontSize(20), s.TextColor(s.RGB(0, 0, 0)))
 		})
 	}, 300, 80)
 	if !tt.HasText(xivGlyphHQ) || !tt.HasText("100 "+xivGlyphGil) {

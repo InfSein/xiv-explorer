@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -213,7 +212,7 @@ func TestIconsSidebarNavigationGroupingSearchInspectorAndExportModal(t *testing.
 	if !foundChsInModal {
 		t.Fatalf("大图弹窗内未找到目录变体切换按钮 %q: %v", app.t("icons.variant_chs"), tt.AccessAll())
 	}
-	tt.ClickAt(chsBtnRect.X+chsBtnRect.W/2, chsBtnRect.Y+chsBtnRect.H/2)
+	tt.ClickAt(ui.Point{X: chsBtnRect.X + chsBtnRect.W/2, Y: chsBtnRect.Y + chsBtnRect.H/2})
 	if app.iconLightboxVariant != "chs" || !tt.HasText("ui/icon/037000/chs/037618_hr1.png") {
 		t.Fatalf("大图弹窗切换 chs/ 变体未生效: var=%q texts=%v", app.iconLightboxVariant, tt.Texts())
 	}
@@ -225,7 +224,7 @@ func TestIconsSidebarNavigationGroupingSearchInspectorAndExportModal(t *testing.
 			break
 		}
 	}
-	tt.ClickAt(defVarRect.X+defVarRect.W/2, defVarRect.Y+defVarRect.H/2)
+	tt.ClickAt(ui.Point{X: defVarRect.X + defVarRect.W/2, Y: defVarRect.Y + defVarRect.H/2})
 	if err := tt.Click(app.t("common.close")); err != nil {
 		t.Fatalf("关闭大图弹窗失败: %v", err)
 	}
@@ -233,14 +232,14 @@ func TestIconsSidebarNavigationGroupingSearchInspectorAndExportModal(t *testing.
 		t.Fatalf("大图弹窗未正常关闭")
 	}
 
-	// 双击图标列表中的 037618 单元格触发大图展示
+	// 双击图标列表中的 037618 单元格触发大图展示（MyGo 1.0 要求连续点击落于同一元素才会累加点击计数）
 	cellRect, okCell := tt.Find("037618")
 	if !okCell {
 		t.Fatalf("未找到网格中的 037618 图标项")
 	}
-	tt.ClickAt(cellRect.X+cellRect.W/2, cellRect.Y+cellRect.H/2)
-	tt.Advance(40 * time.Millisecond)
-	tt.ClickAt(cellRect.X+cellRect.W/2, cellRect.Y+cellRect.H/2)
+	cellCenter := ui.Point{X: cellRect.X + cellRect.W/2, Y: cellRect.Y + cellRect.H/2}
+	tt.ClickAt(cellCenter)
+	tt.ClickCount(cellCenter, 2)
 	if !app.iconLightboxOpen || app.iconLightboxID != 37618 {
 		t.Fatalf("双击网格图标未能弹出大图弹窗: open=%v id=%d", app.iconLightboxOpen, app.iconLightboxID)
 	}
@@ -317,11 +316,13 @@ func TestIconsSidebarNavigationGroupingSearchInspectorAndExportModal(t *testing.
 		TotalTasks:     100,
 		Percent:        45,
 	}
+	app.SyncUI()
 	tt.Frame()
 	if !tt.HasText("45%") || !tt.HasText("ui/icon/037000/037618.png") {
 		t.Fatalf("导出进度面板未正确显示实时百分比与当前文件: %v", tt.Texts())
 	}
 	app.iconExportProgress = nil
+	app.SyncUI()
 	tt.Frame()
 
 	if err := tt.Click(app.t("common.close")); err != nil {
@@ -332,7 +333,7 @@ func TestIconsSidebarNavigationGroupingSearchInspectorAndExportModal(t *testing.
 	}
 
 	// 8. 验证最小窗口尺寸 1024×640 下页面关键区域均正常显示
-	tt.SetSize(1024, 640)
+	tt.Resize(1024, 640)
 	tt.Frame()
 	if !tt.HasText(app.t("icons.title")) || !tt.HasText(app.t("icons.groups_title")) || !tt.HasText(app.t("icons.meta_title")) {
 		t.Fatalf("1024x640 最小视口下图标页面关键区域显示不全: %v", tt.Texts())
@@ -551,7 +552,7 @@ func TestIconsVersionDiffSeparatePartitionAndVisualCards(t *testing.T) {
 	}
 
 	// 3. 切换到独立「图标」分区：无文字表头，分别渲染变更（新旧并排）、新增与移除平铺网格
-	tt.ClickAt(diffIconChip.X+diffIconChip.W/2, diffIconChip.Y+diffIconChip.H/2)
+	tt.ClickAt(ui.Point{X: diffIconChip.X + diffIconChip.W/2, Y: diffIconChip.Y + diffIconChip.H/2})
 	if app.diffEntity != "icon" {
 		t.Fatalf("期望 diffEntity 切换为 icon，实际: %q", app.diffEntity)
 	}
@@ -631,6 +632,7 @@ func TestDeferredIconIndexLoadingPromptUI(t *testing.T) {
 	// 模拟后台图标索引扫描失败：展示错误提示与重试按钮
 	app.iconIndexLoading = false
 	app.iconIndexError = "disk busy"
+	app.SyncUI()
 	tt.Frame()
 	if !tt.HasText(app.t("icons.retry_load")) {
 		t.Fatalf("图标索引加载失败时应显示重试按钮，实际文本: %v", tt.Texts())
@@ -641,6 +643,7 @@ func TestDeferredIconIndexLoadingPromptUI(t *testing.T) {
 		t.Fatalf("EnsureIconsLoaded 失败: %v", err)
 	}
 	app.iconIndexError = ""
+	app.SyncUI()
 	tt.Frame()
 	if tt.HasText(app.t("icons.loading_title")) {
 		t.Fatalf("图标索引就绪后不应继续停留在加载提示")

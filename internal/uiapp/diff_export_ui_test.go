@@ -94,6 +94,7 @@ func TestDiffExportModalContextDefaultsAndViewport(t *testing.T) {
 	app.diffExportOpen = false
 	app.diffEntity = "item"
 	app.refreshDiff()
+	app.SyncUI()
 	tt.Frame()
 	if err := tt.Click("导出"); err != nil {
 		t.Fatalf("物品分类点击导出失败: %v", err)
@@ -109,6 +110,7 @@ func TestDiffExportModalContextDefaultsAndViewport(t *testing.T) {
 	app.diffExportOpen = false
 	app.diffEntity = "bgm"
 	app.refreshDiff()
+	app.SyncUI()
 	tt.Frame()
 	if err := tt.Click("导出"); err != nil {
 		t.Fatalf("音乐分类点击导出失败: %v", err)
@@ -117,16 +119,35 @@ func TestDiffExportModalContextDefaultsAndViewport(t *testing.T) {
 		t.Fatalf("音乐分类默认导出状态异常: kind=%q texts=%v", app.diffExportKind, tt.Texts())
 	}
 
-	// 4. 切换至「文本」分类：默认选中 CSV 表格且不显示图标导出
+	// 4. 切换至「文本」分类：默认选中 Excel 表格 (XLSX)，同时保留 CSV 表格可切换
 	app.diffExportOpen = false
 	app.diffEntity = "text"
 	app.refreshDiff()
+	app.SyncUI()
 	tt.Frame()
 	if err := tt.Click("导出"); err != nil {
 		t.Fatalf("文本分类点击导出失败: %v", err)
 	}
-	if app.diffExportKind != exporter.DiffExportCSV || !tt.HasText("保存文件...") {
+	if app.diffExportKind != exporter.DiffExportXLSX || !tt.HasText("Excel 表格 (XLSX)") || !tt.HasText("CSV 表格") || !tt.HasText("保存文件...") {
 		t.Fatalf("文本分类默认导出状态异常: kind=%q texts=%v", app.diffExportKind, tt.Texts())
+	}
+	if err := tt.Click("CSV 表格"); err != nil {
+		t.Fatalf("切换至 CSV 表格失败: %v", err)
+	}
+	if app.diffExportKind != exporter.DiffExportCSV {
+		t.Fatalf("点击 CSV 表格后应切换为 DiffExportCSV, got=%q", app.diffExportKind)
+	}
+	if err := tt.Click("Excel 表格 (XLSX)"); err != nil {
+		t.Fatalf("切回 Excel 表格失败: %v", err)
+	}
+	if app.diffExportKind != exporter.DiffExportXLSX {
+		t.Fatalf("点击 Excel 表格后应切换为 DiffExportXLSX, got=%q", app.diffExportKind)
+	}
+	if err := tt.Click("NGA 排版 (TXT)"); err != nil {
+		t.Fatalf("切换至 NGA 排版失败: %v", err)
+	}
+	if app.diffExportKind != exporter.DiffExportNGABBCode || !tt.HasText("保存文件...") {
+		t.Fatalf("点击 NGA 排版后应切换为 DiffExportNGABBCode, got=%q", app.diffExportKind)
 	}
 
 	// 5. 最小窗口 1024×640 下渲染稳定

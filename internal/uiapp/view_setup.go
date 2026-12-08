@@ -10,6 +10,7 @@ import (
 
 	"github.com/InfSein/xiv-explorer/internal/config"
 	"github.com/InfSein/xiv-explorer/internal/i18n"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -237,8 +238,8 @@ func (a *App) friendlyConfigError(err error, cfg config.AppConfig) string {
 }
 
 // renderLanguageSegmentedBar 绘制 简体中文 / 日本語 / English 三语言切换分段控件。
-func (a *App) renderLanguageSegmentedBar(c *ui.Context, keyPrefix string, compact bool) {
-	t := themeOf(c)
+func (a *App) renderLanguageSegmentedBar(keyPrefix string, compact bool) {
+	t := themeOf()
 	curLang := a.Language()
 	h := float32(28)
 	padX := float32(10)
@@ -246,17 +247,18 @@ func (a *App) renderLanguageSegmentedBar(c *ui.Context, keyPrefix string, compac
 		h = 26
 		padX = 8
 	}
-	ui.Row(c.Key(keyPrefix + "-track")).Padding(3).Gap(3).Radius(t.radius.md).Background(t.segTrack).AlignItems(ui.Center).Shrink(0).Children(func() {
+	ui.Row().Key(keyPrefix+"-track").Style(style.Padding(3), style.Gap(3), style.Radius(t.radius.md), style.Background(t.segTrack), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 		for _, opt := range i18n.SupportedLangs {
 			active := curLang == opt.Code
-			btn := ui.ButtonBase(c.Key(keyPrefix + "-" + string(opt.Code))).Label(opt.Autonym).
-				Height(h).PaddingX(padX).Radius(t.radius.sm).
-				Justify(ui.Center).AlignItems(ui.Center).
-				Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
+			btn := ui.ButtonBase().Key(keyPrefix+"-"+string(opt.Code)).Label(opt.Autonym).Style(
+				style.Height(h), style.Padding(0, padX, 0, padX), style.Radius(t.radius.sm),
+				style.Justify(style.Center), style.Align(style.Center),
+				style.Cursor(style.CursorPointer), colorTransition(motionFast),
+			)
 			if active {
-				btn.Background(t.segActive).Border(hairline, t.border)
-			} else if btn.Hovered() {
-				btn.Background(t.tint(0.75))
+				btn.Style(style.Background(t.segActive), style.BorderWidth(hairline), style.BorderColor(t.border))
+			} else {
+				btn.Group().Style(style.Hover(style.Background(t.tint(0.75))))
 			}
 			btn.Children(func() {
 				fg := t.muted
@@ -264,60 +266,66 @@ func (a *App) renderLanguageSegmentedBar(c *ui.Context, keyPrefix string, compac
 				if active {
 					fg = t.foreground
 					fw = 600
-				} else if btn.Hovered() {
-					fg = t.subdued
 				}
-				ui.Text(c, opt.Autonym).FontSize(t.text.xs).FontWeight(fw).TextColor(fg).SingleLine()
+				tx := ui.Text(opt.Autonym).Style(style.FontSize(t.text.xs), style.FontWeight(style.Weight(fw)), style.TextColor(fg), style.SingleLine(true))
+				if !active {
+					tx.Style(style.GroupHover(style.TextColor(t.subdued)))
+				}
 			})
-			if btn.Clicked() && !active {
-				a.SetLanguage(opt.Code)
-			}
+			optCode := opt.Code
+			btn.OnClick(func() {
+				if !active {
+					a.SetLanguage(optCode)
+					a.markDirty()
+				}
+			})
 		}
 	})
 }
 
-func (a *App) renderSetupLanguageBar(c *ui.Context) {
-	t := themeOf(c)
+func (a *App) renderSetupLanguageBar() {
+	t := themeOf()
 	hintKey := "lang.secondary_hint_" + string(a.Language())
-	ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(12).Children(func() {
-		ui.Text(c, a.t(hintKey)).FontSize(t.text.xs).TextColor(t.muted).Shrink(1).SingleLine()
-		a.renderLanguageSegmentedBar(c, "setup-lang", true)
+	ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Gap(12)).Children(func() {
+		ui.Text(a.t(hintKey)).Style(style.FontSize(t.text.xs), style.TextColor(t.muted), style.Shrink(1), style.SingleLine(true))
+		a.renderLanguageSegmentedBar("setup-lang", true)
 	})
 }
 
 // renderSetupView 渲染初次启动选目录页：单画布聚焦布局、语言设置、区服模式引导、拖拽填入与非术语化纠错。
-func (a *App) renderSetupView(c *ui.Context) {
-	t := themeOf(c)
-	a.renderBareTitleBar(c, true)
+func (a *App) renderSetupView() {
+	c := ui.Current()
+	t := themeOf()
+	a.renderBareTitleBar(true)
 
-	_, vh := c.Size()
-	tbH := max(titleBarHeight, c.TitleBar().Height) + globalControlBarHeight
-	panelMinH := max(float32(0), vh-tbH-10)
+	panelMinH := func() float32 {
+		vh := c.Size().Get().Height
+		tbH := max(titleBarHeight, c.TitleBar().Get().Height) + globalControlBarHeight
+		return max(float32(0), vh-tbH-10)
+	}
 
-	ui.Column(c).Grow(1).FillWidth().Padding(0, 8, 8, 8).Children(func() {
-		kitPanel(c, a.panelRadius(c)).Fill().Children(func() {
-			ui.Scroll(c.Key("setup-scroll")).Grow(1).FillWidth().Children(func() {
-				ui.Column(c).FillWidth().MinHeight(panelMinH).
-					Justify(ui.Center).AlignItems(ui.Center).
-					Padding(28, 32).Children(func() {
-					ui.Column(c).FillWidth().MaxWidth(600).Gap(22).Children(func() {
+	ui.Column().Style(style.Grow(1), style.Width(style.Fill), style.Padding(0, 8, 8, 8)).Children(func() {
+		kitPanel(a.panelRadius()).Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.ScrollView().Key("setup-scroll").Style(style.Grow(1), style.Width(style.Fill)).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.MinHeight(panelMinH), style.Justify(style.Center), style.Align(style.Center), style.Padding(28, 32)).Children(func() {
+					ui.Column().Style(style.Width(style.Fill), style.MaxWidth(600), style.Gap(22)).Children(func() {
 						// 0. 欢迎界面语言设置栏（首次打开自动匹配系统语言，也支持直接手动切换）
-						a.renderSetupLanguageBar(c)
+						a.renderSetupLanguageBar()
 
 						// 1. 核心任务标题与一句话说明
-						ui.Row(c).FillWidth().Gap(14).AlignItems(ui.Center).Children(func() {
+						ui.Row().Style(style.Width(style.Fill), style.Gap(14), style.Align(style.Center)).Children(func() {
 							if bmp := appLogoBitmap(); bmp != nil {
-								ui.Image(c, bmp).Size(48, 48).Fit(ui.Contain).Shrink(0)
+								ui.Image(bmp).Fit(ui.Contain).Style(style.Width(48), style.Height(48), style.NoShrink(true))
 							}
-							ui.Column(c).Grow(1).Shrink(1).Gap(6).Children(func() {
-								ui.Text(c, a.t("setup.title")).FontSize(t.text.x3l).FontWeight(600).LetterSpacing(-0.3).TextColor(t.foreground)
-								ui.Text(c, a.t("setup.subtitle")).
-									FontSize(t.text.sm).LineHeight(lineProse).TextColor(t.muted)
+							ui.Column().Style(style.Grow(1), style.Shrink(1), style.Gap(6)).Children(func() {
+								ui.Text(a.t("setup.title")).Style(style.FontSize(t.text.x3l), style.FontWeight(600), style.LetterSpacing(-0.3), style.TextColor(t.foreground))
+								ui.Text(a.t("setup.subtitle")).
+									Style(style.FontSize(t.text.sm), style.LineHeight(lineProse), style.TextColor(t.muted))
 							})
 						})
 
 						// 2. 区服使用方式选择（明确单服与双服差异，消除“是否都要填”的困惑）
-						a.renderSetupModeSelector(c)
+						a.renderSetupModeSelector()
 
 						// 3. 按当前选择的区服模式展示对应目录输入区
 						showCN := a.setupMode != setupModeGlobal
@@ -331,10 +339,10 @@ func (a *App) renderSetupView(c *ui.Context) {
 							glDiag = a.diagnosePathCached(a.draftGlobalPath)
 						}
 
-						kitCard(c, ui.Column(c).FillWidth().Clip(), toneCard).Children(func() {
+						kitCard(ui.Column().Style(style.Width(style.Fill), style.Overflow(style.Clip)), toneCard).Children(func() {
 							if showCN {
 								a.renderSetupPathBlock(
-									c,
+
 									"setup-cn",
 									a.t("setup.cn_dir_title"),
 									a.t("setup.cn_dir_placeholder"),
@@ -345,11 +353,11 @@ func (a *App) renderSetupView(c *ui.Context) {
 								)
 							}
 							if showCN && showGlobal {
-								kitSeparator(c, false).Margin(0, 16)
+								kitSeparator(false).Style(style.Margin(0, 16))
 							}
 							if showGlobal {
 								a.renderSetupPathBlock(
-									c,
+
 									"setup-global",
 									a.t("setup.global_dir_title"),
 									a.t("setup.global_dir_placeholder"),
@@ -362,7 +370,7 @@ func (a *App) renderSetupView(c *ui.Context) {
 						})
 
 						if a.draftError != "" {
-							kitAlert(c, toneDanger, a.draftError)
+							kitAlert(toneDanger, a.draftError)
 						}
 
 						// 4. 底部确认状态与主行动按钮
@@ -371,14 +379,14 @@ func (a *App) renderSetupView(c *ui.Context) {
 						canSubmit := cnReady && glReady
 
 						summaryTxt, summaryCol := a.setupSubmitSummary(t, showCN, showGlobal, cnDiag, glDiag)
-						ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(16).Children(func() {
-							numText(c, summaryTxt).FontSize(t.text.xs).TextColor(summaryCol).Grow(1).Shrink(1)
+						ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Gap(16)).Children(func() {
+							numText(summaryTxt).Style(style.FontSize(t.text.xs), style.TextColor(summaryCol), style.Grow(1), style.Shrink(1))
 
-							if kitButton(c, "setup-start-btn", a.t("setup.start_btn"), btnOpts{
+							kitButton("setup-start-btn", a.t("setup.start_btn"), btnOpts{
 								variant:  btnDefault,
 								size:     btnSizeMd,
 								disabled: !canSubmit,
-							}) {
+							}).OnClick(func() {
 								submitCN := ""
 								submitGL := ""
 								if showCN {
@@ -388,14 +396,14 @@ func (a *App) renderSetupView(c *ui.Context) {
 									submitGL = a.draftGlobalPath
 								}
 								a.SaveAndReloadPaths(submitCN, submitGL)
-							}
+								a.markDirty()
+							})
 						})
 
 						// 5. 静默底栏：配置保存位置
-						ui.Row(c).FillWidth().Padding(14, 0, 0, 0).
-							BorderWidth(hairline, 0, 0, 0).BorderColor(t.border).Children(func() {
-							ui.Text(c, a.tf("setup.config_path", "path", config.ConfigFilePath(a.dataDir))).
-								FontSize(t.text.micro).TextColor(t.muted).Selectable().Grow(1).Shrink(1)
+						ui.Row().Style(style.Width(style.Fill), style.Padding(14, 0, 0, 0), style.BorderColor(t.border), style.BorderWidth(hairline, 0, 0, 0)).Children(func() {
+							ui.Text(a.tf("setup.config_path", "path", config.ConfigFilePath(a.dataDir))).
+								Style(style.FontSize(t.text.micro), style.TextColor(t.muted), style.Grow(1), style.Shrink(1)).Selectable()
 						})
 					})
 				})
@@ -404,8 +412,8 @@ func (a *App) renderSetupView(c *ui.Context) {
 	})
 }
 
-func (a *App) renderSetupModeSelector(c *ui.Context) {
-	t := themeOf(c)
+func (a *App) renderSetupModeSelector() {
+	t := themeOf()
 	type modeOption struct {
 		mode  setupServerMode
 		label string
@@ -437,21 +445,21 @@ func (a *App) renderSetupModeSelector(c *ui.Context) {
 		}
 	}
 
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		ui.Text(c, a.t("setup.mode_heading")).FontSize(t.text.sm).FontWeight(500).TextColor(t.foreground)
+	ui.Column().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
+		ui.Text(a.t("setup.mode_heading")).Style(style.FontSize(t.text.sm), style.FontWeight(500), style.TextColor(t.foreground))
 
-		ui.Row(c.Key("setup-mode-track")).FillWidth().Padding(3).Gap(3).
-			Radius(t.radius.lg).Background(t.segTrack).AlignItems(ui.Center).Children(func() {
+		ui.Row().Key("setup-mode-track").Style(style.Width(style.Fill), style.Padding(3), style.Gap(3), style.Radius(t.radius.lg), style.Background(t.segTrack), style.Align(style.Center)).Children(func() {
 			for _, opt := range options {
 				active := a.setupMode == opt.mode
-				btn := ui.ButtonBase(c.Key(fmt.Sprintf("setup-mode-%d", opt.mode))).Label(opt.label).
-					Grow(1).Height(30).PaddingX(12).Radius(t.radius.md).
-					Justify(ui.Center).AlignItems(ui.Center).
-					Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
+				btn := ui.ButtonBase().Key(fmt.Sprintf("setup-mode-%d", opt.mode)).Label(opt.label).Style(
+					style.Grow(1), style.Height(30), style.Padding(0, 12, 0, 12), style.Radius(t.radius.md),
+					style.Justify(style.Center), style.Align(style.Center),
+					style.Cursor(style.CursorPointer), colorTransition(motionFast),
+				)
 				if active {
-					btn.Background(t.segActive).Border(hairline, t.border)
-				} else if btn.Hovered() {
-					btn.Background(t.tint(0.75))
+					btn.Style(style.Background(t.segActive), style.BorderWidth(hairline), style.BorderColor(t.border))
+				} else {
+					btn.Group().Style(style.Hover(style.Background(t.tint(0.75))))
 				}
 				btn.Children(func() {
 					fg := t.muted
@@ -459,25 +467,30 @@ func (a *App) renderSetupModeSelector(c *ui.Context) {
 					if active {
 						fg = t.foreground
 						fw = 600
-					} else if btn.Hovered() {
-						fg = t.subdued
 					}
-					ui.Text(c, opt.label).FontSize(t.text.xs).FontWeight(fw).TextColor(fg).SingleLine()
+					tx := ui.Text(opt.label).Style(style.FontSize(t.text.xs), style.FontWeight(style.Weight(fw)), style.TextColor(fg), style.SingleLine(true))
+					if !active {
+						tx.Style(style.GroupHover(style.TextColor(t.subdued)))
+					}
 				})
-				if btn.Clicked() && !active {
-					a.setupMode = opt.mode
-					a.setupModeTouched = true
-					a.draftError = ""
-				}
+				optMode := opt.mode
+				btn.OnClick(func() {
+					if !active {
+						a.setupMode = optMode
+						a.setupModeTouched = true
+						a.draftError = ""
+						a.markDirty()
+					}
+				})
 			}
 		})
 
-		ui.Text(c, activeDesc).FontSize(t.text.xs).LineHeight(lineProse).TextColor(t.muted)
+		ui.Text(activeDesc).Style(style.FontSize(t.text.xs), style.LineHeight(lineProse), style.TextColor(t.muted))
 	})
 }
 
 func (a *App) renderSetupPathBlock(
-	c *ui.Context,
+
 	keyPrefix string,
 	title string,
 	placeholder string,
@@ -486,57 +499,70 @@ func (a *App) renderSetupPathBlock(
 	dialogTitle string,
 	diag pathDiagnosis,
 ) {
-	t := themeOf(c)
+	t := themeOf()
 
-	dropWrap := ui.Column(c.Key(keyPrefix+"-drop")).FillWidth().Padding(16, 18).Gap(10).
-		Transition(colorTransition(motionFast))
-
-	if dropped := dropWrap.DroppedFiles(); len(dropped) > 0 {
-		if picked := normalizeDroppedPath(dropped[0]); picked != "" {
-			*val = picked
-			a.draftError = ""
-			a.draftNotice = ""
-			a.invalidatePathDiag()
-			diag = a.diagnosePathCached(picked)
+	dragOver := ui.NewSignal(false)
+	dropWrap := ui.Column().Key(keyPrefix+"-drop").Style(
+		style.Width(style.Fill), style.Padding(16, 18), style.Gap(10),
+		colorTransition(motionFast),
+		style.Background(func() style.Color {
+			if dragOver.Get() {
+				return t.accentSoft
+			}
+			return style.Color{}
+		}),
+	)
+	dropWrap.OnFileDragOver(func(over bool) {
+		dragOver.Set(over)
+	})
+	dropWrap.OnFileDrop(func(dropped []string) {
+		if len(dropped) > 0 {
+			if picked := normalizeDroppedPath(dropped[0]); picked != "" {
+				*val = picked
+				a.strSig(val).Set(picked)
+				a.draftError = ""
+				a.draftNotice = ""
+				a.invalidatePathDiag()
+				a.markDirty()
+			}
 		}
-	}
-	if dropWrap.FileDragOver() {
-		dropWrap.Background(t.accentSoft)
-	}
+	})
 
 	dropWrap.Children(func() {
 		// 标题行：右侧仅在路径有误或拖入时提示，校验通过统一由输入框下方就地反馈
-		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Text(c, title).FontSize(t.text.sm).FontWeight(600).TextColor(t.foreground)
+		ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Gap(8)).Children(func() {
+			ui.Text(title).Style(style.FontSize(t.text.sm), style.FontWeight(600), style.TextColor(t.foreground))
 			switch diag.status {
 			case pathInvalid:
-				drawPill(c, a.t("setup.pill_invalid"), pillNegative)
+				drawPill(a.t("setup.pill_invalid"), pillNegative)
 			case pathEmpty:
-				if dropWrap.FileDragOver() {
-					drawPill(c, a.t("setup.pill_drop"), pillAccent)
-				}
+				ui.Show(dragOver.Get, func() {
+					drawPill(a.t("setup.pill_drop"), pillAccent)
+				})
 			}
 		})
 
 		// 输入框 + 系统文件夹选择按钮
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Grow(1).Shrink(1).Children(func() {
-				if kitInput(c, keyPrefix+"-input", val, kitInputOpts{
+		ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
+			ui.Box().Style(style.Grow(1), style.Shrink(1)).Children(func() {
+				kitInput(keyPrefix+"-input", val, kitInputOpts{
 					placeholder: placeholder,
 					label:       title,
 					size:        btnSizeMd,
 					clearable:   true,
-				}).Changed() {
+					sig:         a.strSig(val),
+				}).OnChange(func() {
 					a.draftError = ""
 					a.draftNotice = ""
 					a.invalidatePathDiag()
-				}
+					a.markDirty()
+				})
 			})
-			if kitButton(c, keyPrefix+"-browse", a.t("common.browse"), btnOpts{
+			kitButton(keyPrefix+"-browse", a.t("common.browse"), btnOpts{
 				variant: btnOutline,
 				size:    btnSizeMd,
 				icon:    icoFolder,
-			}) {
+			}).OnClick(func() {
 				cur := normalizeUserPathInput(*val)
 				a.pickDirectoryAsync(dialogTitle, cur, func(picked string) {
 					*val = picked
@@ -544,7 +570,8 @@ func (a *App) renderSetupPathBlock(
 					a.draftNotice = ""
 					a.invalidatePathDiag()
 				})
-			}
+				a.markDirty()
+			})
 		})
 
 		// 上下文反馈行：未填时给玩家易懂引导；有效时确认版本；无效时明确告知原因与一键改选
@@ -554,33 +581,34 @@ func (a *App) renderSetupPathBlock(
 			if diag.pickedGameDir {
 				msg = a.tf("setup.valid_auto_root", "root", diag.rootPath, "version", diag.version)
 			}
-			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, icoCheck).Size(iconSm, iconSm).Shrink(0).TextColor(t.successText)
-				numText(c, msg).FontSize(t.text.xs).TextColor(t.successText).Grow(1).Shrink(1)
+			ui.Row().Style(style.Width(style.Fill), style.Gap(6), style.Align(style.Center)).Children(func() {
+				ui.Icon(icoCheck).Style(style.Width(iconSm), style.Height(iconSm), style.NoShrink(true), style.TextColor(t.successText))
+				numText(msg).Style(style.FontSize(t.text.xs), style.TextColor(t.successText), style.Grow(1), style.Shrink(1))
 			})
 		case pathInvalid:
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(10).Children(func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Start).Grow(1).Shrink(1).Children(func() {
-					ui.Icon(c, icoAlertCircle).Size(iconSm, iconSm).Margin(2, 0, 0, 0).Shrink(0).TextColor(t.dangerText)
-					ui.Text(c, diag.detail).FontSize(t.text.xs).LineHeight(lineProse).TextColor(t.dangerText).Grow(1).Shrink(1)
+			ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Gap(10)).Children(func() {
+				ui.Row().Style(style.Gap(6), style.Align(style.Start), style.Grow(1), style.Shrink(1)).Children(func() {
+					ui.Icon(icoAlertCircle).Style(style.Width(iconSm), style.Height(iconSm), style.Margin(2, 0, 0, 0), style.NoShrink(true), style.TextColor(t.dangerText))
+					ui.Text(diag.detail).Style(style.FontSize(t.text.xs), style.LineHeight(lineProse), style.TextColor(t.dangerText), style.Grow(1), style.Shrink(1))
 				})
 				if diag.suggestedPath != "" {
 					btnText := a.tf("setup.fix_btn", "name", diag.suggestedLabel)
-					if kitButton(c, keyPrefix+"-fix-btn", btnText, btnOpts{variant: btnSecondary, size: btnSizeXs}) {
+					kitButton(keyPrefix+"-fix-btn", btnText, btnOpts{variant: btnSecondary, size: btnSizeXs}).OnClick(func() {
 						*val = diag.suggestedPath
 						a.draftError = ""
 						a.draftNotice = ""
 						a.invalidatePathDiag()
-					}
+						a.markDirty()
+					})
 				}
 			})
 		default:
-			ui.Text(c, emptyGuide).FontSize(t.text.xs).LineHeight(lineProse).TextColor(t.muted)
+			ui.Text(emptyGuide).Style(style.FontSize(t.text.xs), style.LineHeight(lineProse), style.TextColor(t.muted))
 		}
 	})
 }
 
-func (a *App) setupSubmitSummary(t uiTokens, showCN, showGlobal bool, cnDiag, glDiag pathDiagnosis) (string, ui.Color) {
+func (a *App) setupSubmitSummary(t uiTokens, showCN, showGlobal bool, cnDiag, glDiag pathDiagnosis) (string, style.Color) {
 	switch {
 	case showCN && showGlobal:
 		if cnDiag.status == pathValid && glDiag.status == pathValid {
@@ -605,13 +633,16 @@ func (a *App) setupSubmitSummary(t uiTokens, showCN, showGlobal bool, cnDiag, gl
 }
 
 // renderLoadingView 渲染清晰、可预期的加载等待页：显示客户端版本、实时分表进度与真实三阶段状态。
-func (a *App) renderLoadingView(c *ui.Context) {
-	t := themeOf(c)
-	a.renderBareTitleBar(c, true)
+func (a *App) renderLoadingView() {
+	c := ui.Current()
+	t := themeOf()
+	a.renderBareTitleBar(true)
 
-	_, vh := c.Size()
-	tbH := max(titleBarHeight, c.TitleBar().Height) + globalControlBarHeight
-	panelMinH := max(float32(0), vh-tbH-10)
+	panelMinH := func() float32 {
+		vh := c.Size().Get().Height
+		tbH := max(titleBarHeight, c.TitleBar().Get().Height) + globalControlBarHeight
+		return max(float32(0), vh-tbH-10)
+	}
 
 	// 计算基于真实阶段的进度百分比（0~98%）
 	var pct float32
@@ -642,36 +673,34 @@ func (a *App) renderLoadingView(c *ui.Context) {
 	}
 	clientSummary := strings.Join(clientParts, " · ")
 
-	ui.Column(c).Grow(1).FillWidth().Padding(0, 8, 8, 8).Children(func() {
-		kitPanel(c, a.panelRadius(c)).Fill().Children(func() {
-			ui.Scroll(c.Key("loading-scroll")).Grow(1).FillWidth().Children(func() {
-				ui.Column(c).FillWidth().MinHeight(panelMinH).
-					Justify(ui.Center).AlignItems(ui.Center).
-					Padding(28, 32).Children(func() {
-					ui.Column(c).FillWidth().MaxWidth(480).Gap(20).Children(func() {
+	ui.Column().Style(style.Grow(1), style.Width(style.Fill), style.Padding(0, 8, 8, 8)).Children(func() {
+		kitPanel(a.panelRadius()).Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.ScrollView().Key("loading-scroll").Style(style.Grow(1), style.Width(style.Fill)).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.MinHeight(panelMinH), style.Justify(style.Center), style.Align(style.Center), style.Padding(28, 32)).Children(func() {
+					ui.Column().Style(style.Width(style.Fill), style.MaxWidth(480), style.Gap(20)).Children(func() {
 						// 1. 顶部标题与旋转指示
-						ui.Column(c).FillWidth().Gap(6).Children(func() {
-							ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-								ui.Spinner(c).FontSize(spinnerSizeLg).TextColor(t.primary).Label(a.t("loading.spinner"))
-								ui.Text(c, a.t("loading.title")).FontSize(t.text.xl).FontWeight(600).TextColor(t.foreground)
+						ui.Column().Style(style.Width(style.Fill), style.Gap(6)).Children(func() {
+							ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(10)).Children(func() {
+								ui.Spinner().Style(style.FontSize(spinnerSizeLg), style.TextColor(t.primary)).Label(a.t("loading.spinner"))
+								ui.Text(a.t("loading.title")).Style(style.FontSize(t.text.xl), style.FontWeight(600), style.TextColor(t.foreground))
 							})
 							if clientSummary != "" {
-								numText(c, clientSummary).FontSize(t.text.xs).TextColor(t.muted)
+								numText(clientSummary).Style(style.FontSize(t.text.xs), style.TextColor(t.muted))
 							}
 						})
 
 						// 2. 真实进度条与当前操作说明
-						ui.Column(c).FillWidth().Gap(8).Children(func() {
-							ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(12).Children(func() {
+						ui.Column().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
+							ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Gap(12)).Children(func() {
 								statusTxt := a.loadingStatusTxt
 								if statusTxt == "" {
 									statusTxt = a.t("loading.preparing")
 								}
-								ui.Text(c, statusTxt).FontSize(t.text.xs).FontWeight(500).TextColor(t.foreground).SingleLine().Grow(1).Shrink(1)
-								numTextf(c, "%.0f%% · %.1fs", pct, elapsedSec).FontSize(t.text.xs).TextColor(t.muted).Shrink(0)
+								ui.Text(statusTxt).Style(style.FontSize(t.text.xs), style.FontWeight(500), style.TextColor(t.foreground), style.SingleLine(true), style.Grow(1), style.Shrink(1))
+								numTextf("%.0f%% · %.1fs", pct, elapsedSec).Style(style.FontSize(t.text.xs), style.TextColor(t.muted), style.NoShrink(true))
 							})
 
-							kitProgressBar(c, pct)
+							kitProgressBar(pct)
 						})
 
 						// 3. 三阶段真实进度清单
@@ -695,14 +724,14 @@ func (a *App) renderLoadingView(c *ui.Context) {
 							indicesMeta = a.tf("loading.step_progress", "step", fmt.Sprintf("%d", min(a.loadIndexStep+1, max(1, a.loadIndexTotal))), "total", fmt.Sprintf("%d", max(1, a.loadIndexTotal)))
 						}
 
-						kitCard(c, ui.Column(c).FillWidth().Clip(), toneCard).Children(func() {
-							drawLoadingStageRow(c, a.t("loading.stage_sheets"), sheetsMeta, a.loadStage == loadStageSheets, a.loadStage > loadStageSheets)
-							kitSeparator(c, false).Margin(0, 16)
-							drawLoadingStageRow(c, a.t("loading.stage_indices"), indicesMeta, a.loadStage == loadStageIndices, a.loadStage > loadStageIndices)
+						kitCard(ui.Column().Style(style.Width(style.Fill), style.Overflow(style.Clip)), toneCard).Children(func() {
+							drawLoadingStageRow(a.t("loading.stage_sheets"), sheetsMeta, a.loadStage == loadStageSheets, a.loadStage > loadStageSheets)
+							kitSeparator(false).Style(style.Margin(0, 16))
+							drawLoadingStageRow(a.t("loading.stage_indices"), indicesMeta, a.loadStage == loadStageIndices, a.loadStage > loadStageIndices)
 						})
 
-						ui.Text(c, a.t("loading.footnote")).
-							FontSize(t.text.xs).TextColor(t.muted)
+						ui.Text(a.t("loading.footnote")).
+							Style(style.FontSize(t.text.xs), style.TextColor(t.muted))
 					})
 				})
 			})
@@ -710,19 +739,19 @@ func (a *App) renderLoadingView(c *ui.Context) {
 	})
 }
 
-func drawLoadingStageRow(c *ui.Context, title, status string, active, done bool) {
-	t := themeOf(c)
-	ui.Row(c).FillWidth().MinHeight(40).Padding(9, 16).Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(12).Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Grow(1).Shrink(1).Children(func() {
+func drawLoadingStageRow(title, status string, active, done bool) {
+	t := themeOf()
+	ui.Row().Style(style.Width(style.Fill), style.MinHeight(40), style.Padding(9, 16), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Gap(12)).Children(func() {
+		ui.Row().Style(style.Gap(10), style.Align(style.Center), style.Grow(1), style.Shrink(1)).Children(func() {
 			// 使用等宽 14×14 容器包裹状态标记，保证三行阶段文案左边缘像素对齐
-			ui.Box(c).Size(iconSm, iconSm).Center().Shrink(0).Children(func() {
+			ui.Box().Style(style.Width(iconSm), style.Height(iconSm), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
 				switch {
 				case done:
-					ui.Icon(c, icoCheck).Size(iconSm, iconSm).TextColor(t.successText)
+					ui.Icon(icoCheck).Style(style.Width(iconSm), style.Height(iconSm), style.TextColor(t.successText))
 				case active:
-					ui.Spinner(c).FontSize(spinnerSizeSm).TextColor(t.primary)
+					ui.Spinner().Style(style.FontSize(spinnerSizeSm), style.TextColor(t.primary))
 				default:
-					ui.Box(c).Size(6, 6).Radius(t.radius.full).Border(strokeWidth, t.border)
+					ui.Box().Style(style.Width(6), style.Height(6), style.Radius(t.radius.full), style.BorderWidth(strokeWidth), style.BorderColor(t.border))
 				}
 			})
 
@@ -734,7 +763,7 @@ func drawLoadingStageRow(c *ui.Context, title, status string, active, done bool)
 				fg = t.foreground
 				fw = 500
 			}
-			ui.Text(c, title).FontSize(t.text.xs).FontWeight(fw).TextColor(fg).SingleLine().Grow(1).Shrink(1)
+			ui.Text(title).Style(style.FontSize(t.text.xs), style.FontWeight(style.Weight(fw)), style.TextColor(fg), style.SingleLine(true), style.Grow(1), style.Shrink(1))
 		})
 
 		metaCol := t.muted
@@ -743,37 +772,37 @@ func drawLoadingStageRow(c *ui.Context, title, status string, active, done bool)
 		} else if active {
 			metaCol = t.infoText
 		}
-		numText(c, status).FontSize(t.text.xs).TextColor(metaCol).Shrink(0).SingleLine()
+		numText(status).Style(style.FontSize(t.text.xs), style.TextColor(metaCol), style.NoShrink(true), style.SingleLine(true))
 	})
 }
 
 // renderSettingsView 渲染居中设置页：语言与外观、客户端路径、CSV 导出与运行状态。
-func (a *App) renderSettingsView(c *ui.Context) {
-	t := themeOf(c)
-	kitPanel(c, a.panelRadius(c)).Fill().Children(func() {
-		ui.Scroll(c.Key("settings-scroll")).Grow(1).Children(func() {
-			ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(28, 32, 36, 32).Children(func() {
-				ui.Column(c).FillWidth().MaxWidth(720).Gap(22).Children(func() {
+func (a *App) renderSettingsView() {
+	t := themeOf()
+	kitPanel(a.panelRadius()).Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+		ui.ScrollView().Key("settings-scroll").Style(style.Grow(1)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Align(style.Center), style.Padding(28, 32, 36, 32)).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.MaxWidth(720), style.Gap(22)).Children(func() {
 					// 页面主标题
-					ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Baseline).Gap(12).Children(func() {
-						ui.Text(c, a.t("settings.title")).FontSize(t.text.x3l).FontWeight(600).LetterSpacing(-0.3).TextColor(t.foreground)
+					ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween), style.Align(style.Baseline), style.Gap(12)).Children(func() {
+						ui.Text(a.t("settings.title")).Style(style.FontSize(t.text.x3l), style.FontWeight(600), style.LetterSpacing(-0.3), style.TextColor(t.foreground))
 					})
 
 					// 1. 语言与外观设置
-					drawSettingsSection(c, a.t("settings.section_appearance"), "",
+					drawSettingsSection(a.t("settings.section_appearance"), "",
 						func() {
-							ui.Row(c).FillWidth().Padding(14, 16).Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(16).Children(func() {
-								ui.Text(c, a.t("lang.label")).FontSize(t.text.sm).FontWeight(500).TextColor(t.foreground).Grow(1).Shrink(1)
-								a.renderLanguageSegmentedBar(c, "settings-lang", false)
+							ui.Row().Style(style.Width(style.Fill), style.Padding(14, 16), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Gap(16)).Children(func() {
+								ui.Text(a.t("lang.label")).Style(style.FontSize(t.text.sm), style.FontWeight(500), style.TextColor(t.foreground), style.Grow(1), style.Shrink(1))
+								a.renderLanguageSegmentedBar("settings-lang", false)
 							})
 						},
 						func() {
-							ui.Row(c).FillWidth().Padding(14, 16).Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(16).Children(func() {
-								ui.Text(c, a.t("settings.theme_title")).FontSize(t.text.sm).FontWeight(500).TextColor(t.foreground).Grow(1).Shrink(1)
-								ui.Row(c).Gap(10).Shrink(0).Children(func() {
-									a.renderThemeTile(c, "system", a.t("settings.theme_system"))
-									a.renderThemeTile(c, "light", a.t("settings.theme_light"))
-									a.renderThemeTile(c, "dark", a.t("settings.theme_dark"))
+							ui.Row().Style(style.Width(style.Fill), style.Padding(14, 16), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Gap(16)).Children(func() {
+								ui.Text(a.t("settings.theme_title")).Style(style.FontSize(t.text.sm), style.FontWeight(500), style.TextColor(t.foreground), style.Grow(1), style.Shrink(1))
+								ui.Row().Style(style.Gap(10), style.NoShrink(true)).Children(func() {
+									a.renderThemeTile("system", a.t("settings.theme_system"))
+									a.renderThemeTile("light", a.t("settings.theme_light"))
+									a.renderThemeTile("dark", a.t("settings.theme_dark"))
 								})
 							})
 						},
@@ -782,59 +811,73 @@ func (a *App) renderSettingsView(c *ui.Context) {
 					// 2. 数据来源路径配置
 					pathDirty := normalizeUserPathInput(a.draftCNPath) != strings.TrimSpace(a.cfg.CNPath) ||
 						normalizeUserPathInput(a.draftGlobalPath) != strings.TrimSpace(a.cfg.GlobalPath)
-					drawSettingsSection(c, a.t("settings.section_clients"), "",
+					drawSettingsSection(a.t("settings.section_clients"), "",
 						func() {
-							ui.Column(c).FillWidth().Padding(14, 16).Children(func() {
-								a.renderSinglePathInput(c, "settings-cn", a.t("settings.cn_label"), "", a.t("settings.cn_placeholder"), &a.draftCNPath, a.t("settings.cn_dialog"))
+							ui.Column().Style(style.Width(style.Fill), style.Padding(14, 16)).Children(func() {
+								a.renderSinglePathInput("settings-cn", a.t("settings.cn_label"), "", a.t("settings.cn_placeholder"), &a.draftCNPath, a.t("settings.cn_dialog"))
 							})
 						},
 						func() {
-							ui.Column(c).FillWidth().Padding(14, 16).Children(func() {
-								a.renderSinglePathInput(c, "settings-global", a.t("settings.global_label"), "", a.t("settings.global_placeholder"), &a.draftGlobalPath, a.t("settings.global_dialog"))
+							ui.Column().Style(style.Width(style.Fill), style.Padding(14, 16)).Children(func() {
+								a.renderSinglePathInput("settings-global", a.t("settings.global_label"), "", a.t("settings.global_placeholder"), &a.draftGlobalPath, a.t("settings.global_dialog"))
 							})
 						},
 						func() {
-							ui.Column(c).FillWidth().Padding(12, 16).Gap(10).Children(func() {
+							ui.Column().Style(style.Width(style.Fill), style.Padding(12, 16), style.Gap(10)).Children(func() {
 								if a.draftError != "" {
-									kitInlineNotice(c, toneDanger, a.draftError)
+									kitInlineNotice(toneDanger, a.draftError)
 								}
 								if a.draftNotice != "" {
-									kitInlineNotice(c, toneSuccess, a.draftNotice)
+									kitInlineNotice(toneSuccess, a.draftNotice)
 								}
-								ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-									if kitButton(c, "settings-revert-btn", a.t("settings.revert"), btnOpts{variant: btnGhost, size: btnSizeSm, disabled: !pathDirty}) {
+								ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween), style.Align(style.Center)).Children(func() {
+									kitButton("settings-revert-btn", a.t("settings.revert"), btnOpts{variant: btnGhost, size: btnSizeSm, disabled: !pathDirty}).OnClick(func() {
 										a.draftCNPath = a.cfg.CNPath
 										a.draftGlobalPath = a.cfg.GlobalPath
 										a.draftError = ""
 										a.draftNotice = a.t("settings.reverted")
 										a.invalidatePathDiag()
-									}
+										a.markDirty()
+									})
 									canSave := pathDirty && (normalizeUserPathInput(a.draftCNPath) != "" || normalizeUserPathInput(a.draftGlobalPath) != "")
-									if kitButton(c, "settings-save-btn", a.t("settings.save_reload"), btnOpts{variant: btnDefault, size: btnSizeSm, disabled: !canSave}) {
+									kitButton("settings-save-btn", a.t("settings.save_reload"), btnOpts{variant: btnDefault, size: btnSizeSm, disabled: !canSave}).OnClick(func() {
 										a.SaveAndReloadPaths(a.draftCNPath, a.draftGlobalPath)
-									}
+										a.markDirty()
+									})
 								})
 							})
 						},
 					)
 
 					// 3. 数据工具
-					drawSettingsSection(c, a.t("settings.section_tools"), "",
+					drawSettingsSection(a.t("settings.section_tools"), "",
 						func() {
-							ui.Row(c).FillWidth().Padding(14, 16).Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(16).Children(func() {
-								ui.Column(c).Gap(2).Grow(1).Shrink(1).Children(func() {
-									ui.Text(c, a.t("settings.export_title")).FontSize(t.text.sm).FontWeight(500).TextColor(t.foreground)
-									ui.Text(c, a.t("settings.export_desc")).FontSize(t.text.xs).TextColor(t.muted)
+							ui.Row().Style(style.Width(style.Fill), style.Padding(14, 16), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Gap(16)).Children(func() {
+								ui.Column().Style(style.Gap(2), style.Grow(1), style.Shrink(1)).Children(func() {
+									ui.Text(a.t("settings.export_title")).Style(style.FontSize(t.text.sm), style.FontWeight(500), style.TextColor(t.foreground))
+									ui.Text(a.t("settings.export_desc")).Style(style.FontSize(t.text.xs), style.TextColor(t.muted))
 								})
-								if kitButton(c, "settings-open-export", a.t("settings.export_btn"), btnOpts{variant: btnOutline, size: btnSizeSm, icon: icoDownload}) {
+								kitButton("settings-open-export", a.t("settings.export_btn"), btnOpts{variant: btnOutline, size: btnSizeSm, icon: icoDownload}).OnClick(func() {
 									a.openExportModal()
-								}
+									a.markDirty()
+								})
+							})
+						},
+						func() {
+							ui.Row().Style(style.Width(style.Fill), style.Padding(14, 16), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Gap(16)).Children(func() {
+								ui.Column().Style(style.Gap(2), style.Grow(1), style.Shrink(1)).Children(func() {
+									ui.Text(a.t("settings.reveal_after_export_title")).Style(style.FontSize(t.text.sm), style.FontWeight(500), style.TextColor(t.foreground))
+									ui.Text(a.t("settings.reveal_after_export_desc")).Style(style.FontSize(t.text.xs), style.TextColor(t.muted))
+								})
+								kitSwitch("settings-reveal-after-export", &a.revealAfterExport, a.t("settings.reveal_after_export_title"), func() {
+									a.SetRevealAfterExport(a.revealAfterExport)
+								})
 							})
 						},
 					)
 
 					// 4. AI 服务配置
-					a.renderAISettingsSection(c)
+					a.renderAISettingsSection()
 
 					// 5. 运行状态与本地目录
 					cnState := a.t("settings.state_unconfigured")
@@ -854,15 +897,15 @@ func (a *App) renderSettingsView(c *ui.Context) {
 					if a.versionStatus != nil && a.versionStatus.SnapshotDir != "" {
 						backupDirDisp = a.versionStatus.SnapshotDir
 					}
-					drawSettingsSection(c, a.t("settings.section_status"), "",
-						func() { drawSettingKVRow(c, a.t("settings.kv_cn"), cnState) },
-						func() { drawSettingKVRow(c, a.t("settings.kv_global"), glState) },
-						func() { drawSettingKVRow(c, a.t("settings.kv_overview"), statsText) },
+					drawSettingsSection(a.t("settings.section_status"), "",
+						func() { drawSettingKVRow(a.t("settings.kv_cn"), cnState) },
+						func() { drawSettingKVRow(a.t("settings.kv_global"), glState) },
+						func() { drawSettingKVRow(a.t("settings.kv_overview"), statsText) },
 						func() {
-							a.drawSettingKVRowWithOpen(c, "settings-open-cfg", a.t("settings.kv_config_path"), cfgPath, true)
+							a.drawSettingKVRowWithOpen("settings-open-cfg", a.t("settings.kv_config_path"), cfgPath, true)
 						},
 						func() {
-							a.drawSettingKVRowWithOpen(c, "settings-open-snap", a.t("settings.kv_backup_dir"), backupDirDisp, false)
+							a.drawSettingKVRowWithOpen("settings-open-snap", a.t("settings.kv_backup_dir"), backupDirDisp, false)
 						},
 					)
 				})
@@ -872,38 +915,43 @@ func (a *App) renderSettingsView(c *ui.Context) {
 }
 
 // renderThemeTile 绘制外观缩略图选择卡片（76×48 迷你桌面预览窗）。
-func (a *App) renderThemeTile(c *ui.Context, mode, label string) {
-	t := themeOf(c)
+func (a *App) renderThemeTile(mode, label string) {
+	t := themeOf()
 	cur := a.cfg.Theme
 	if cur == "" {
 		cur = "system"
 	}
 	selected := cur == mode
 
-	btn := ui.ButtonBase(c.Key("theme-tile-" + mode)).Label(label).
-		AlignItems(ui.Center).Gap(5).Cursor(ui.CursorPointer)
+	btn := ui.ButtonBase().Key("theme-tile-"+mode).Label(label).Group().Style(
+		style.Align(style.Center), style.Gap(5), style.Cursor(style.CursorPointer),
+	)
 	btn.Children(func() {
-		ui.Column(c).AlignItems(ui.Center).Gap(5).Children(func() {
-			frame := ui.Row(c).Size(76, 48).Radius(t.radius.lg).Clip().Transition(colorTransition(motionFast))
+		ui.Column().Style(style.Align(style.Center), style.Gap(5)).Children(func() {
+			frame := ui.Row().Style(
+				style.Width(76), style.Height(48), style.Radius(t.radius.lg),
+				style.Overflow(style.Clip), colorTransition(motionFast),
+			)
 			if selected {
-				frame.Border(2, t.primary)
-			} else if btn.Hovered() {
-				frame.Border(strokeWidth, t.input)
+				frame.Style(style.BorderWidth(2), style.BorderColor(t.primary))
 			} else {
-				frame.Border(strokeWidth, t.border)
+				frame.Style(
+					style.BorderWidth(strokeWidth), style.BorderColor(t.border),
+					style.GroupHover(style.BorderColor(t.input)),
+				)
 			}
 
 			drawHalf := func(dark bool) {
 				winBg, panelBg, lineCol, _ := themePreviewColors(dark)
-				ui.Row(c).Grow(1).FillHeight().Background(winBg).Padding(5).Gap(4).Children(func() {
-					ui.Column(c).Width(14).FillHeight().Gap(3).Padding(2, 0).Children(func() {
-						ui.Box(c).FillWidth().Height(3).Radius(2).Background(lineCol)
-						ui.Box(c).FillWidth().Height(3).Radius(2).Background(lineCol.Alpha(0.6))
-						ui.Box(c).FillWidth().Height(3).Radius(2).Background(lineCol.Alpha(0.6))
+				ui.Row().Style(style.Grow(1), style.Height(style.Fill), style.Background(winBg), style.Padding(5), style.Gap(4)).Children(func() {
+					ui.Column().Style(style.Width(14), style.Height(style.Fill), style.Gap(3), style.Padding(2, 0)).Children(func() {
+						ui.Box().Style(style.Width(style.Fill), style.Height(3), style.Radius(2), style.Background(lineCol))
+						ui.Box().Style(style.Width(style.Fill), style.Height(3), style.Radius(2), style.Background(lineCol.Alpha(0.6)))
+						ui.Box().Style(style.Width(style.Fill), style.Height(3), style.Radius(2), style.Background(lineCol.Alpha(0.6)))
 					})
-					ui.Column(c).Grow(1).FillHeight().Radius(4).Background(panelBg).Padding(5).Gap(4).Children(func() {
-						ui.Box(c).FillWidth().Height(4).Radius(2).Background(lineCol)
-						ui.Box(c).Width(20).Height(3).Radius(2).Background(lineCol.Alpha(0.55))
+					ui.Column().Style(style.Grow(1), style.Height(style.Fill), style.Radius(4), style.Background(panelBg), style.Padding(5), style.Gap(4)).Children(func() {
+						ui.Box().Style(style.Width(style.Fill), style.Height(4), style.Radius(2), style.Background(lineCol))
+						ui.Box().Style(style.Width(20), style.Height(3), style.Radius(2), style.Background(lineCol.Alpha(0.55)))
 					})
 				})
 			}
@@ -917,17 +965,17 @@ func (a *App) renderThemeTile(c *ui.Context, mode, label string) {
 				default:
 					lWin, lPanel, lLine, lSub := themePreviewColors(false)
 					dWin, dPanel, dLine, dSub := themePreviewColors(true)
-					ui.Row(c).Fill().Children(func() {
-						ui.Row(c).Grow(1).FillHeight().Background(lWin).Padding(5, 0, 5, 5).Children(func() {
-							ui.Column(c).Fill().Radius(4, 0, 0, 4).Background(lPanel).Padding(5).Gap(4).Children(func() {
-								ui.Box(c).FillWidth().Height(4).Radius(2).Background(lLine)
-								ui.Box(c).Width(16).Height(3).Radius(2).Background(lSub)
+					ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+						ui.Row().Style(style.Grow(1), style.Height(style.Fill), style.Background(lWin), style.Padding(5, 0, 5, 5)).Children(func() {
+							ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(lPanel), style.Padding(5), style.Gap(4), style.Radius(4, 0, 0, 4)).Children(func() {
+								ui.Box().Style(style.Width(style.Fill), style.Height(4), style.Radius(2), style.Background(lLine))
+								ui.Box().Style(style.Width(16), style.Height(3), style.Radius(2), style.Background(lSub))
 							})
 						})
-						ui.Row(c).Grow(1).FillHeight().Background(dWin).Padding(5, 5, 5, 0).Children(func() {
-							ui.Column(c).Fill().Radius(0, 4, 4, 0).Background(dPanel).Padding(5).Gap(4).Children(func() {
-								ui.Box(c).FillWidth().Height(4).Radius(2).Background(dLine)
-								ui.Box(c).Width(16).Height(3).Radius(2).Background(dSub)
+						ui.Row().Style(style.Grow(1), style.Height(style.Fill), style.Background(dWin), style.Padding(5, 5, 5, 0)).Children(func() {
+							ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(dPanel), style.Padding(5), style.Gap(4), style.Radius(0, 4, 4, 0)).Children(func() {
+								ui.Box().Style(style.Width(style.Fill), style.Height(4), style.Radius(2), style.Background(dLine))
+								ui.Box().Style(style.Width(16), style.Height(3), style.Radius(2), style.Background(dSub))
 							})
 						})
 					})
@@ -940,37 +988,38 @@ func (a *App) renderThemeTile(c *ui.Context, mode, label string) {
 				fg = t.foreground
 				fw = 500
 			}
-			ui.Text(c, label).FontSize(t.text.xs).FontWeight(fw).TextColor(fg).SingleLine()
+			ui.Text(label).Style(style.FontSize(t.text.xs), style.FontWeight(style.Weight(fw)), style.TextColor(fg), style.SingleLine(true))
 		})
 	})
-	if btn.Clicked() {
+	btn.OnClick(func() {
 		a.SetThemeMode(mode)
-	}
-}
-
-func drawSettingKVRow(c *ui.Context, label, value string) {
-	t := themeOf(c)
-	ui.Row(c).FillWidth().MinHeight(42).Padding(10, 16).Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(16).Children(func() {
-		ui.Text(c, label).FontSize(t.text.sm).TextColor(t.subdued).Shrink(0).SingleLine()
-		ui.Text(c, value).FontSize(t.text.xs).TextColor(t.muted).FontFeatures("tnum").Selectable().TextAlign(ui.End).SingleLine().Grow(1).Shrink(1)
 	})
 }
 
-func (a *App) drawSettingKVRowWithOpen(c *ui.Context, btnKey, label, value string, isFile bool) {
-	t := themeOf(c)
-	ui.Row(c).FillWidth().MinHeight(42).Padding(8, 16).Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(12).Children(func() {
-		ui.Text(c, label).FontSize(t.text.sm).TextColor(t.subdued).Shrink(0).SingleLine()
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0).Justify(ui.End).Children(func() {
-			ui.Text(c, value).FontSize(t.text.xs).TextColor(t.muted).FontFeatures("tnum").Selectable().TextAlign(ui.End).SingleLine().Grow(1).Shrink(1)
-			if kitButton(c, btnKey, a.t("settings.open_dir"), btnOpts{variant: btnOutline, size: btnSizeXs, icon: icoFolder}) {
+func drawSettingKVRow(label, value string) {
+	t := themeOf()
+	ui.Row().Style(style.Width(style.Fill), style.MinHeight(42), style.Padding(10, 16), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Gap(16)).Children(func() {
+		ui.Text(label).Style(style.FontSize(t.text.sm), style.TextColor(t.subdued), style.NoShrink(true), style.SingleLine(true))
+		ui.Text(value).Style(style.FontSize(t.text.xs), style.TextColor(t.muted), style.FontFeatures("tnum"), style.TextAlign(style.End), style.SingleLine(true), style.Grow(1), style.Shrink(1)).Selectable()
+	})
+}
+
+func (a *App) drawSettingKVRowWithOpen(btnKey, label, value string, isFile bool) {
+	t := themeOf()
+	ui.Row().Style(style.Width(style.Fill), style.MinHeight(42), style.Padding(8, 16), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Gap(12)).Children(func() {
+		ui.Text(label).Style(style.FontSize(t.text.sm), style.TextColor(t.subdued), style.NoShrink(true), style.SingleLine(true))
+		ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Justify(style.End)).Children(func() {
+			ui.Text(value).Style(style.FontSize(t.text.xs), style.TextColor(t.muted), style.FontFeatures("tnum"), style.TextAlign(style.End), style.SingleLine(true), style.Grow(1), style.Shrink(1)).Selectable()
+			kitButton(btnKey, a.t("settings.open_dir"), btnOpts{variant: btnOutline, size: btnSizeXs, icon: icoFolder}).OnClick(func() {
 				a.openLocalDirectoryInExplorer(value, isFile)
-			}
+				a.markDirty()
+			})
 		})
 	})
 }
 
 func (a *App) renderSinglePathInput(
-	c *ui.Context,
+
 	keyPrefix string,
 	title string,
 	hint string,
@@ -978,51 +1027,64 @@ func (a *App) renderSinglePathInput(
 	val *string,
 	dialogTitle string,
 ) {
-	t := themeOf(c)
+	t := themeOf()
 	diag := a.diagnosePathCached(*val)
-	wrap := ui.Column(c.Key(keyPrefix + "-wrap")).FillWidth().Gap(8)
-	if dropped := wrap.DroppedFiles(); len(dropped) > 0 {
-		if picked := normalizeDroppedPath(dropped[0]); picked != "" {
-			*val = picked
-			a.draftError = ""
-			a.draftNotice = ""
-			a.invalidatePathDiag()
-			diag = a.diagnosePathCached(picked)
+	dragOver := ui.NewSignal(false)
+	wrap := ui.Column().Key(keyPrefix+"-wrap").Style(
+		style.Width(style.Fill), style.Gap(8), style.Radius(t.radius.md),
+		style.Background(func() style.Color {
+			if dragOver.Get() {
+				return t.accentSoft
+			}
+			return style.Color{}
+		}),
+	)
+	wrap.OnFileDragOver(func(over bool) {
+		dragOver.Set(over)
+	})
+	wrap.OnFileDrop(func(dropped []string) {
+		if len(dropped) > 0 {
+			if picked := normalizeDroppedPath(dropped[0]); picked != "" {
+				*val = picked
+				a.strSig(val).Set(picked)
+				a.draftError = ""
+				a.draftNotice = ""
+				a.invalidatePathDiag()
+				a.markDirty()
+			}
 		}
-	}
-	if wrap.FileDragOver() {
-		wrap.Background(t.accentSoft).Radius(t.radius.md)
-	}
+	})
 
 	wrap.Children(func() {
-		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Column(c).Gap(1).Grow(1).Shrink(1).Children(func() {
-				ui.Text(c, title).FontSize(t.text.sm).FontWeight(500).TextColor(t.foreground)
+		ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Gap(8)).Children(func() {
+			ui.Column().Style(style.Gap(1), style.Grow(1), style.Shrink(1)).Children(func() {
+				ui.Text(title).Style(style.FontSize(t.text.sm), style.FontWeight(500), style.TextColor(t.foreground))
 				if hint != "" {
-					ui.Text(c, hint).FontSize(t.text.xs).TextColor(t.muted)
+					ui.Text(hint).Style(style.FontSize(t.text.xs), style.TextColor(t.muted))
 				}
 			})
 			switch diag.status {
 			case pathValid:
-				drawPill(c, a.tf("setup.pill_valid", "version", diag.version), pillPositive)
+				drawPill(a.tf("setup.pill_valid", "version", diag.version), pillPositive)
 			case pathInvalid:
-				drawPill(c, a.t("setup.pill_invalid"), pillNegative)
+				drawPill(a.t("setup.pill_invalid"), pillNegative)
 			default:
-				drawPill(c, a.t("setup.pill_empty"), pillOutline)
+				drawPill(a.t("setup.pill_empty"), pillOutline)
 			}
 		})
 
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Grow(1).Shrink(1).Children(func() {
-				if kitInput(c, keyPrefix+"-input", val, kitInputOpts{
-					placeholder: placeholder, label: title, size: btnSizeMd, clearable: true,
-				}).Changed() {
+		ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
+			ui.Box().Style(style.Grow(1), style.Shrink(1)).Children(func() {
+				kitInput(keyPrefix+"-input", val, kitInputOpts{
+					placeholder: placeholder, label: title, size: btnSizeMd, clearable: true, sig: a.strSig(val),
+				}).OnChange(func() {
 					a.draftError = ""
 					a.draftNotice = ""
 					a.invalidatePathDiag()
-				}
+					a.markDirty()
+				})
 			})
-			if kitButton(c, keyPrefix+"-browse", a.t("common.browse"), btnOpts{variant: btnOutline, size: btnSizeMd, icon: icoFolder}) {
+			kitButton(keyPrefix+"-browse", a.t("common.browse"), btnOpts{variant: btnOutline, size: btnSizeMd, icon: icoFolder}).OnClick(func() {
 				cur := normalizeUserPathInput(*val)
 				a.pickDirectoryAsync(dialogTitle, cur, func(picked string) {
 					*val = picked
@@ -1030,19 +1092,21 @@ func (a *App) renderSinglePathInput(
 					a.draftNotice = ""
 					a.invalidatePathDiag()
 				})
-			}
+				a.markDirty()
+			})
 		})
 
 		if diag.status == pathInvalid {
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(10).Children(func() {
-				ui.Text(c, diag.detail).FontSize(t.text.xs).TextColor(t.dangerText).Grow(1).Shrink(1)
+			ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Gap(10)).Children(func() {
+				ui.Text(diag.detail).Style(style.FontSize(t.text.xs), style.TextColor(t.dangerText), style.Grow(1), style.Shrink(1))
 				if diag.suggestedPath != "" {
-					if kitButton(c, keyPrefix+"-fix", a.tf("setup.fix_btn", "name", diag.suggestedLabel), btnOpts{variant: btnSecondary, size: btnSizeXs}) {
+					kitButton(keyPrefix+"-fix", a.tf("setup.fix_btn", "name", diag.suggestedLabel), btnOpts{variant: btnSecondary, size: btnSizeXs}).OnClick(func() {
 						*val = diag.suggestedPath
 						a.draftError = ""
 						a.draftNotice = ""
 						a.invalidatePathDiag()
-					}
+						a.markDirty()
+					})
 				}
 			})
 		}

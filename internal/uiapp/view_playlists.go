@@ -9,6 +9,7 @@ import (
 
 	"github.com/InfSein/xiv-explorer/internal/config"
 	"github.com/InfSein/xiv-explorer/internal/gamedata"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -57,7 +58,7 @@ func (a *App) selectPlaylist(id string) {
 	}
 	if a.selectedPlaylistID != id {
 		a.selectedPlaylistID = id
-		a.playlistTrackScroll.Y = 0
+		resetScroll(a.playlistTrackScroll)
 		a.playlistConfirmAction = ""
 		a.playlistConfirmID = ""
 		a.playlistNotice = ""
@@ -107,7 +108,7 @@ func (a *App) createPlaylist(rawName string) *config.MusicPlaylist {
 	id := pl.ID
 	a.selectedPlaylistID = id
 	a.records.LastVisited.PlaylistID = id
-	a.playlistTrackScroll.Y = 0
+	resetScroll(a.playlistTrackScroll)
 	a.playlistConfirmAction = ""
 	a.playlistConfirmID = ""
 	a.playlistRenameID = ""
@@ -659,11 +660,11 @@ func (a *App) finishPlaylistTrackLoad(
 // 音乐详情页顶栏「加入播放列表」按钮与浮层（复用于音乐/最近/收藏页）
 // ---------------------------------------------------------------------------
 
-func (a *App) renderMusicAddToPlaylistButton(c *ui.Context, keyPrefix string, m *gamedata.MusicEntry) {
+func (a *App) renderMusicAddToPlaylistButton(keyPrefix string, m *gamedata.MusicEntry) {
 	if m == nil {
 		return
 	}
-	t := themeOf(c)
+	t := themeOf()
 	recKind := config.MusicRecordKind(m.Kind)
 	inCount := a.records.PlaylistsContainingTrack(recKind, m.ID)
 	disabled := m.IsPlaceholder || !m.FileExists
@@ -676,15 +677,12 @@ func (a *App) renderMusicAddToPlaylistButton(c *ui.Context, keyPrefix string, m 
 		lbl = a.tf("music.in_playlists", "count", strconv.Itoa(inCount))
 	}
 
-	btn := ui.ButtonBase(c.Key(keyPrefix + "-add-playlist-btn")).Label(lbl).
-		Height(28).PaddingX(10).Radius(t.radius.md).Gap(5).
-		Justify(ui.Center).AlignItems(ui.Center).
-		FontSize(t.text.xs).FontWeight(500).
-		Disabled(disabled).DimDisabled(false).
-		Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
+	btn := ui.ButtonBase().Key(keyPrefix+"-add-playlist-btn").Label(lbl).Group().Style(
+		s.Height(28), s.Padding(0, 10, 0, 10), s.Radius(t.radius.md), s.Gap(5),
+		s.Justify(s.Center), s.Align(s.Center), s.FontSize(t.text.xs), s.FontWeight(500),
+		s.Cursor(s.CursorPointer), colorTransition(motionFast),
+	).Disabled(disabled).DimDisabled(false)
 
-	hover := btn.Hovered() && !disabled
-	pressed := hover && btn.Pressed()
 	fg := t.foreground
 	icoCol := t.muted
 
@@ -692,177 +690,192 @@ func (a *App) renderMusicAddToPlaylistButton(c *ui.Context, keyPrefix string, m 
 		bg := t.accentSoft
 		fg = t.infoText
 		icoCol = t.primary
-		if pressed {
-			bg = bg.Mix(t.primary, 0.14)
-		} else if hover {
-			bg = bg.Mix(t.primary, 0.08)
-		}
-		btn.Background(bg).Border(hairline, t.accentBorder)
+		btn.Style(
+			s.Background(bg),
+			s.BorderWidth(hairline), s.BorderColor(t.accentBorder),
+			s.Hover(s.Background(bg.Mix(t.primary, 0.08))),
+			s.Pressed(s.Background(bg.Mix(t.primary, 0.14))),
+		)
 	} else {
 		bg := t.background
 		if disabled {
 			fg = t.idle
 			icoCol = t.idle
-		} else if pressed {
-			bg = t.hover.Mix(t.foreground, 0.05)
-			icoCol = t.primary
-		} else if hover || popOpen {
+		} else if popOpen {
 			bg = t.hover
 			icoCol = t.primary
 		}
-		btn.Background(bg).Border(strokeWidth, t.input)
+		btn.Style(s.Background(bg), s.BorderWidth(strokeWidth), s.BorderColor(t.input))
+		if !disabled {
+			btn.Style(
+				s.Hover(s.Background(t.hover)),
+				s.Pressed(s.Background(t.hover.Mix(t.foreground, 0.05))),
+			)
+		}
 	}
 
 	if disabled {
-		kitTooltip(c, btn, a.t("music.add_playlist_disabled"))
+		kitTooltip(btn, a.t("music.add_playlist_disabled"))
 	}
 	btn.Children(func() {
-		ui.Icon(c, icoPlaylistAdd).Size(iconSm, iconSm).Shrink(0).TextColor(icoCol)
-		ui.Text(c, lbl).FontSize(t.text.xs).FontWeight(500).TextColor(fg).SingleLine()
+		ic := ui.Icon(icoPlaylistAdd).Style(s.Width(iconSm), s.Height(iconSm), s.NoShrink(true), s.TextColor(icoCol))
+		if !(inCount > 0) && !disabled && !popOpen {
+			ic.Style(s.GroupHover(s.TextColor(t.primary)))
+		}
+		ui.Text(lbl).Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(fg), s.SingleLine(true))
 	})
 
-	if btn.Clicked() && !disabled {
-		if popOpen {
-			a.musicAddPlaylistPopOpen = false
-			a.musicAddPlaylistPopKey = ""
-		} else {
-			a.musicAddPlaylistPopOpen = true
-			a.musicAddPlaylistPopKey = popKey
-			a.musicAddPlaylistDraft = ""
+	btn.OnClick(func() {
+		if !disabled {
+			if popOpen {
+				a.musicAddPlaylistPopOpen = false
+				a.musicAddPlaylistPopKey = ""
+			} else {
+				a.musicAddPlaylistPopOpen = true
+				a.musicAddPlaylistPopKey = popKey
+				a.musicAddPlaylistDraft = ""
+			}
+			a.markDirty()
 		}
-		popOpen = a.musicAddPlaylistPopOpen && a.musicAddPlaylistPopKey == popKey
-	}
+	})
 
 	if disabled {
 		return
 	}
 
-	ui.PopoverBase(c.Key(keyPrefix+"-add-playlist-popover"), btn, &popOpen, func(panel ui.Element) {
-		applyOverlaySurface(c, panel.AttachTo(btn, ui.AnchorBottomEnd, ui.AnchorTopEnd).
-			Margin(4, 0, 0, 0).Width(268).Padding(10).Radius(t.radius.xl), shadowOverlay)
+	popSig := ui.NewSignal(popOpen)
+	ui.Watch(popSig.Get, func(v, _ bool) {
+		if !v && a.musicAddPlaylistPopOpen && a.musicAddPlaylistPopKey == popKey {
+			a.musicAddPlaylistPopOpen = false
+			a.musicAddPlaylistPopKey = ""
+		}
+	})
+	ui.PopoverBase(btn, popSig, func(panel ui.Element) {
+		applyOverlaySurface(panel.Style(s.Width(268), s.Padding(10), s.Radius(t.radius.xl)), shadowOverlay)
 
-		ui.Column(c).FillWidth().Gap(8).Children(func() {
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Padding(0, 2).Children(func() {
-				ui.Text(c, a.t("music.playlist_popover_title")).FontSize(t.text.xs).FontWeight(600).TextColor(t.foreground).SingleLine()
-				numText(c, a.tf("music.playlist_popover_limit",
+		ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Padding(0, 2)).Children(func() {
+				ui.Text(a.t("music.playlist_popover_title")).Style(s.FontSize(t.text.xs), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true))
+				numText(a.tf("music.playlist_popover_limit",
 					"count", strconv.Itoa(len(a.records.Playlists)),
 					"max", strconv.Itoa(config.MaxMusicPlaylists),
-				)).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+				)).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true))
 			})
 
 			if len(a.records.Playlists) == 0 {
-				ui.Box(c).FillWidth().Padding(8, 6).Radius(t.radius.md).Background(t.card).Children(func() {
-					ui.Text(c, a.t("music.playlist_popover_empty")).FontSize(t.text.xs).TextColor(t.muted).LineHeight(lineProse)
+				ui.Box().Style(s.Width(s.Fill), s.Padding(8, 6), s.Radius(t.radius.md), s.Background(t.card)).Children(func() {
+					ui.Text(a.t("music.playlist_popover_empty")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.LineHeight(lineProse))
 				})
 			} else {
-				ui.Column(c).FillWidth().Gap(2).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 					for _, pl := range a.records.Playlists {
 						inPl := a.records.HasTrackInPlaylist(pl.ID, recKind, m.ID)
-						row := ui.ButtonBase(c.Key(keyPrefix+"-pl-opt-"+pl.ID)).Label(pl.Name).
-							FillWidth().Height(30).Padding(0, 8).Radius(t.radius.md).
-							Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).
-							Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
+						row := ui.ButtonBase().Key(keyPrefix+"-pl-opt-"+pl.ID).Label(pl.Name).Style(
+							s.Width(s.Fill), s.Height(30), s.Padding(0, 8), s.Radius(t.radius.md),
+							s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(8),
+							s.Cursor(s.CursorPointer), colorTransition(motionFast),
+						)
 						if inPl {
-							row.Background(t.accentSoft)
-						} else if row.Hovered() {
-							row.Background(t.tint(1.25))
+							row.Style(s.Background(t.accentSoft))
+						} else {
+							row.Style(s.Hover(s.Background(t.tint(1.25))))
 						}
 						row.Children(func() {
-							ui.Row(c).Gap(7).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-								box := ui.Box(c).Size(15, 15).Radius(t.radius.sm).Shrink(0).Center()
+							ui.Row().Style(s.Gap(7), s.Align(s.Center), s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
+								box := ui.Box().Style(s.Width(15), s.Height(15), s.Radius(t.radius.sm), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center))
 								if inPl {
-									box.Background(t.primary)
+									box.Style(s.Background(t.primary))
 									box.Children(func() {
-										ui.Icon(c, icoCheck).Size(10, 10).TextColor(t.primaryText)
+										ui.Icon(icoCheck).Style(s.Width(10), s.Height(10), s.TextColor(t.primaryText))
 									})
 								} else {
-									box.Border(strokeWidth, t.input).Background(t.background)
+									box.Style(s.BorderWidth(strokeWidth), s.BorderColor(t.input), s.Background(t.background))
 								}
 								fw := 400
 								if inPl {
 									fw = 500
 								}
-								ui.Text(c, pl.Name).FontSize(t.text.xs).FontWeight(fw).TextColor(t.foreground).SingleLine().Grow(1).Shrink(1)
+								ui.Text(pl.Name).Style(s.FontSize(t.text.xs), s.FontWeight(s.Weight(fw)), s.TextColor(t.foreground), s.SingleLine(true), s.Grow(1), s.Shrink(1))
 							})
 							cntLbl := a.t("playlists.track_count_empty")
 							if len(pl.Tracks) > 0 {
 								cntLbl = a.tf("playlists.track_count", "count", formatInt(len(pl.Tracks)))
 							}
-							numText(c, cntLbl).FontSize(t.text.micro).TextColor(t.muted).SingleLine().Shrink(0)
+							numText(cntLbl).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true), s.NoShrink(true))
 						})
-						if row.Clicked() {
-							a.toggleTrackInPlaylist(pl.ID, recKind, m.ID)
-						}
+						plID := pl.ID
+						row.OnClick(func() {
+							a.toggleTrackInPlaylist(plID, recKind, m.ID)
+							a.markDirty()
+						})
 					}
 				})
 			}
 
-			kitSeparator(c, false)
+			kitSeparator(false)
 
 			if len(a.records.Playlists) < config.MaxMusicPlaylists {
-				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Grow(1).Shrink(1).Children(func() {
-						inp := kitInput(c, keyPrefix+"-pl-quick-name", &a.musicAddPlaylistDraft, kitInputOpts{
+				ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+					ui.Box().Style(s.Grow(1), s.Shrink(1)).Children(func() {
+						inp := kitInput(keyPrefix+"-pl-quick-name", &a.musicAddPlaylistDraft, kitInputOpts{
 							placeholder: a.t("music.playlist_quick_placeholder"),
 							label:       a.t("music.playlist_quick_placeholder"),
 							size:        btnSizeXs,
 							clearable:   true,
+							sig:         a.strSig(&a.musicAddPlaylistDraft),
 						})
-						if inp.Submitted() {
+						inp.OnSubmit(func() {
 							if pl := a.createPlaylist(a.musicAddPlaylistDraft); pl != nil {
 								a.toggleTrackInPlaylist(pl.ID, recKind, m.ID)
 								a.musicAddPlaylistDraft = ""
+								a.markDirty()
 							}
-						}
+						})
 					})
-					if kitButton(c, keyPrefix+"-pl-quick-add", a.t("music.playlist_quick_create"), btnOpts{
+					kitButton(keyPrefix+"-pl-quick-add", a.t("music.playlist_quick_create"), btnOpts{
 						variant: btnDefault,
 						size:    btnSizeXs,
-					}) {
+					}).OnClick(func() {
 						if pl := a.createPlaylist(a.musicAddPlaylistDraft); pl != nil {
 							a.toggleTrackInPlaylist(pl.ID, recKind, m.ID)
 							a.musicAddPlaylistDraft = ""
 						}
-					}
+						a.markDirty()
+					})
 				})
 			} else {
-				ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(6).Children(func() {
-					ui.Text(c, a.tf("music.playlist_limit_reached", "max", strconv.Itoa(config.MaxMusicPlaylists))).
-						FontSize(t.text.micro).TextColor(t.muted).SingleLine().Grow(1).Shrink(1)
-					if kitButton(c, keyPrefix+"-pl-manage", a.t("music.playlist_manage_link"), btnOpts{
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(6)).Children(func() {
+					ui.Text(a.tf("music.playlist_limit_reached", "max", strconv.Itoa(config.MaxMusicPlaylists))).
+						Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true), s.Grow(1), s.Shrink(1))
+					kitButton(keyPrefix+"-pl-manage", a.t("music.playlist_manage_link"), btnOpts{
 						variant: btnGhost,
 						size:    btnSizeXs,
-					}) {
-						popOpen = false
+					}).OnClick(func() {
 						a.musicAddPlaylistPopOpen = false
 						a.musicAddPlaylistPopKey = ""
 						a.navigateTab(tabPlaylists)
-					}
+						a.markDirty()
+					})
 				})
 			}
 		})
-	})
-
-	if !popOpen && a.musicAddPlaylistPopOpen && a.musicAddPlaylistPopKey == popKey {
-		a.musicAddPlaylistPopOpen = false
-		a.musicAddPlaylistPopKey = ""
-	}
+	}, ui.Placement{Side: ui.SideBottom, Align: s.End, Offset: 4})
 }
 
 // ---------------------------------------------------------------------------
 // 「工具 / 列表播放」双栏工作台视图
 // ---------------------------------------------------------------------------
 
-func (a *App) renderPlaylistsView(c *ui.Context) {
+func (a *App) renderPlaylistsView() {
 	a.ensurePlaylistSelection()
-	kitResizer(c, "playlists-split", &a.playlistListW, playlistListMinWidth, playlistListMaxWidth, 8, a.t("shell.resize_playlist_list"),
-		func() { a.renderPlaylistListPane(c) },
-		func() { a.renderPlaylistDetailPane(c) },
+	kitResizer("playlists-split", &a.playlistListW, playlistListMinWidth, playlistListMaxWidth, 8, a.t("shell.resize_playlist_list"),
+		func() { a.renderPlaylistListPane() },
+		func() { a.renderPlaylistDetailPane() },
 	)
 }
 
-func (a *App) renderPlaylistListPane(c *ui.Context) {
-	t := themeOf(c)
+func (a *App) renderPlaylistListPane() {
+	t := themeOf()
 	count := len(a.records.Playlists)
 	atLimit := count >= config.MaxMusicPlaylists
 
@@ -871,111 +884,110 @@ func (a *App) renderPlaylistListPane(c *ui.Context) {
 		snap = a.musicPlayer.Snapshot()
 	}
 
-	kitPanel(c, a.panelRadius(c)).Fill().Children(func() {
+	kitPanel(a.panelRadius()).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		// 顶部标题与新建按钮
-		ui.Column(c).FillWidth().Padding(10, 12, 10, 12).Gap(8).
-			BorderWidth(0, 0, hairline, 0).BorderColor(t.border).Children(func() {
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(6).Children(func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Baseline).Grow(1).Shrink(1).Children(func() {
-					ui.Text(c, a.t("playlists.title")).FontSize(t.text.base).FontWeight(600).TextColor(t.foreground).SingleLine()
-					numText(c, a.tf("playlists.count_limit",
+		ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12, 10, 12), s.Gap(8), s.BorderColor(t.border), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(6)).Children(func() {
+				ui.Row().Style(s.Gap(6), s.Align(s.Baseline), s.Grow(1), s.Shrink(1)).Children(func() {
+					ui.Text(a.t("playlists.title")).Style(s.FontSize(t.text.base), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true))
+					numText(a.tf("playlists.count_limit",
 						"count", strconv.Itoa(count),
 						"max", strconv.Itoa(config.MaxMusicPlaylists),
-					)).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
+					)).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
 				})
 
-				if kitButton(c, "pl-new-btn", a.t("playlists.new_btn"), btnOpts{
+				kitButton("pl-new-btn", a.t("playlists.new_btn"), btnOpts{
 					variant:  btnDefault,
 					size:     btnSizeSm,
 					icon:     icoPlus,
 					disabled: atLimit,
-				}) {
+				}).OnClick(func() {
 					a.playlistCreateOpen = !a.playlistCreateOpen
 					if a.playlistCreateOpen {
 						a.playlistCreateDraft = ""
 					}
-				}
+					a.markDirty()
+				})
 			})
 
 			if a.playlistCreateOpen && !atLimit {
-				kitBlock(c, ui.Column(c).FillWidth().Padding(8, 10).Gap(8), toneCard).Children(func() {
-					inp := kitInput(c, "pl-create-input", &a.playlistCreateDraft, kitInputOpts{
+				kitBlock(ui.Column().Style(s.Width(s.Fill), s.Padding(8, 10), s.Gap(8)), toneCard).Children(func() {
+					inp := kitInput("pl-create-input", &a.playlistCreateDraft, kitInputOpts{
 						placeholder: a.t("playlists.new_placeholder"),
 						label:       a.t("playlists.new_title"),
 						size:        btnSizeSm,
 						clearable:   true,
+						sig:         a.strSig(&a.playlistCreateDraft),
 					})
-					if inp.Submitted() {
+					inp.OnSubmit(func() {
 						if a.createPlaylist(a.playlistCreateDraft) != nil {
 							a.playlistCreateOpen = false
 							a.playlistCreateDraft = ""
+							a.markDirty()
 						}
-					}
-					ui.Row(c).FillWidth().Justify(ui.End).Gap(6).Children(func() {
-						if kitButton(c, "pl-create-cancel", a.t("common.cancel"), btnOpts{variant: btnGhost, size: btnSizeXs}) {
+					})
+					ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(6)).Children(func() {
+						kitButton("pl-create-cancel", a.t("common.cancel"), btnOpts{variant: btnGhost, size: btnSizeXs}).OnClick(func() {
 							a.playlistCreateOpen = false
 							a.playlistCreateDraft = ""
-						}
-						if kitButton(c, "pl-create-submit", a.t("playlists.create_confirm"), btnOpts{variant: btnDefault, size: btnSizeXs}) {
+							a.markDirty()
+						})
+						kitButton("pl-create-submit", a.t("playlists.create_confirm"), btnOpts{variant: btnDefault, size: btnSizeXs}).OnClick(func() {
 							if a.createPlaylist(a.playlistCreateDraft) != nil {
 								a.playlistCreateOpen = false
 								a.playlistCreateDraft = ""
 							}
-						}
+							a.markDirty()
+						})
 					})
 				})
 			}
 		})
 
 		if count == 0 {
-			kitEmpty(c, icoPlaylist, a.t("playlists.empty_list_title"), a.t("playlists.empty_list_desc"), func() {
-				if kitButton(c, "pl-empty-create", a.t("playlists.new_title"), btnOpts{variant: btnDefault, size: btnSizeSm, icon: icoPlus}) {
+			kitEmpty(icoPlaylist, a.t("playlists.empty_list_title"), a.t("playlists.empty_list_desc"), func() {
+				kitButton("pl-empty-create", a.t("playlists.new_title"), btnOpts{variant: btnDefault, size: btnSizeSm, icon: icoPlus}).OnClick(func() {
 					a.playlistCreateOpen = true
 					a.playlistCreateDraft = ""
-				}
+					a.markDirty()
+				})
 			})
 			return
 		}
 
 		// 播放列表条目（支持点击选中、上下排序、重命名、删除）
-		ui.Scroll(c.Key("pl-list-scroll")).TrackScroll(&a.playlistListScroll).Grow(1).Shrink(1).Children(func() {
-			ui.Column(c).FillWidth().Padding(6, 8).Gap(4).Children(func() {
+		ui.ScrollView().Key("pl-list-scroll").TrackScroll(a.playlistListScroll).Style(s.Grow(1), s.Shrink(1)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(6, 8), s.Gap(4)).Children(func() {
 				playlists := append([]config.MusicPlaylist(nil), a.records.Playlists...)
 				for i, pl := range playlists {
-					a.renderPlaylistSidebarRow(c, pl, i, len(playlists), snap)
+					a.renderPlaylistSidebarRow(pl, i, len(playlists), snap)
 				}
 			})
 		})
 
 		if atLimit {
-			ui.Row(c).FillWidth().Padding(8, 12).BorderWidth(hairline, 0, 0, 0).BorderColor(t.border).Children(func() {
-				ui.Text(c, a.tf("playlists.limit_tip", "max", strconv.Itoa(config.MaxMusicPlaylists))).
-					FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+			ui.Row().Style(s.Width(s.Fill), s.Padding(8, 12), s.BorderColor(t.border), s.BorderWidth(hairline, 0, 0, 0)).Children(func() {
+				ui.Text(a.tf("playlists.limit_tip", "max", strconv.Itoa(config.MaxMusicPlaylists))).
+					Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true))
 			})
 		}
 	})
 }
 
-func (a *App) renderPlaylistSidebarRow(c *ui.Context, pl config.MusicPlaylist, idx, total int, snap musicPlayerSnapshot) {
-	t := themeOf(c)
+func (a *App) renderPlaylistSidebarRow(pl config.MusicPlaylist, idx, total int, snap musicPlayerSnapshot) {
+	t := themeOf()
 	isSel := pl.ID == a.selectedPlaylistID
 	isPlayingPl := a.playlistPlayID == pl.ID && (snap.Playing || a.playlistLoadingKey != "")
 
-	rowWrap := ui.Row(c.Key("pl-row-wrap-"+pl.ID)).FillWidth().Padding(6, 8).Gap(6).Radius(t.radius.lg).
-		AlignItems(ui.Center).Transition(colorTransition(motionFast))
-	switch {
-	case isSel && rowWrap.Hovered():
-		rowWrap.Background(t.tint(2.25))
-	case isSel:
-		rowWrap.Background(t.tint(1.75))
-	case rowWrap.Hovered():
-		rowWrap.Background(t.tint(1))
-	}
+	rowWrap := ui.Row().Key("pl-row-wrap-"+pl.ID).Style(
+		s.Width(s.Fill), s.Padding(6, 8), s.Gap(6), s.Radius(t.radius.lg), s.Align(s.Center),
+		colorTransition(motionFast), kitListRowStyle(isSel),
+	)
 
 	rowWrap.Children(func() {
 		// 左侧主点击区（图标 + 列表名 + 曲目数）
-		selBtn := ui.ButtonBase(c.Key("pl-row-" + pl.ID)).Label(pl.Name).
-			Grow(1).Shrink(1).MinWidth(0).Gap(9).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+		selBtn := ui.ButtonBase().Key("pl-row-"+pl.ID).Label(pl.Name).
+			Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(9), s.Align(s.Center), s.Cursor(s.CursorPointer))
 		selBtn.Children(func() {
 			icoCol := t.muted
 			bg := t.card
@@ -983,67 +995,71 @@ func (a *App) renderPlaylistSidebarRow(c *ui.Context, pl config.MusicPlaylist, i
 				icoCol = t.primary
 				bg = t.accentSoft
 			}
-			ui.Box(c).Size(32, 32).Radius(t.radius.md).Background(bg).Border(hairline, t.border).Center().Shrink(0).Children(func() {
+			ui.Box().Style(s.Width(32), s.Height(32), s.Radius(t.radius.md), s.Background(bg), s.BorderWidth(hairline), s.BorderColor(t.border), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
 				if isPlayingPl {
-					renderAudioPlaybackIndicatorKeyed(c, "pl-row-ind-"+pl.ID, true)
+					renderAudioPlaybackIndicatorKeyed("pl-row-ind-"+pl.ID, true)
 				} else {
-					ui.Icon(c, icoPlaylist).Size(15, 15).TextColor(icoCol)
+					ui.Icon(icoPlaylist).Style(s.Width(15), s.Height(15), s.TextColor(icoCol))
 				}
 			})
 
-			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() {
+			ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Gap(5), s.Align(s.Center)).Children(func() {
 					fw := 500
 					if isSel {
 						fw = 600
 					}
-					ui.Text(c, pl.Name).FontSize(t.text.sm).FontWeight(fw).TextColor(t.foreground).SingleLine().Grow(1).Shrink(1)
+					ui.Text(pl.Name).Style(s.FontSize(t.text.sm), s.FontWeight(s.Weight(fw)), s.TextColor(t.foreground), s.SingleLine(true), s.Grow(1), s.Shrink(1))
 					if isPlayingPl {
-						drawPill(c, a.t("playlists.now_playing_tag"), pillAccent)
+						drawPill(a.t("playlists.now_playing_tag"), pillAccent)
 					}
 				})
 				cntText := a.t("playlists.track_count_empty")
 				if len(pl.Tracks) > 0 {
 					cntText = a.tf("playlists.track_count", "count", formatInt(len(pl.Tracks)))
 				}
-				numText(c, cntText).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
+				numText(cntText).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
 			})
 		})
-		if selBtn.Clicked() {
+		selBtn.OnClick(func() {
 			a.selectPlaylist(pl.ID)
-		}
+			a.markContentDirty()
+		})
 
 		// 右侧排序与快捷操作按钮（上移 / 下移）
-		ui.Row(c).Gap(2).AlignItems(ui.Center).Shrink(0).Children(func() {
-			if kitIconButton(c, "pl-up-"+pl.ID, icoArrowUp, a.tf("playlists.move_up_a11y", "name", pl.Name), btnOpts{
+		ui.Row().Style(s.Gap(2), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+			kitIconButton("pl-up-"+pl.ID, icoArrowUp, a.tf("playlists.move_up_a11y", "name", pl.Name), btnOpts{
 				variant:  btnGhost,
 				size:     btnSizeXs,
 				disabled: idx <= 0,
-			}) {
+			}).OnClick(func() {
 				a.movePlaylist(pl.ID, -1)
-			}
-			if kitIconButton(c, "pl-down-"+pl.ID, icoArrowDown, a.tf("playlists.move_down_a11y", "name", pl.Name), btnOpts{
+				a.markDirty()
+			})
+			kitIconButton("pl-down-"+pl.ID, icoArrowDown, a.tf("playlists.move_down_a11y", "name", pl.Name), btnOpts{
 				variant:  btnGhost,
 				size:     btnSizeXs,
 				disabled: idx >= total-1,
-			}) {
+			}).OnClick(func() {
 				a.movePlaylist(pl.ID, 1)
-			}
+				a.markDirty()
+			})
 		})
 	})
 }
 
-func (a *App) renderPlaylistDetailPane(c *ui.Context) {
-	t := themeOf(c)
-	kitPanel(c, a.panelRadius(c)).Grow(1).Shrink(1).FillHeight().Children(func() {
+func (a *App) renderPlaylistDetailPane() {
+	t := themeOf()
+	kitPanel(a.panelRadius()).Style(s.Grow(1), s.Shrink(1), s.Height(s.Fill)).Children(func() {
 		pl := a.selectedPlaylist()
 		if pl == nil {
-			kitEmpty(c, icoPlaylist, a.t("playlists.empty_select_title"), a.t("playlists.empty_select_desc"), func() {
+			kitEmpty(icoPlaylist, a.t("playlists.empty_select_title"), a.t("playlists.empty_select_desc"), func() {
 				if len(a.records.Playlists) < config.MaxMusicPlaylists {
-					if kitButton(c, "pl-detail-empty-new", a.t("playlists.new_title"), btnOpts{variant: btnDefault, size: btnSizeSm, icon: icoPlus}) {
+					kitButton("pl-detail-empty-new", a.t("playlists.new_title"), btnOpts{variant: btnDefault, size: btnSizeSm, icon: icoPlus}).OnClick(func() {
 						a.playlistCreateOpen = true
 						a.playlistCreateDraft = ""
-					}
+						a.markDirty()
+					})
 				}
 			})
 			return
@@ -1056,32 +1072,31 @@ func (a *App) renderPlaylistDetailPane(c *ui.Context) {
 		}
 
 		// 1. 顶部管理操作栏（名称 + 曲目数 + 播放全部 / 重命名 / 清空 / 删除）
-		ui.Row(c).FillWidth().Padding(10, 16).Gap(10).
-			BorderWidth(0, 0, hairline, 0).BorderColor(t.border).
-			Justify(ui.SpaceBetween).AlignItems(ui.Center).Wrap().Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Baseline).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-				ui.Text(c, plSnapshot.Name).FontSize(t.text.base).FontWeight(600).TextColor(t.foreground).SingleLine().Shrink(1)
+		ui.Row().Style(s.Width(s.Fill), s.Padding(10, 16), s.Gap(10), s.BorderColor(t.border), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Wrap(true), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Baseline), s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
+				ui.Text(plSnapshot.Name).Style(s.FontSize(t.text.base), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true), s.Shrink(1))
 				cntLbl := a.t("playlists.track_count_empty")
 				if len(plSnapshot.Tracks) > 0 {
 					cntLbl = a.tf("playlists.track_count", "count", formatInt(len(plSnapshot.Tracks)))
 				}
-				numText(c, cntLbl).FontSize(t.text.xs).TextColor(t.muted).SingleLine().Shrink(0)
+				numText(cntLbl).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true), s.NoShrink(true))
 			})
 
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-				if kitButton(c, "pl-play-all-btn", a.t("playlists.play_all"), btnOpts{
+			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+				kitButton("pl-play-all-btn", a.t("playlists.play_all"), btnOpts{
 					variant:  btnDefault,
 					size:     btnSizeSm,
 					icon:     icoPlay,
 					disabled: len(plSnapshot.Tracks) == 0,
-				}) {
+				}).OnClick(func() {
 					a.playPlaylistAll(plSnapshot.ID)
-				}
-				if kitButton(c, "pl-rename-btn", a.t("playlists.rename_btn"), btnOpts{
+					a.markDirty()
+				})
+				kitButton("pl-rename-btn", a.t("playlists.rename_btn"), btnOpts{
 					variant: btnOutline,
 					size:    btnSizeSm,
 					icon:    icoEdit,
-				}) {
+				}).OnClick(func() {
 					if a.playlistRenameID == plSnapshot.ID {
 						a.playlistRenameID = ""
 						a.playlistRenameDraft = ""
@@ -1091,54 +1106,60 @@ func (a *App) renderPlaylistDetailPane(c *ui.Context) {
 						a.playlistConfirmAction = ""
 						a.playlistConfirmID = ""
 					}
-				}
-				if kitButton(c, "pl-clear-btn", a.t("playlists.clear_btn"), btnOpts{
+					a.markDirty()
+				})
+				kitButton("pl-clear-btn", a.t("playlists.clear_btn"), btnOpts{
 					variant:  btnOutline,
 					size:     btnSizeSm,
 					disabled: len(plSnapshot.Tracks) == 0,
-				}) {
+				}).OnClick(func() {
 					a.playlistRenameID = ""
 					a.playlistConfirmAction = "clear"
 					a.playlistConfirmID = plSnapshot.ID
-				}
-				if kitButton(c, "pl-delete-btn", a.t("playlists.delete_btn"), btnOpts{
+					a.markDirty()
+				})
+				kitButton("pl-delete-btn", a.t("playlists.delete_btn"), btnOpts{
 					variant: btnDanger,
 					size:    btnSizeSm,
 					icon:    icoTrash,
-				}) {
+				}).OnClick(func() {
 					a.playlistRenameID = ""
 					a.playlistConfirmAction = "delete"
 					a.playlistConfirmID = plSnapshot.ID
-				}
+					a.markDirty()
+				})
 			})
 		})
 
 		// 2. 内联重命名条 / 清空确认条 / 删除确认条
 		if a.playlistRenameID == plSnapshot.ID {
-			ui.Row(c).FillWidth().Padding(10, 16).Gap(8).Background(t.card).
-				BorderWidth(0, 0, hairline, 0).BorderColor(t.border).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Grow(1).Shrink(1).MaxWidth(360).Children(func() {
-					inp := kitInput(c, "pl-rename-input", &a.playlistRenameDraft, kitInputOpts{
+			ui.Row().Style(s.Width(s.Fill), s.Padding(10, 16), s.Gap(8), s.Background(t.card), s.BorderColor(t.border), s.Align(s.Center), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
+				ui.Box().Style(s.Grow(1), s.Shrink(1), s.MaxWidth(360)).Children(func() {
+					inp := kitInput("pl-rename-input", &a.playlistRenameDraft, kitInputOpts{
 						placeholder: a.t("playlists.new_placeholder"),
 						label:       a.t("playlists.rename_btn"),
 						size:        btnSizeSm,
 						clearable:   true,
+						sig:         a.strSig(&a.playlistRenameDraft),
 					})
-					if inp.Submitted() {
+					inp.OnSubmit(func() {
 						a.renamePlaylist(plSnapshot.ID, a.playlistRenameDraft)
-					}
+						a.markDirty()
+					})
 				})
-				if kitButton(c, "pl-rename-save", a.t("playlists.save_btn"), btnOpts{
+				kitButton("pl-rename-save", a.t("playlists.save_btn"), btnOpts{
 					variant:  btnDefault,
 					size:     btnSizeSm,
 					disabled: strings.TrimSpace(a.playlistRenameDraft) == "",
-				}) {
+				}).OnClick(func() {
 					a.renamePlaylist(plSnapshot.ID, a.playlistRenameDraft)
-				}
-				if kitButton(c, "pl-rename-cancel", a.t("common.cancel"), btnOpts{variant: btnGhost, size: btnSizeSm}) {
+					a.markDirty()
+				})
+				kitButton("pl-rename-cancel", a.t("common.cancel"), btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
 					a.playlistRenameID = ""
 					a.playlistRenameDraft = ""
-				}
+					a.markDirty()
+				})
 			})
 		} else if a.playlistConfirmID == plSnapshot.ID && a.playlistConfirmAction != "" {
 			tone := toneWarning
@@ -1149,91 +1170,93 @@ func (a *App) renderPlaylistDetailPane(c *ui.Context) {
 				msg = a.tf("playlists.confirm_delete", "name", plSnapshot.Name)
 				confirmBtn = a.t("playlists.confirm_delete_btn")
 			}
-			ui.Box(c).FillWidth().Padding(10, 16).BorderWidth(0, 0, hairline, 0).BorderColor(t.border).Children(func() {
-				kitBlock(c, ui.Row(c).FillWidth().Padding(10, 12).Gap(10).Justify(ui.SpaceBetween).AlignItems(ui.Center), tone).Children(func() {
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Grow(1).Shrink(1).Children(func() {
-						ui.Icon(c, icoAlertCircle).Size(iconSm, iconSm).Shrink(0)
-						ui.Text(c, msg).FontSize(t.text.xs).Grow(1).Shrink(1)
+			ui.Box().Style(s.Width(s.Fill), s.Padding(10, 16), s.BorderColor(t.border), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
+				kitBlock(ui.Row().Style(s.Width(s.Fill), s.Padding(10, 12), s.Gap(10), s.Justify(s.SpaceBetween), s.Align(s.Center)), tone).Children(func() {
+					ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Grow(1), s.Shrink(1)).Children(func() {
+						ui.Icon(icoAlertCircle).Style(s.Width(iconSm), s.Height(iconSm), s.NoShrink(true))
+						ui.Text(msg).Style(s.FontSize(t.text.xs), s.Grow(1), s.Shrink(1))
 					})
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-						if kitButton(c, "pl-confirm-cancel", a.t("common.cancel"), btnOpts{variant: btnGhost, size: btnSizeXs}) {
+					ui.Row().Style(s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+						kitButton("pl-confirm-cancel", a.t("common.cancel"), btnOpts{variant: btnGhost, size: btnSizeXs}).OnClick(func() {
 							a.playlistConfirmAction = ""
 							a.playlistConfirmID = ""
-						}
-						if kitButton(c, "pl-confirm-ok", confirmBtn, btnOpts{variant: btnDanger, size: btnSizeXs}) {
+							a.markDirty()
+						})
+						kitButton("pl-confirm-ok", confirmBtn, btnOpts{variant: btnDanger, size: btnSizeXs}).OnClick(func() {
 							if a.playlistConfirmAction == "delete" {
 								a.deletePlaylist(plSnapshot.ID)
 							} else {
 								a.clearPlaylist(plSnapshot.ID)
 							}
-						}
+							a.markDirty()
+						})
 					})
 				})
 			})
 		}
 
 		// 3. 列表播放控制坞（当前曲目、模式切换、上/下一首、播放/暂停/停止、进度与音量）
-		a.renderPlaylistControlDock(c, plSnapshot, snap)
+		a.renderPlaylistControlDock(plSnapshot, snap)
 
 		// 4. 曲目列表区域
 		if len(plSnapshot.Tracks) == 0 {
-			kitEmpty(c, icoMusic, a.t("playlists.empty_tracks_title"), a.t("playlists.empty_tracks_desc"), func() {
-				if kitButton(c, "pl-go-music", a.t("playlists.browse_music"), btnOpts{variant: btnOutline, size: btnSizeSm, icon: icoMusic}) {
+			kitEmpty(icoMusic, a.t("playlists.empty_tracks_title"), a.t("playlists.empty_tracks_desc"), func() {
+				kitButton("pl-go-music", a.t("playlists.browse_music"), btnOpts{variant: btnOutline, size: btnSizeSm, icon: icoMusic}).OnClick(func() {
 					a.navigateTab(tabMusic)
-				}
+					a.markDirty()
+				})
 			})
 			return
 		}
 
-		ui.Scroll(c.Key("pl-tracks-scroll")).TrackScroll(&a.playlistTrackScroll).Grow(1).Shrink(1).FillWidth().Children(func() {
-			ui.Column(c).FillWidth().Padding(8, 12, 16, 12).Gap(3).Children(func() {
+		ui.ScrollView().Key("pl-tracks-scroll").TrackScroll(a.playlistTrackScroll).Style(s.Grow(1), s.Shrink(1), s.Width(s.Fill)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(8, 12, 16, 12), s.Gap(3)).Children(func() {
 				for idx, ref := range plSnapshot.Tracks {
-					a.renderPlaylistTrackRow(c, plSnapshot, idx, ref, snap)
+					a.renderPlaylistTrackRow(plSnapshot, idx, ref, snap)
 				}
 			})
 		})
 	})
 }
 
-func (a *App) renderPlaylistControlDock(c *ui.Context, pl config.MusicPlaylist, snap musicPlayerSnapshot) {
-	t := themeOf(c)
+func (a *App) renderPlaylistControlDock(pl config.MusicPlaylist, snap musicPlayerSnapshot) {
+	t := themeOf()
 	isActivePl := a.playlistPlayID == pl.ID && (snap.Active() || a.playlistLoadingKey != "")
 	hasTracks := len(pl.Tracks) > 0
 
-	ui.Column(c).FillWidth().Padding(12, 16).Gap(10).Background(t.card).
-		BorderWidth(0, 0, hairline, 0).BorderColor(t.border).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Padding(12, 16), s.Gap(10), s.Background(t.card), s.BorderColor(t.border), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
 		// 第一行：当前播放曲目状态 + 播放模式切换（列表循环 / 随机播放 / 单曲循环）
-		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Wrap().Gap(8).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(180).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Wrap(true), s.Gap(8)).Children(func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Grow(1), s.Shrink(1), s.MinWidth(180)).Children(func() {
 				switch {
 				case isActivePl && a.playlistLoadingKey != "":
-					ui.Spinner(c).FontSize(spinnerSizeMd).TextColor(t.primary)
-					ui.Text(c, a.tf("playlists.dock_loading", "title", a.playlistLoadingTitle)).
-						FontSize(t.text.xs).FontWeight(500).TextColor(t.foreground).SingleLine().Grow(1).Shrink(1)
+					ui.Spinner().Style(s.FontSize(spinnerSizeMd), s.TextColor(t.primary))
+					ui.Text(a.tf("playlists.dock_loading", "title", a.playlistLoadingTitle)).
+						Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(t.foreground), s.SingleLine(true), s.Grow(1), s.Shrink(1))
 				case isActivePl:
 					_, _, title, ok := a.resolvePlayingMusicTrack(snap.TrackKey)
 					if !ok {
 						title = snap.TrackKey
 					}
-					renderAudioPlaybackIndicatorKeyed(c, "pl-dock-ind-"+pl.ID, snap.Playing)
-					ui.Text(c, title).FontSize(t.text.sm).FontWeight(600).TextColor(t.foreground).SingleLine().Grow(1).Shrink(1)
+					renderAudioPlaybackIndicatorKeyed("pl-dock-ind-"+pl.ID, snap.Playing)
+					ui.Text(title).Style(s.FontSize(t.text.sm), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true), s.Grow(1), s.Shrink(1))
 					if a.playlistPlayIdx >= 0 && len(pl.Tracks) > 0 {
-						numText(c, a.tf("shell.player_playlist_progress",
+						numText(a.tf("shell.player_playlist_progress",
 							"cur", strconv.Itoa(a.playlistPlayIdx+1),
 							"total", strconv.Itoa(len(pl.Tracks)),
-						)).FontSize(t.text.xs).TextColor(t.muted).SingleLine().Shrink(0)
+						)).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true), s.NoShrink(true))
 					}
 				case a.playlistPlayID != "" && a.playlistPlayID != pl.ID && snap.Active():
 					otherName := ""
 					if other := a.activePlayingPlaylist(); other != nil {
 						otherName = other.Name
 					}
-					ui.Icon(c, icoMusic).Size(iconSm, iconSm).Shrink(0).TextColor(t.muted)
-					ui.Text(c, a.tf("playlists.dock_other_playing", "name", otherName)).
-						FontSize(t.text.xs).TextColor(t.muted).SingleLine().Grow(1).Shrink(1)
+					ui.Icon(icoMusic).Style(s.Width(iconSm), s.Height(iconSm), s.NoShrink(true), s.TextColor(t.muted))
+					ui.Text(a.tf("playlists.dock_other_playing", "name", otherName)).
+						Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true), s.Grow(1), s.Shrink(1))
 				default:
-					renderAudioPlaybackIndicatorKeyed(c, "pl-dock-ind-idle-"+pl.ID, false)
-					ui.Text(c, "").FontSize(t.text.sm).FontWeight(600).TextColor(t.foreground).SingleLine().Grow(1).Shrink(1)
+					renderAudioPlaybackIndicatorKeyed("pl-dock-ind-idle-"+pl.ID, false)
+					ui.Text("").Style(s.FontSize(t.text.sm), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true), s.Grow(1), s.Shrink(1))
 				}
 			})
 
@@ -1247,41 +1270,52 @@ func (a *App) renderPlaylistControlDock(c *ui.Context, pl config.MusicPlaylist, 
 				{config.PlaylistModeShuffle, a.t("playlists.mode_shuffle"), icoShuffle},
 				{config.PlaylistModeSingle, a.t("playlists.mode_single"), icoRepeatOne},
 			}
-			ui.Row(c.Key("pl-play-mode")).Padding(2).Gap(2).Radius(t.radius.lg).Background(t.segTrack).AlignItems(ui.Center).Shrink(0).Children(func() {
+			ui.Row().Key("pl-play-mode").Style(s.Padding(2), s.Gap(2), s.Radius(t.radius.lg), s.Background(t.segTrack), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 				for _, mo := range modeOpts {
 					active := a.playlistMode == mo.mode
-					btn := ui.ButtonBase(c.Key("pl-play-mode-"+string(mo.mode))).Label(mo.label).
-						Size(26, 24).Radius(t.radius.md).
-						Center().Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
+					btn := ui.ButtonBase().Key("pl-play-mode-"+string(mo.mode)).Label(mo.label).Group().Style(
+						s.Width(26), s.Height(24), s.Radius(t.radius.md),
+						s.Align(s.Center), s.Justify(s.Center),
+						s.Cursor(s.CursorPointer), colorTransition(motionFast),
+					)
 					fg := t.muted
 					if active {
-						btn.Background(t.segActive).Border(hairline, t.border)
+						btn.Style(s.Background(t.segActive), s.BorderWidth(hairline), s.BorderColor(t.border))
 						fg = t.foreground
-					} else if btn.Hovered() {
-						btn.Background(t.tint(0.75))
-						fg = t.subdued
+					} else {
+						btn.Style(s.Hover(s.Background(t.tint(0.75))))
 					}
-					kitTooltip(c, btn, mo.label)
+					kitTooltip(btn, mo.label)
 					btn.Children(func() {
-						ui.Icon(c, mo.ico).Size(iconSm, iconSm).TextColor(fg)
+						ic := ui.Icon(mo.ico).Style(s.Width(iconSm), s.Height(iconSm), s.TextColor(fg))
+						if !active {
+							ic.Style(s.GroupHover(s.TextColor(t.subdued)))
+						}
 					})
-					if btn.Clicked() && !active {
-						a.setPlaylistMode(mo.mode)
-					}
+					moMode := mo.mode
+					btn.OnClick(func() {
+						if !active {
+							a.setPlaylistMode(moMode)
+							a.markDirty()
+						}
+					})
 				}
 			})
 		})
 
 		// 第二行：传输按钮 + 进度滑块 + 音量滑块
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-			ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-				if renderMiniTransportButton(c, "pl-prev-btn", icoSkipBack, a.t("shell.player_prev"), false) && hasTracks {
-					if a.playlistPlayID != pl.ID {
-						a.playlistPlayID = pl.ID
-						a.playlistPlayIdx = 0
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
+			ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+				renderMiniTransportButton("pl-prev-btn", icoSkipBack, a.t("shell.player_prev"), false).OnClick(func() {
+					if hasTracks {
+						if a.playlistPlayID != pl.ID {
+							a.playlistPlayID = pl.ID
+							a.playlistPlayIdx = 0
+						}
+						a.playPlaylistPrev()
+						a.markDirty()
 					}
-					a.playPlaylistPrev()
-				}
+				})
 
 				toggleIco := icoPlay
 				toggleTip := a.t("music.btn_play")
@@ -1291,25 +1325,34 @@ func (a *App) renderPlaylistControlDock(c *ui.Context, pl config.MusicPlaylist, 
 				} else if isActivePl && snap.Paused {
 					toggleTip = a.t("shell.player_resume")
 				}
-				if renderMiniTransportButton(c, "pl-toggle-btn", toggleIco, toggleTip, isActivePl && snap.Playing) && hasTracks {
-					if isActivePl && a.musicPlayer != nil && snap.HasTrack {
-						a.musicPlayer.TogglePlayPause(a.win)
-					} else {
-						a.playPlaylistAll(pl.ID)
+				renderMiniTransportButton("pl-toggle-btn", toggleIco, toggleTip, isActivePl && snap.Playing).OnClick(func() {
+					if hasTracks {
+						if isActivePl && a.musicPlayer != nil && snap.HasTrack {
+							a.musicPlayer.TogglePlayPause(a.win)
+						} else {
+							a.playPlaylistAll(pl.ID)
+						}
+						a.markDirty()
 					}
-				}
+				})
 
-				if renderMiniTransportButton(c, "pl-next-btn", icoSkipForward, a.t("shell.player_next"), false) && hasTracks {
-					if a.playlistPlayID != pl.ID {
-						a.playlistPlayID = pl.ID
-						a.playlistPlayIdx = -1
+				renderMiniTransportButton("pl-next-btn", icoSkipForward, a.t("shell.player_next"), false).OnClick(func() {
+					if hasTracks {
+						if a.playlistPlayID != pl.ID {
+							a.playlistPlayID = pl.ID
+							a.playlistPlayIdx = -1
+						}
+						a.playPlaylistNext()
+						a.markDirty()
 					}
-					a.playPlaylistNext()
-				}
+				})
 
-				if renderMiniTransportButton(c, "pl-stop-btn", icoStop, a.t("shell.player_stop"), false) && isActivePl {
-					a.stopMusicPlayback()
-				}
+				renderMiniTransportButton("pl-stop-btn", icoStop, a.t("shell.player_stop"), false).OnClick(func() {
+					if isActivePl {
+						a.stopMusicPlayback()
+						a.markDirty()
+					}
+				})
 			})
 
 			// 进度条
@@ -1327,19 +1370,26 @@ func (a *App) renderPlaylistControlDock(c *ui.Context, pl config.MusicPlaylist, 
 			} else {
 				a.playlistSeekPos = 0
 			}
-			curLabel := formatAudioSec(a.playlistSeekPos)
 			durLabel := "--:--"
 			if hasDur {
 				durLabel = formatAudioSec(maxSec)
 			}
 
-			numText(c, curLabel).FontSize(t.text.xs).TextColor(t.subdued).Width(38).Shrink(0)
+			seekSig := ui.NewSignal(a.playlistSeekPos)
+			dragging := false
 
-			seekSlider := ui.SliderBase(c.Key("pl-seek-slider"), &a.playlistSeekPos, 0, maxSec).
-				Label(a.t("shell.player_seek_label")).Grow(1).Shrink(1).Height(22).Padding(0, 6).Disabled(!hasDur)
+			ui.Text(func() string {
+				return formatAudioSec(seekSig.Get())
+			}).Style(s.FontFeatures("tnum"), s.FontSize(t.text.xs), s.TextColor(t.subdued), s.Width(38), s.NoShrink(true))
+
+			seekSlider := ui.SliderBase(seekSig, 0, maxSec).Key("pl-seek-slider").
+				Label(a.t("shell.player_seek_label")).Style(s.Grow(1), s.Shrink(1), s.Height(22), s.Padding(0, 6)).Disabled(!hasDur)
 			if hasDur {
-				seekSlider.Cursor(ui.CursorPointer)
+				seekSlider.Style(s.Cursor(s.CursorPointer))
 			}
+			seekSlider.OnPress(func(down bool) {
+				dragging = down
+			})
 			seekSlider.Draw(func(p *ui.Painter, r ui.Rect) {
 				trackW := r.W - 12
 				if trackW < 1 {
@@ -1347,7 +1397,7 @@ func (a *App) renderPlaylistControlDock(c *ui.Context, pl config.MusicPlaylist, 
 				}
 				ratio := float32(0)
 				if hasDur && maxSec > 0 {
-					ratio = min(max(float32(a.playlistSeekPos/maxSec), 0), 1)
+					ratio = min(max(float32(seekSig.Peek()/maxSec), 0), 1)
 				}
 				trackY := r.Y + (r.H-4)/2
 				p.Fill(ui.Rect{X: r.X + 6, Y: trackY, W: trackW, H: 4}, t.border, 2)
@@ -1359,11 +1409,32 @@ func (a *App) renderPlaylistControlDock(c *ui.Context, pl config.MusicPlaylist, 
 					p.Fill(ui.Rect{X: thumbX, Y: r.Y + (r.H-10)/2, W: 10, H: 10}, t.primary, 5)
 				}
 			})
-			if seekSlider.Changed() && hasDur && a.musicPlayer != nil {
-				a.musicPlayer.Seek(time.Duration(a.playlistSeekPos * float64(time.Second)))
-			}
+			ui.Effect(func() {
+				seekSig.Get()
+				seekSlider.Repaint()
+			})
+			ui.Watch(a.rx.tickRev.Get, func(_, _ uint64) {
+				if dragging || !isActivePl || !hasDur || a.musicPlayer == nil {
+					return
+				}
+				live := a.musicPlayer.Snapshot()
+				if !live.HasTrack || live.Duration <= 0 {
+					return
+				}
+				pos := min(max(live.Position.Seconds(), 0), maxSec)
+				a.playlistSeekPos = pos
+				if seekSig.Peek() != pos {
+					seekSig.Set(pos)
+				}
+			})
+			seekSlider.OnChange(func() {
+				a.playlistSeekPos = seekSig.Peek()
+				if hasDur && a.musicPlayer != nil {
+					a.musicPlayer.Seek(time.Duration(a.playlistSeekPos * float64(time.Second)))
+				}
+			})
 
-			numText(c, durLabel).FontSize(t.text.xs).TextColor(t.muted).Width(38).TextAlign(ui.End).Shrink(0)
+			numText(durLabel).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.Width(38), s.TextAlign(s.End), s.NoShrink(true))
 
 			// 静音 + 音量滑块
 			volIco := icoVolume
@@ -1372,19 +1443,21 @@ func (a *App) renderPlaylistControlDock(c *ui.Context, pl config.MusicPlaylist, 
 				volIco = icoVolumeMute
 				volTip = a.t("music.unmute")
 			}
-			if kitIconButton(c, "pl-mute-btn", volIco, volTip, btnOpts{variant: btnGhost, size: btnSizeXs}) {
+			kitIconButton("pl-mute-btn", volIco, volTip, btnOpts{variant: btnGhost, size: btnSizeXs}).OnClick(func() {
 				if a.musicPlayer != nil {
 					a.musicPlayer.ToggleMute()
 				}
-			}
-			volSlider := ui.SliderBase(c.Key("pl-vol-slider"), &a.musicVolume, 0, 100).
-				Width(76).Height(22).Padding(0, 6).Cursor(ui.CursorPointer)
+				a.markDirty()
+			})
+			volSig := ui.NewSignal(a.musicVolume)
+			volSlider := ui.SliderBase(volSig, 0, 100).Key("pl-vol-slider").
+				Style(s.Width(76), s.Height(22), s.Padding(0, 6), s.Cursor(s.CursorPointer))
 			volSlider.Draw(func(p *ui.Painter, r ui.Rect) {
 				trackW := r.W - 12
 				if trackW < 1 {
 					return
 				}
-				effPct := a.musicVolume
+				effPct := volSig.Peek()
 				if snap.Muted {
 					effPct = 0
 				}
@@ -1397,9 +1470,14 @@ func (a *App) renderPlaylistControlDock(c *ui.Context, pl config.MusicPlaylist, 
 				thumbX := r.X + 6 + trackW*ratio - 5
 				p.Fill(ui.Rect{X: thumbX, Y: r.Y + (r.H-10)/2, W: 10, H: 10}, t.primary, 5)
 			})
-			if volSlider.Changed() {
+			ui.Effect(func() {
+				volSig.Get()
+				volSlider.Repaint()
+			})
+			volSlider.OnChange(func() {
+				a.musicVolume = volSig.Peek()
 				a.setMusicVolume(a.musicVolume)
-			}
+			})
 		})
 
 		if a.playlistNotice != "" {
@@ -1407,13 +1485,13 @@ func (a *App) renderPlaylistControlDock(c *ui.Context, pl config.MusicPlaylist, 
 			if a.playlistNoticeIsErr {
 				tone = toneWarning
 			}
-			kitAlert(c, tone, a.playlistNotice)
+			kitAlert(tone, a.playlistNotice)
 		}
 	})
 }
 
-func (a *App) renderPlaylistTrackRow(c *ui.Context, pl config.MusicPlaylist, idx int, ref config.RecordRef, snap musicPlayerSnapshot) {
-	t := themeOf(c)
+func (a *App) renderPlaylistTrackRow(pl config.MusicPlaylist, idx int, ref config.RecordRef, snap musicPlayerSnapshot) {
+	t := themeOf()
 	entry := a.resolvePlaylistTrackEntry(ref)
 	trackKey := musicRefKey(ref)
 	isCurrent := a.playlistPlayID == pl.ID && a.playlistPlayIdx == idx && (snap.TrackKey == trackKey && snap.Active() || a.playlistLoadingKey == trackKey)
@@ -1434,39 +1512,38 @@ func (a *App) renderPlaylistTrackRow(c *ui.Context, pl config.MusicPlaylist, idx
 	}
 
 	rowKey := fmt.Sprintf("pl-tr-%s-%d-%s", pl.ID, idx, trackKey)
-	row := ui.Row(c.Key(rowKey)).FillWidth().Padding(6, 10).Gap(8).Radius(t.radius.lg).
-		AlignItems(ui.Center).Transition(colorTransition(motionFast))
-	switch {
-	case isCurrent && row.Hovered():
-		row.Background(t.accentSoft.Mix(t.primary, 0.08))
-	case isCurrent:
-		row.Background(t.accentSoft)
-	case row.Hovered():
-		row.Background(t.tint(1))
+	row := ui.Row().Key(rowKey).Style(
+		s.Width(s.Fill), s.Padding(6, 10), s.Gap(8), s.Radius(t.radius.lg), s.Align(s.Center),
+		colorTransition(motionFast),
+	)
+	if isCurrent {
+		row.Style(s.Background(t.accentSoft), s.Hover(s.Background(t.accentSoft.Mix(t.primary, 0.08))))
+	} else {
+		row.Style(s.Hover(s.Background(t.tint(1))))
 	}
 
 	row.Children(func() {
 		// 左侧点击播放区域
-		playArea := ui.ButtonBase(c.Key(rowKey + "-play")).Label(a.tf("playlists.play_track_a11y", "name", title)).
-			Grow(1).Shrink(1).MinWidth(0).Gap(10).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+		playArea := ui.ButtonBase().Key(rowKey+"-play").Label(a.tf("playlists.play_track_a11y", "name", title)).
+			Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(10), s.Align(s.Center), s.Cursor(s.CursorPointer))
 		playArea.Children(func() {
 			// 序号或动态声波指示
-			ui.Box(c).Width(24).Center().Shrink(0).Children(func() {
+			ui.Box().Style(s.Width(24), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
 				switch {
 				case isLoading:
-					ui.Spinner(c).FontSize(spinnerSizeSm).TextColor(t.primary)
+					ui.Spinner().Style(s.FontSize(spinnerSizeSm), s.TextColor(t.primary))
 				case isPlaying:
-					renderAudioPlaybackIndicatorKeyed(c, rowKey+"-ind", true)
+					renderAudioPlaybackIndicatorKeyed(rowKey+"-ind", true)
 				case isCurrent:
-					ui.Icon(c, icoPause).Size(12, 12).TextColor(t.primary)
+					ui.Icon(icoPause).Style(s.Width(12), s.Height(12), s.TextColor(t.primary))
 				default:
-					numText(c, strconv.Itoa(idx+1)).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
+					numText(strconv.Itoa(idx+1)).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
 				}
 			})
 
 			// 图标
 			if entry != nil && entry.ItemIconID > 0 {
-				a.drawGameIcon(c, entry.ItemIconID, false, 30, t.radius.md)
+				a.drawGameIcon(entry.ItemIconID, false, 30, t.radius.md)
 			} else {
 				icoCol := t.muted
 				bg := t.card
@@ -1474,65 +1551,69 @@ func (a *App) renderPlaylistTrackRow(c *ui.Context, pl config.MusicPlaylist, idx
 					icoCol = t.primary
 					bg = t.background
 				}
-				ui.Box(c).Size(30, 30).Radius(t.radius.md).Background(bg).Border(hairline, t.border).Center().Shrink(0).Children(func() {
-					ui.Icon(c, icoMusic).Size(14, 14).TextColor(icoCol)
+				ui.Box().Style(s.Width(30), s.Height(30), s.Radius(t.radius.md), s.Background(bg), s.BorderWidth(hairline), s.BorderColor(t.border), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+					ui.Icon(icoMusic).Style(s.Width(14), s.Height(14), s.TextColor(icoCol))
 				})
 			}
 
 			// 标题与副标题
-			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
 					fw := 500
 					fg := t.foreground
 					if isCurrent {
 						fw = 600
 						fg = t.primary
 					}
-					ui.Text(c, title).FontSize(t.text.sm).FontWeight(fw).TextColor(fg).SingleLine().Grow(1).Shrink(1)
-					ui.Text(c, kindLbl).FontSize(t.text.micro).TextColor(kindCol).SingleLine().Shrink(0)
+					ui.Text(title).Style(s.FontSize(t.text.sm), s.FontWeight(s.Weight(fw)), s.TextColor(fg), s.SingleLine(true), s.Grow(1), s.Shrink(1))
+					ui.Text(kindLbl).Style(s.FontSize(t.text.micro), s.TextColor(kindCol), s.SingleLine(true), s.NoShrink(true))
 				})
 				if sub != "" {
-					ui.Text(c, sub).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
+					ui.Text(sub).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
 				}
 			})
 		})
-		if playArea.Clicked() {
+		playArea.OnClick(func() {
 			a.playPlaylistTrackAt(pl.ID, idx)
-		}
+		})
 
 		// 右侧曲目排序、跳转与移除按钮
-		ui.Row(c).Gap(2).AlignItems(ui.Center).Shrink(0).Children(func() {
-			if kitIconButton(c, rowKey+"-up", icoArrowUp, a.tf("playlists.move_up_a11y", "name", title), btnOpts{
+		ui.Row().Style(s.Gap(2), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+			kitIconButton(rowKey+"-up", icoArrowUp, a.tf("playlists.move_up_a11y", "name", title), btnOpts{
 				variant:  btnGhost,
 				size:     btnSizeXs,
 				disabled: idx <= 0,
-			}) {
+			}).OnClick(func() {
 				a.movePlaylistTrack(pl.ID, idx, -1)
-			}
-			if kitIconButton(c, rowKey+"-down", icoArrowDown, a.tf("playlists.move_down_a11y", "name", title), btnOpts{
+				a.markDirty()
+			})
+			kitIconButton(rowKey+"-down", icoArrowDown, a.tf("playlists.move_down_a11y", "name", title), btnOpts{
 				variant:  btnGhost,
 				size:     btnSizeXs,
 				disabled: idx >= len(pl.Tracks)-1,
-			}) {
+			}).OnClick(func() {
 				a.movePlaylistTrack(pl.ID, idx, 1)
-			}
+				a.markDirty()
+			})
 			if entry != nil {
-				if kitIconButton(c, rowKey+"-open", icoExternalLink, a.tf("playlists.open_track_a11y", "name", title), btnOpts{
+				kitIconButton(rowKey+"-open", icoExternalLink, a.tf("playlists.open_track_a11y", "name", title), btnOpts{
 					variant: btnGhost,
 					size:    btnSizeXs,
-				}) {
+				}).OnClick(func() {
 					a.inspectMusicFromOtherTab(entry.Kind, entry.ID)
-				}
+					a.markDirty()
+				})
 			}
-			if kitIconButton(c, rowKey+"-rm", icoClose, a.tf("playlists.remove_track_a11y", "name", title), btnOpts{
+			kitIconButton(rowKey+"-rm", icoClose, a.tf("playlists.remove_track_a11y", "name", title), btnOpts{
 				variant: btnGhost,
 				size:    btnSizeXs,
-			}) {
+			}).OnClick(func() {
 				a.removeTrackFromPlaylist(pl.ID, ref.Kind, ref.ID)
-			}
+				a.markDirty()
+			})
 		})
 	})
 	if entry != nil {
-		a.attachMusicContextMenu(c, row, *entry)
+		a.attachMusicContextMenu(row, *entry)
 	}
 }

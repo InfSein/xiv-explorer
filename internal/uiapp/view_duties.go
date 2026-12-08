@@ -6,6 +6,7 @@ import (
 
 	"github.com/InfSein/xiv-explorer/internal/config"
 	"github.com/InfSein/xiv-explorer/internal/gamedata"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -21,10 +22,10 @@ func (a *App) dutyScopeFilters() []itemScopeDef {
 	}
 }
 
-func (a *App) renderDutiesView(c *ui.Context) {
-	kitResizer(c, "duty-split", &a.listW, itemListMinWidth, itemListMaxWidth, 8, a.t("shell.resize_duty_list"),
-		func() { a.renderDutyListPane(c) },
-		func() { a.renderDutyDetailPane(c) },
+func (a *App) renderDutiesView() {
+	kitResizer("duty-split", &a.listW, itemListMinWidth, itemListMaxWidth, 8, a.t("shell.resize_duty_list"),
+		func() { a.renderDutyListPane() },
+		func() { a.renderDutyDetailPane() },
 	)
 }
 
@@ -46,22 +47,27 @@ func (a *App) resetDutyFilters() {
 	a.refreshDuties()
 }
 
-func (a *App) renderDutyListPane(c *ui.Context) {
-	t := themeOf(c)
-	kitPanel(c, a.panelRadius(c)).Fill().Children(func() {
-		ui.Column(c).FillWidth().Padding(10, 12, 10, 12).Gap(8).
-			BorderWidth(0, 0, hairline, 0).BorderColor(t.border).Children(func() {
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(6).Children(func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Baseline).Grow(1).Shrink(1).Children(func() {
-					ui.Text(c, a.t("duties.title")).FontSize(t.text.base).FontWeight(600).TextColor(t.foreground).SingleLine()
-					numText(c, a.tf("common.items_count", "count", formatInt(a.dutyRes.Total))).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
+func (a *App) renderDutyListPane() {
+	t := themeOf()
+	kitPanel(a.panelRadius()).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12, 10, 12), s.Gap(8), s.BorderColor(t.border), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(6)).Children(func() {
+				ui.Row().Style(s.Gap(6), s.Align(s.Baseline), s.Grow(1), s.Shrink(1)).Children(func() {
+					ui.Text(a.t("duties.title")).Style(s.FontSize(t.text.base), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true))
+					ui.Text(func() string {
+						_ = a.rx.searchRev.Get()
+						return a.tf("common.items_count", "count", formatInt(a.dutyRes.Total))
+					}).Style(s.FontFeatures("tnum"), s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
 				})
-				ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-					if a.hasDutyFilter() {
-						if kitButton(c, "duty-reset", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}) {
-							a.resetDutyFilters()
+				ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+					ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+						if a.hasDutyFilter() {
+							kitButton("duty-reset", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
+								a.resetDutyFilters()
+								a.markDirty()
+							})
 						}
-					}
+					})
 					typeOpts := []selectOption[int]{{value: 0, label: a.t("duties.all_types")}}
 					if a.status != nil {
 						for _, dt := range a.status.DutyTypes {
@@ -71,28 +77,30 @@ func (a *App) renderDutyListPane(c *ui.Context) {
 							})
 						}
 					}
-					if kitSelect(c, "duty-type-select", &a.dutyQuery.ContentTypeID, typeOpts, 132, 220, true) {
+					kitSelect("duty-type-select", &a.dutyQuery.ContentTypeID, typeOpts, 132, 220, true, func() {
 						a.dutyQuery.Page = 1
 						a.refreshDuties()
-					}
+						a.markDirty()
+					})
 				})
 			})
 
 			// 页面内置搜索栏
-			a.renderPageSearchInput(c, "duty-page-search", &a.dutyQuery.Q, a.t("search.duty_placeholder"), a.t("search.duty_label"), func() {
+			a.renderPageSearchInput("duty-page-search", &a.dutyQuery.Q, a.t("search.duty_placeholder"), a.t("search.duty_label"), func() {
 				a.dutyQuery.Page = 1
 				a.refreshDuties()
 			})
 
 			// 资料片筛选与快捷分类芯片
-			ui.Row(c).FillWidth().Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Wrap(true), s.Align(s.Center)).Children(func() {
 				for _, f := range a.dutyScopeFilters() {
 					active := a.dutyQuery.Filter == f.mode
-					if kitToggleChip(c, "d-scope-"+f.mode, f.label, "", active, nil) {
+					kitToggleChip("d-scope-"+f.mode, f.label, "", active, nil).OnClick(func() {
 						a.dutyQuery.Filter = f.mode
 						a.dutyQuery.Page = 1
 						a.refreshDuties()
-					}
+						a.markDirty()
+					})
 				}
 				if a.status != nil && len(a.status.DutyExpansions) > 1 {
 					expOpts := []selectOption[int]{{value: -1, label: a.t("duties.all_expansions")}}
@@ -102,50 +110,57 @@ func (a *App) renderDutyListPane(c *ui.Context) {
 							label: fmt.Sprintf("%s (%d)", ex.Name, ex.Count),
 						})
 					}
-					if kitSelect(c, "duty-exp-select", &a.dutyQuery.ExpansionID, expOpts, 118, 210, true) {
+					kitSelect("duty-exp-select", &a.dutyQuery.ExpansionID, expOpts, 118, 210, true, func() {
 						a.dutyQuery.Page = 1
 						a.refreshDuties()
-					}
+						a.markDirty()
+					})
 				}
-				if a.renderLatestFilterChip(c, "d-scope-latest-new", a.latestDutyCount(), a.dutyQuery.NewOnly) {
+				a.renderLatestFilterChip("d-scope-latest-new", a.latestDutyCount(), a.dutyQuery.NewOnly, func() {
 					a.dutyQuery.NewOnly = !a.dutyQuery.NewOnly
 					a.dutyQuery.Page = 1
 					a.refreshDuties()
-				}
+				})
 			})
 		})
 
-		if len(a.dutyRes.Items) == 0 {
-			kitEmpty(c, icoDungeon, a.t("duties.empty_title"), a.t("duties.empty_desc"), func() {
-				if kitButton(c, "duty-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
-					a.resetDutyFilters()
+		ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+			ui.Column().Style(s.Grow(1), s.Shrink(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+				if len(a.dutyRes.Items) == 0 {
+					kitEmpty(icoDungeon, a.t("duties.empty_title"), a.t("duties.empty_desc"), func() {
+						kitButton("duty-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
+							a.resetDutyFilters()
+							a.markDirty()
+						})
+					})
+				} else {
+					ui.ScrollView().Key("duty-list-scroll").TrackScroll(a.dutyListScroll).Style(s.Grow(1), s.Shrink(1)).Children(func() {
+						ui.Column().Style(s.Width(s.Fill), s.Padding(6, 8), s.Gap(2)).Children(func() {
+							for _, d := range a.dutyRes.Items {
+								isSel := d.ID == a.selectedDutyID
+								fav := a.isFavorite(config.RecordKindDuty, d.ID)
+								did := d.ID
+								a.renderDutyListRow(fmt.Sprintf("duty-row-%d", did), d, isSel, fav, &a.scrollDutyListToID).OnClick(func() {
+									a.selectDuty(did)
+									a.markDirty()
+								})
+							}
+						})
+					})
 				}
-			})
-		} else {
-			ui.Scroll(c.Key("duty-list-scroll")).TrackScroll(&a.dutyListScroll).Grow(1).Shrink(1).Children(func() {
-				ui.Column(c).FillWidth().Padding(6, 8).Gap(2).Children(func() {
-					for _, d := range a.dutyRes.Items {
-						isSel := d.ID == a.selectedDutyID
-						fav := a.isFavorite(config.RecordKindDuty, d.ID)
-						if a.renderDutyListRow(c, fmt.Sprintf("duty-row-%d", d.ID), d, isSel, fav, &a.scrollDutyListToID) {
-							a.selectDuty(d.ID)
-						}
-					}
-				})
-			})
-		}
 
-		a.renderPaginationBar(
-			c,
-			"duty-pg",
-			a.dutyRes.Page,
-			a.dutyRes.TotalPages,
-			&a.dutyPageStr,
-			func(next int) {
-				a.dutyQuery.Page = next
-				a.refreshDuties()
-			},
-		)
+				a.renderPaginationBar(
+					"duty-pg",
+					a.dutyRes.Page,
+					a.dutyRes.TotalPages,
+					&a.dutyPageStr,
+					func(next int) {
+						a.dutyQuery.Page = next
+						a.refreshDuties()
+					},
+				)
+			})
+		})
 	})
 }
 
@@ -172,58 +187,50 @@ func formatDutyRowMeta(d gamedata.DutyEntry) string {
 }
 
 // renderDutyListRow 绘制单条副本列表行（供「副本」页面与「收藏」副本标签页复用）。
-func (a *App) renderDutyListRow(c *ui.Context, key string, d gamedata.DutyEntry, isSel, favorited bool, scrollToID *int) bool {
-	t := themeOf(c)
-	row := ui.ButtonBase(c.Key(key)).
-		FillWidth().Padding(8, 10).Gap(10).Radius(t.radius.lg).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
-	switch {
-	case isSel && row.Hovered():
-		row.Background(t.tint(2.25))
-	case isSel:
-		row.Background(t.tint(1.75))
-	case row.Hovered():
-		row.Background(t.tint(1))
-	}
+func (a *App) renderDutyListRow(key string, d gamedata.DutyEntry, isSel, favorited bool, scrollToID *int) ui.Element {
+	t := themeOf()
+	row := ui.ButtonBase().Key(key).
+		Style(s.Width(s.Fill), s.Padding(8, 10), s.Gap(10), s.Radius(t.radius.lg), s.Align(s.Center), s.Cursor(s.CursorPointer)).Style(colorTransition(motionFast))
+	row.Style(kitListRowStyle(isSel))
 	row.Children(func() {
 		if d.IconID > 0 {
-			a.drawGameIcon(c, d.IconID, false, 32, t.radius.md)
+			a.drawGameIcon(d.IconID, false, 32, t.radius.md)
 		} else {
-			ui.Box(c).Size(32, 32).Radius(t.radius.md).Background(t.tint(1)).Border(hairline, t.border).Center().Shrink(0).Children(func() {
-				ui.Icon(c, icoDungeon).Size(15, 15).TextColor(t.muted)
+			ui.Box().Style(s.Width(32), s.Height(32), s.Radius(t.radius.md), s.Background(t.tint(1)), s.BorderWidth(hairline), s.BorderColor(t.border), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+				ui.Icon(icoDungeon).Style(s.Width(15), s.Height(15), s.TextColor(t.muted))
 			})
 		}
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(3).Children(func() {
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(6).Children(func() {
+		ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(6)).Children(func() {
 				fw := 500
 				if isSel {
 					fw = 600
 				}
-				ui.Text(c, d.NameCn).FontSize(t.text.sm).FontWeight(fw).TextColor(t.foreground).SingleLine().Grow(1).Shrink(1)
-				ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+				ui.Text(d.NameCn).Style(s.FontSize(t.text.sm), s.FontWeight(s.Weight(fw)), s.TextColor(t.foreground), s.SingleLine(true), s.Grow(1), s.Shrink(1))
+				ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 					if a.isNewDuty(d.ID) {
-						a.drawLatestBadge(c)
+						a.drawLatestBadge()
 					}
 					if favorited {
-						ui.Icon(c, icoStarFill).Size(11, 11).TextColor(t.attention)
+						ui.Icon(icoStarFill).Style(s.Width(11), s.Height(11), s.TextColor(t.attention))
 					}
-					numTextf(c, "#%d", d.ID).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+					numTextf("#%d", d.ID).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true))
 				})
 			})
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Text(c, a.formatDutyRowSubtitle(d)).FontSize(t.text.xs).TextColor(t.muted).SingleLine().Grow(1).Shrink(1)
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(8)).Children(func() {
+				ui.Text(a.formatDutyRowSubtitle(d)).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true), s.Grow(1), s.Shrink(1))
 				if meta := formatDutyRowMeta(d); meta != "" {
-					numText(c, meta).FontSize(t.text.micro).TextColor(t.muted).SingleLine().Shrink(0)
+					numText(meta).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true), s.NoShrink(true))
 				}
 			})
 		})
 	})
-	a.attachDutyContextMenu(c, row, d)
+	a.attachDutyContextMenu(row, d)
 	if scrollToID != nil && d.ID == *scrollToID {
-		row.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollCenter})
+		row.ScrollIntoView(ui.ScrollIntoViewOptions{Align: s.Center})
 		*scrollToID = 0
 	}
-	return row.Clicked()
+	return row
 }
 
 type dutyDetailPaneOpts struct {
@@ -237,11 +244,11 @@ type dutyDetailPaneOpts struct {
 	onJumpBGM      func(int)
 }
 
-func (a *App) renderDutyDetailPane(c *ui.Context) {
-	a.renderDutyDetailWithOpts(c, dutyDetailPaneOpts{
+func (a *App) renderDutyDetailPane() {
+	a.renderDutyDetailWithOpts(dutyDetailPaneOpts{
 		keyPrefix:   "wb-duty",
 		duty:        a.selectedDuty,
-		scroll:      &a.dutyDetailScroll,
+		scroll:      a.dutyDetailScroll,
 		onJumpItem:  a.inspectItemFromOtherTab,
 		onJumpQuest: a.inspectQuestFromOtherTab,
 		onJumpDuty:  a.jumpToDuty,
@@ -249,12 +256,12 @@ func (a *App) renderDutyDetailPane(c *ui.Context) {
 	})
 }
 
-func (a *App) renderDutyDetailWithOpts(c *ui.Context, opts dutyDetailPaneOpts) {
-	t := themeOf(c)
-	kitPanel(c, a.panelRadius(c)).Grow(1).Shrink(1).FillHeight().Children(func() {
+func (a *App) renderDutyDetailWithOpts(opts dutyDetailPaneOpts) {
+	t := themeOf()
+	kitPanel(a.panelRadius()).Style(s.Grow(1), s.Shrink(1), s.Height(s.Fill)).Children(func() {
 		d := opts.duty
 		if d == nil {
-			kitEmpty(c, icoDungeon, a.t("duties.detail_empty_title"), a.t("duties.detail_empty_desc"), nil)
+			kitEmpty(icoDungeon, a.t("duties.detail_empty_title"), a.t("duties.detail_empty_desc"), nil)
 			return
 		}
 
@@ -276,90 +283,90 @@ func (a *App) renderDutyDetailWithOpts(c *ui.Context, opts dutyDetailPaneOpts) {
 		}
 		scroll := opts.scroll
 		if scroll == nil {
-			scroll = &a.dutyDetailScroll
+			scroll = a.dutyDetailScroll
 		}
 
 		// 顶部固定条：编号/代码 + 在主页面打开 + 收藏按钮 + 资料片标签
-		ui.Row(c).FillWidth().Height(42).Padding(0, 16).Gap(10).
-			BorderWidth(0, 0, hairline, 0).BorderColor(t.border).
-			Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(42), s.Padding(0, 16), s.Gap(10), s.BorderColor(t.border), s.Justify(s.SpaceBetween), s.Align(s.Center), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
+			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
 				headerTxt := a.tf("duties.id_header", "id", fmt.Sprintf("%d", d.ID))
 				if d.ShortCode != "" {
 					headerTxt = a.tf("duties.id_header_code", "id", fmt.Sprintf("%d", d.ID), "code", d.ShortCode)
 				}
-				numText(c, headerTxt).FontSize(t.text.xs).TextColor(t.muted).SingleLine().Shrink(1)
+				numText(headerTxt).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true), s.Shrink(1))
 				if opts.showOpenInMain {
-					if kitIconButton(c, opts.keyPrefix+"-open-main", icoExternalLink, a.t("recent.open_in_duties"), btnOpts{variant: btnGhost, size: btnSizeXs}) {
+					kitIconButton(opts.keyPrefix+"-open-main", icoExternalLink, a.t("recent.open_in_duties"), btnOpts{variant: btnGhost, size: btnSizeXs}).OnClick(func() {
 						a.inspectDutyFromOtherTab(d.ID)
-					}
+						a.markDirty()
+					})
 				}
 			})
 
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 				fav := a.isFavorite(config.RecordKindDuty, d.ID)
-				if kitFavoriteToggleButton(c, opts.keyPrefix+"-fav-btn", a.t("favorites.add_btn"), a.t("favorites.added_btn"), fav) {
+				kitFavoriteToggleButton(opts.keyPrefix+"-fav-btn", a.t("favorites.add_btn"), a.t("favorites.added_btn"), fav).OnClick(func() {
 					a.toggleFavorite(config.RecordKindDuty, d.ID)
-				}
+					a.markDirty()
+				})
 				if d.ExpansionName != "" {
-					drawPill(c, d.ExpansionName, pillNeutral)
+					drawPill(d.ExpansionName, pillNeutral)
 				}
 			})
 		})
 
-		ui.Scroll(c.Key(opts.keyPrefix + "-scroll")).TrackScroll(scroll).Grow(1).Shrink(1).FillWidth().Children(func() {
-			ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(20, 24, 32, 24).Children(func() {
-				ui.Column(c).FillWidth().MaxWidth(880).Gap(18).Children(func() {
+		ui.ScrollView().Key(opts.keyPrefix+"-scroll").TrackScroll(scroll).Style(s.Grow(1), s.Shrink(1), s.Width(s.Fill)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(20, 24, 32, 24)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.MaxWidth(880), s.Gap(18)).Children(func() {
 					// 1. 头部摘要（图标 + 名称 + 副语言 + 分类/特性徽章）
-					a.renderDutyDetailHero(c, opts.keyPrefix, d)
+					a.renderDutyDetailHero(opts.keyPrefix, d)
 
 					// 2. 副本横幅插图（1128×360 / 376×120）
-					a.renderDutyBannerImage(c, d)
+					a.renderDutyBannerImage(d)
 
 					// 3. 副本简介
-					a.renderDutyDescriptionSection(c, d)
+					a.renderDutyDescriptionSection(d)
 
 					// 4. 参加条件、编队规模、规则特性与地图
-					a.renderDutyRequirementsSection(c, opts.keyPrefix, d)
+					a.renderDutyRequirementsSection(opts.keyPrefix, d)
 
 					// 5. 副本报酬（经验、金币、神典石与初见奖励）
-					a.renderDutyRewardsSection(c, opts.keyPrefix, d, onJumpItem)
+					a.renderDutyRewardsSection(opts.keyPrefix, d, onJumpItem)
 
 					// 6. 所属随机任务
-					a.renderDutyRoulettesSection(c, d)
+					a.renderDutyRoulettesSection(d)
 
 					// 7. 开放任务、前置副本与关联任务
-					a.renderDutyLinksSection(c, opts.keyPrefix, d, onJumpQuest, onJumpDuty)
+					a.renderDutyLinksSection(opts.keyPrefix, d, onJumpQuest, onJumpDuty)
 
 					// 8. 副本背景音乐与通关音乐
-					a.renderDutyBGMsSection(c, opts.keyPrefix, d, onJumpBGM)
+					a.renderDutyBGMsSection(opts.keyPrefix, d, onJumpBGM)
 				})
 			})
 		})
 	})
 }
 
-func (a *App) renderDutyDetailHero(c *ui.Context, keyPrefix string, d *gamedata.DutyEntry) {
-	t := themeOf(c)
-	ui.Row(c).FillWidth().Gap(14).AlignItems(ui.Start).Children(func() {
+func (a *App) renderDutyDetailHero(keyPrefix string, d *gamedata.DutyEntry) {
+	t := themeOf()
+	ui.Row().Style(s.Width(s.Fill), s.Gap(14), s.Align(s.Start)).Children(func() {
 		if d.IconID > 0 {
-			a.drawGameIcon(c, d.IconID, false, 52, t.radius.xl)
+			a.drawGameIcon(d.IconID, false, 52, t.radius.xl)
 		} else {
-			ui.Box(c).Size(52, 52).Radius(t.radius.xl).Background(t.card).Border(hairline, t.border).Center().Shrink(0).Children(func() {
-				ui.Icon(c, icoDungeon).Size(24, 24).TextColor(t.muted)
+			ui.Box().Style(s.Width(52), s.Height(52), s.Radius(t.radius.xl), s.Background(t.card), s.BorderWidth(hairline), s.BorderColor(t.border), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+				ui.Icon(icoDungeon).Style(s.Width(24), s.Height(24), s.TextColor(t.muted))
 			})
 		}
 
-		ui.Column(c).Gap(6).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-				a.renderDetailPrimaryNameWithCopy(c, keyPrefix, d.ID, d.NameCn)
+		ui.Column().Style(s.Gap(6), s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+				a.renderDetailPrimaryNameWithCopy(keyPrefix, d.ID, d.NameCn)
 				if a.isNewDuty(d.ID) {
-					a.drawLatestBadge(c)
+					a.drawLatestBadge()
 				}
-				numTextf(c, "#%d", d.ID).FontSize(t.text.xs).TextColor(t.muted).Selectable()
+				numTextf("#%d", d.ID).Style(s.FontSize(t.text.xs), s.TextColor(t.muted)).Selectable()
 			})
 
-			a.renderDetailSecondaryNamesWithCopy(c, keyPrefix, d.ID, d.NameCn, d.NameJa, d.NameEn)
+			a.renderDetailSecondaryNamesWithCopy(keyPrefix, d.ID, d.NameCn, d.NameJa, d.NameEn)
 
 			var meta []string
 			if d.ContentTypeName != "" {
@@ -371,21 +378,21 @@ func (a *App) renderDutyDetailHero(c *ui.Context, keyPrefix string, d *gamedata.
 			if d.PlaceName != "" && d.PlaceName != d.NameCn {
 				meta = append(meta, d.PlaceName)
 			}
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
 				if len(meta) > 0 {
-					ui.Text(c, strings.Join(meta, " · ")).FontSize(t.text.xs).TextColor(t.subdued)
+					ui.Text(strings.Join(meta, " · ")).Style(s.FontSize(t.text.xs), s.TextColor(t.subdued))
 				}
 				if d.HighEndDuty || d.ContentTypeID == 28 || d.ContentTypeID == 37 {
-					drawPill(c, a.t("duties.badge_highend"), pillNegative)
+					drawPill(a.t("duties.badge_highend"), pillNegative)
 				}
 				if d.IsPvP {
-					drawPill(c, a.t("duties.badge_pvp"), pillWarning)
+					drawPill(a.t("duties.badge_pvp"), pillWarning)
 				}
 				if d.HasDutySupport {
-					drawPill(c, a.t("duties.badge_duty_support"), pillPositive)
+					drawPill(a.t("duties.badge_duty_support"), pillPositive)
 				}
 				if d.WeekRestriction > 0 {
-					drawPill(c, a.t("duties.badge_weekly"), pillWarning)
+					drawPill(a.t("duties.badge_weekly"), pillWarning)
 				}
 				if d.EchoStart > 0 || d.EchoDeath > 0 {
 					lbl := a.t("duties.badge_echo")
@@ -394,35 +401,39 @@ func (a *App) renderDutyDetailHero(c *ui.Context, keyPrefix string, d *gamedata.
 					} else if d.EchoDeath > 0 {
 						lbl = a.tf("duties.badge_echo_death", "pct", fmt.Sprintf("%d", d.EchoDeath))
 					}
-					drawPill(c, lbl, pillAccent)
+					drawPill(lbl, pillAccent)
 				}
 			})
 		})
 	})
 }
 
-func (a *App) renderDutyBannerImage(c *ui.Context, d *gamedata.DutyEntry) {
+func (a *App) renderDutyBannerImage(d *gamedata.DutyEntry) {
 	if d.ImageID <= 0 {
 		return
 	}
-	t := themeOf(c)
-	bmp := a.bitmaps.GetIcon(a.service, a.win, d.ImageID, false)
-	if bmp == nil {
+	t := themeOf()
+	sig := a.bitmaps.GetIconSignal(a.service, a.win, d.ImageID, false)
+	if sig == nil {
 		return
 	}
-	ui.Box(c).FillWidth().MaxWidth(564).AspectRatio(1128.0/360.0).
-		Radius(t.radius.lg).Border(hairline, t.border).Background(t.card).Clip().Children(func() {
-		ui.Image(c, bmp).Fill().Fit(ui.Contain)
+	ui.DynamicOn(sig.Get, func(bmp *ui.Bitmap) {
+		if bmp == nil {
+			return
+		}
+		ui.Box().Style(s.Width(s.Fill), s.MaxWidth(564), s.AspectRatio(1128.0/360.0), s.Radius(t.radius.lg), s.BorderWidth(hairline), s.BorderColor(t.border), s.Background(t.card), s.Overflow(s.Clip)).Children(func() {
+			ui.Image(bmp).Fit(ui.Contain).Style(s.Width(s.Fill), s.Height(s.Fill))
+		})
 	})
 }
 
-func (a *App) renderDutyDescriptionSection(c *ui.Context, d *gamedata.DutyEntry) {
+func (a *App) renderDutyDescriptionSection(d *gamedata.DutyEntry) {
 	if strings.TrimSpace(d.Description) == "" {
 		return
 	}
-	t := themeOf(c)
-	kitBlock(c, ui.Column(c).FillWidth().Padding(12, 16), toneCard).Children(func() {
-		ui.Text(c, d.Description).FontSize(t.text.sm).LineHeight(lineProse).TextColor(t.subdued).Selectable()
+	t := themeOf()
+	kitBlock(ui.Column().Style(s.Width(s.Fill), s.Padding(12, 16)), toneCard).Children(func() {
+		ui.Text(d.Description).Style(s.FontSize(t.text.sm), s.LineHeight(lineProse), s.TextColor(t.subdued)).Selectable()
 	})
 }
 
@@ -450,8 +461,8 @@ func (a *App) formatDutyPartyComposition(d *gamedata.DutyEntry) (string, string)
 	return mainStr, ""
 }
 
-func (a *App) renderDutyRequirementsSection(c *ui.Context, keyPrefix string, d *gamedata.DutyEntry) {
-	t := themeOf(c)
+func (a *App) renderDutyRequirementsSection(keyPrefix string, d *gamedata.DutyEntry) {
+	t := themeOf()
 
 	lvlStr := a.t("common.none")
 	lvlSub := ""
@@ -499,13 +510,13 @@ func (a *App) renderDutyRequirementsSection(c *ui.Context, keyPrefix string, d *
 		partyVal += " · " + partySub
 	}
 
-	drawDetailSection(c, a.t("duties.section_requirements"), "", nil, func() {
-		ui.Column(c).FillWidth().Gap(12).Children(func() {
-			kitBlock(c, ui.Row(c).FillWidth().Clip(), toneCard).Children(func() {
-				drawMetricSplitCell(c, a.t("duties.kpi_level"), lvlVal, false)
-				drawMetricSplitCell(c, a.t("duties.kpi_ilvl"), ilvlVal, true)
-				drawMetricSplitCell(c, a.t("duties.kpi_party"), partyVal, true)
-				drawMetricSplitCell(c, a.t("duties.kpi_time"), timeStr, true)
+	drawDetailSection(a.t("duties.section_requirements"), "", nil, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
+			kitBlock(ui.Row().Style(s.Width(s.Fill), s.Overflow(s.Clip)), toneCard).Children(func() {
+				drawMetricSplitCell(a.t("duties.kpi_level"), lvlVal, false)
+				drawMetricSplitCell(a.t("duties.kpi_ilvl"), ilvlVal, true)
+				drawMetricSplitCell(a.t("duties.kpi_party"), partyVal, true)
+				drawMetricSplitCell(a.t("duties.kpi_time"), timeStr, true)
 			})
 
 			type ruleBadge struct {
@@ -538,13 +549,13 @@ func (a *App) renderDutyRequirementsSection(c *ui.Context, keyPrefix string, d *
 			}
 
 			if d.AcceptClassJobCategory != "" || len(rulePills) > 0 {
-				ui.Row(c).FillWidth().Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Wrap(true), s.Align(s.Center)).Children(func() {
 					if d.AcceptClassJobCategory != "" {
-						ui.Text(c, a.tf("duties.accept_jobs", "jobs", d.AcceptClassJobCategory)).
-							FontSize(t.text.xs).FontWeight(500).TextColor(t.subdued)
+						ui.Text(a.tf("duties.accept_jobs", "jobs", d.AcceptClassJobCategory)).
+							Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(t.subdued))
 					}
 					for _, rb := range rulePills {
-						drawPill(c, rb.label, rb.kind)
+						drawPill(rb.label, rb.kind)
 					}
 				})
 			}
@@ -561,20 +572,20 @@ func (a *App) renderDutyRequirementsSection(c *ui.Context, keyPrefix string, d *
 					locParts = append(locParts, d.PlaceName)
 				}
 				if len(locParts) > 0 || d.MapLocation != nil {
-					kitBlock(c, ui.Row(c).FillWidth().Padding(8, 12).Gap(10).Justify(ui.SpaceBetween).AlignItems(ui.Center), toneCard).Children(func() {
-						ui.Row(c).Gap(8).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-							ui.Icon(c, icoMapPin).Size(iconSm, iconSm).Shrink(0).TextColor(t.muted)
+					kitBlock(ui.Row().Style(s.Width(s.Fill), s.Padding(8, 12), s.Gap(10), s.Justify(s.SpaceBetween), s.Align(s.Center)), toneCard).Children(func() {
+						ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
+							ui.Icon(icoMapPin).Style(s.Width(iconSm), s.Height(iconSm), s.NoShrink(true), s.TextColor(t.muted))
 							locTxt := strings.Join(locParts, " · ")
 							if locTxt == "" {
 								locTxt = d.NameCn
 							}
-							ui.Text(c, locTxt).FontSize(t.text.xs).TextColor(t.foreground).SingleLine().Shrink(1)
+							ui.Text(locTxt).Style(s.FontSize(t.text.xs), s.TextColor(t.foreground), s.SingleLine(true), s.Shrink(1))
 							if d.TerritoryID > 0 {
-								numTextf(c, "Territory #%d", d.TerritoryID).FontSize(t.text.micro).TextColor(t.muted).SingleLine().Shrink(0)
+								numTextf("Territory #%d", d.TerritoryID).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true), s.NoShrink(true))
 							}
 						})
 						if d.MapLocation != nil && d.MapLocation.MapPath != "" {
-							if kitButton(c, fmt.Sprintf("%s-map-%d", keyPrefix, d.ID), a.t("duties.view_map"), btnOpts{variant: btnOutline, size: btnSizeXs, icon: icoMapPin}) {
+							kitButton(fmt.Sprintf("%s-map-%d", keyPrefix, d.ID), a.t("duties.view_map"), btnOpts{variant: btnOutline, size: btnSizeXs, icon: icoMapPin}).OnClick(func() {
 								a.openMap(MapMarkerData{
 									Title:      d.NameCn,
 									Subtitle:   d.ContentTypeName,
@@ -587,7 +598,8 @@ func (a *App) renderDutyRequirementsSection(c *ui.Context, keyPrefix string, d *
 									NormX:      d.MapLocation.NormX,
 									NormY:      d.MapLocation.NormY,
 								})
-							}
+								a.markDirty()
+							})
 						}
 					})
 				}
@@ -596,17 +608,17 @@ func (a *App) renderDutyRequirementsSection(c *ui.Context, keyPrefix string, d *
 	})
 }
 
-func (a *App) renderDutyRewardsSection(c *ui.Context, keyPrefix string, d *gamedata.DutyEntry, onJumpItem func(int)) {
+func (a *App) renderDutyRewardsSection(keyPrefix string, d *gamedata.DutyEntry, onJumpItem func(int)) {
 	totalExp := d.ClearExp + d.BossExpTotal + d.FinalBossExp
 	hasRewards := totalExp > 0 || d.ClearGil > 0 || d.NewPlayerBonusExp > 0 || d.NewPlayerBonusGil > 0 ||
 		len(d.TomestoneRewards) > 0 || len(d.BonusTomestoneRewards) > 0
 	if !hasRewards {
 		return
 	}
-	t := themeOf(c)
+	t := themeOf()
 
-	drawDetailSection(c, a.t("duties.section_rewards"), "", nil, func() {
-		ui.Column(c).FillWidth().Gap(12).Children(func() {
+	drawDetailSection(a.t("duties.section_rewards"), "", nil, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
 			type metricPair struct {
 				label string
 				value string
@@ -628,9 +640,9 @@ func (a *App) renderDutyRewardsSection(c *ui.Context, keyPrefix string, d *gamed
 				metrics = append(metrics, metricPair{label: a.t("duties.reward_bonus_gil"), value: a.tf("common.gil_amount", "amount", formatInt(d.NewPlayerBonusGil))})
 			}
 			if len(metrics) > 0 {
-				kitBlock(c, ui.Row(c).FillWidth().Clip(), toneCard).Children(func() {
+				kitBlock(ui.Row().Style(s.Width(s.Fill), s.Overflow(s.Clip)), toneCard).Children(func() {
 					for i, m := range metrics {
-						drawMetricSplitCell(c, m.label, m.value, i > 0)
+						drawMetricSplitCell(m.label, m.value, i > 0)
 					}
 				})
 			}
@@ -639,25 +651,25 @@ func (a *App) renderDutyRewardsSection(c *ui.Context, keyPrefix string, d *gamed
 				if len(list) == 0 {
 					return
 				}
-				ui.Column(c).FillWidth().Gap(6).Children(func() {
-					ui.Text(c, title).FontSize(t.text.xs).FontWeight(600).TextColor(t.subdued)
-					ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+					ui.Text(title).Style(s.FontSize(t.text.xs), s.FontWeight(600), s.TextColor(t.subdued))
+					ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Wrap(true)).Children(func() {
 						for idx, r := range list {
 							renderInner := func() {
-								a.drawGameIcon(c, r.IconID, false, 24, t.radius.md)
-								ui.Text(c, r.ItemName).FontSize(t.text.xs).FontWeight(500).TextColor(t.foreground).SingleLine()
-								numTextf(c, "×%s", formatInt(r.Amount)).FontSize(t.text.xs).FontWeight(600).TextColor(t.primary).SingleLine()
+								a.drawGameIcon(r.IconID, false, 24, t.radius.md)
+								ui.Text(r.ItemName).Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(t.foreground), s.SingleLine(true))
+								numTextf("×%s", formatInt(r.Amount)).Style(s.FontSize(t.text.xs), s.FontWeight(600), s.TextColor(t.primary), s.SingleLine(true))
 							}
 							if r.ItemID > 0 && onJumpItem != nil {
-								btn := kitLinkSurface(c, ui.ButtonBase(c.Key(fmt.Sprintf("%s-curr-%s-%d-%d", keyPrefix, tag, r.ItemID, idx))).
+								btn := kitLinkSurface(ui.ButtonBase().Key(fmt.Sprintf("%s-curr-%s-%d-%d", keyPrefix, tag, r.ItemID, idx)).
 									Label(a.tf("common.view_item", "name", r.ItemName)).
-									Padding(6, 10).Radius(t.radius.md).Gap(8).AlignItems(ui.Center))
+									Style(s.Padding(6, 10), s.Radius(t.radius.md), s.Gap(8), s.Align(s.Center)))
 								btn.Children(renderInner)
-								if btn.Clicked() {
+								btn.OnClick(func() {
 									onJumpItem(r.ItemID)
-								}
+								})
 							} else {
-								kitBlock(c, ui.Row(c).Padding(6, 10).Gap(8).AlignItems(ui.Center), toneCard).Children(renderInner)
+								kitBlock(ui.Row().Style(s.Padding(6, 10), s.Gap(8), s.Align(s.Center)), toneCard).Children(renderInner)
 							}
 						}
 					})
@@ -670,56 +682,58 @@ func (a *App) renderDutyRewardsSection(c *ui.Context, keyPrefix string, d *gamed
 	})
 }
 
-func (a *App) renderDutyRoulettesSection(c *ui.Context, d *gamedata.DutyEntry) {
+func (a *App) renderDutyRoulettesSection(d *gamedata.DutyEntry) {
 	if len(d.Roulettes) == 0 {
 		return
 	}
-	drawDetailSection(c, a.t("duties.section_roulettes"), formatInt(len(d.Roulettes)), nil, func() {
-		ui.Row(c).FillWidth().Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+	drawDetailSection(a.t("duties.section_roulettes"), formatInt(len(d.Roulettes)), nil, func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Wrap(true), s.Align(s.Center)).Children(func() {
 			for _, r := range d.Roulettes {
-				drawPill(c, r, pillOutline)
+				drawPill(r, pillOutline)
 			}
 		})
 	})
 }
 
-func (a *App) renderDutyLinksSection(c *ui.Context, keyPrefix string, d *gamedata.DutyEntry, onJumpQuest, onJumpDuty func(int)) {
+func (a *App) renderDutyLinksSection(keyPrefix string, d *gamedata.DutyEntry, onJumpQuest, onJumpDuty func(int)) {
 	if len(d.UnlockQuests) == 0 && len(d.PrerequisiteDuties) == 0 && len(d.RelatedQuests) == 0 {
 		return
 	}
-	t := themeOf(c)
+	t := themeOf()
 
 	renderLinkGroup := func(title string, refs []gamedata.DutyLinkRef, kind string, onJump func(int)) {
 		if len(refs) == 0 {
 			return
 		}
-		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			ui.Text(c, title).FontSize(t.text.xs).FontWeight(600).TextColor(t.subdued)
-			ui.Column(c).FillWidth().Gap(4).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+			ui.Text(title).Style(s.FontSize(t.text.xs), s.FontWeight(600), s.TextColor(t.subdued))
+			ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
 				for idx, ref := range refs {
-					btn := kitLinkSurface(c, ui.ButtonBase(c.Key(fmt.Sprintf("%s-link-%s-%d-%d", keyPrefix, kind, ref.ID, idx))).
-						Label(ref.Name).FillWidth().Padding(6, 10).Radius(t.radius.md).
-						Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8))
+					btn := kitLinkSurface(ui.ButtonBase().Key(fmt.Sprintf("%s-link-%s-%d-%d", keyPrefix, kind, ref.ID, idx)).
+						Label(ref.Name).Style(s.Width(s.Fill), s.Padding(6, 10), s.Radius(t.radius.md), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(8)))
 					btn.Children(func() {
-						ui.Row(c).Gap(8).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+						ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
 							if ref.IconID > 0 {
-								a.drawGameIcon(c, ref.IconID, false, 22, t.radius.sm)
+								a.drawGameIcon(ref.IconID, false, 22, t.radius.sm)
 							}
-							ui.Text(c, ref.Name).FontSize(t.text.xs).FontWeight(500).TextColor(t.foreground).SingleLine().Shrink(1)
-							numTextf(c, "#%d", ref.ID).FontSize(t.text.micro).TextColor(t.muted).SingleLine().Shrink(0)
+							ui.Text(ref.Name).Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(t.foreground), s.SingleLine(true), s.Shrink(1))
+							numTextf("#%d", ref.ID).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true), s.NoShrink(true))
 						})
-						ui.Icon(c, icoArrowRight).Size(12, 12).Shrink(0).TextColor(t.primary)
+						ui.Icon(icoArrowRight).Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(t.primary))
 					})
-					if btn.Clicked() && onJump != nil {
-						onJump(ref.ID)
-					}
+					btn.OnClick(func() {
+						if onJump != nil {
+							onJump(ref.ID)
+							a.markDirty()
+						}
+					})
 				}
 			})
 		})
 	}
 
-	drawDetailSection(c, a.t("duties.section_links"), "", nil, func() {
-		ui.Column(c).FillWidth().Gap(12).Children(func() {
+	drawDetailSection(a.t("duties.section_links"), "", nil, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
 			renderLinkGroup(a.t("duties.unlock_quests"), d.UnlockQuests, "uq", onJumpQuest)
 			renderLinkGroup(a.t("duties.prereq_duties"), d.PrerequisiteDuties, "pd", onJumpDuty)
 			renderLinkGroup(a.t("duties.related_quests"), d.RelatedQuests, "rq", onJumpQuest)
@@ -727,38 +741,40 @@ func (a *App) renderDutyLinksSection(c *ui.Context, keyPrefix string, d *gamedat
 	})
 }
 
-func (a *App) renderDutyBGMsSection(c *ui.Context, keyPrefix string, d *gamedata.DutyEntry, onJumpBGM func(int)) {
+func (a *App) renderDutyBGMsSection(keyPrefix string, d *gamedata.DutyEntry, onJumpBGM func(int)) {
 	if len(d.BGMs) == 0 {
 		return
 	}
-	t := themeOf(c)
-	drawDetailSection(c, a.t("duties.section_bgms"), formatInt(len(d.BGMs)), nil, func() {
-		ui.Column(c).FillWidth().Gap(4).Children(func() {
+	t := themeOf()
+	drawDetailSection(a.t("duties.section_bgms"), formatInt(len(d.BGMs)), nil, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
 			for idx, bgm := range d.BGMs {
-				btn := kitLinkSurface(c, ui.ButtonBase(c.Key(fmt.Sprintf("%s-bgm-%d-%d", keyPrefix, bgm.BGMID, idx))).
+				btn := kitLinkSurface(ui.ButtonBase().Key(fmt.Sprintf("%s-bgm-%d-%d", keyPrefix, bgm.BGMID, idx)).
 					Label(fmt.Sprintf("%s #%d", bgm.Title, bgm.BGMID)).
-					FillWidth().Padding(6, 10).Radius(t.radius.md).
-					Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8))
+					Style(s.Width(s.Fill), s.Padding(6, 10), s.Radius(t.radius.md), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(8)))
 				btn.Children(func() {
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-						ui.Icon(c, icoMusic).Size(iconXs, iconXs).Shrink(0).TextColor(t.primary)
+					ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
+						ui.Icon(icoMusic).Style(s.Width(iconXs), s.Height(iconXs), s.NoShrink(true), s.TextColor(t.primary))
 						if bgm.Role != "" {
-							drawPill(c, bgm.Role, pillNeutral)
+							drawPill(bgm.Role, pillNeutral)
 						}
-						ui.Text(c, bgm.Title).FontSize(t.text.xs).FontWeight(500).TextColor(t.foreground).SingleLine().Shrink(1)
+						ui.Text(bgm.Title).Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(t.foreground), s.SingleLine(true), s.Shrink(1))
 						if bgm.SubTitle != "" {
-							ui.Text(c, bgm.SubTitle).FontSize(t.text.micro).TextColor(t.muted).SingleLine().Shrink(1)
+							ui.Text(bgm.SubTitle).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true), s.Shrink(1))
 						}
-						numTextf(c, "#%d", bgm.BGMID).FontSize(t.text.micro).TextColor(t.muted).SingleLine().Shrink(0)
+						numTextf("#%d", bgm.BGMID).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true), s.NoShrink(true))
 					})
-					ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-						ui.Text(c, a.t("quests.cutscene_jump_bgm")).FontSize(t.text.xs).TextColor(t.primary).SingleLine()
-						ui.Icon(c, icoArrowRight).Size(12, 12).TextColor(t.primary)
+					ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+						ui.Text(a.t("quests.cutscene_jump_bgm")).Style(s.FontSize(t.text.xs), s.TextColor(t.primary), s.SingleLine(true))
+						ui.Icon(icoArrowRight).Style(s.Width(12), s.Height(12), s.TextColor(t.primary))
 					})
 				})
-				if btn.Clicked() && bgm.BGMID > 0 && onJumpBGM != nil {
-					onJumpBGM(bgm.BGMID)
-				}
+				btn.OnClick(func() {
+					if bgm.BGMID > 0 && onJumpBGM != nil {
+						onJumpBGM(bgm.BGMID)
+						a.markDirty()
+					}
+				})
 			}
 		})
 	})

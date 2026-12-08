@@ -7,6 +7,7 @@ import (
 
 	"github.com/InfSein/xiv-explorer/internal/config"
 	"github.com/InfSein/xiv-explorer/internal/gamedata"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -344,12 +345,12 @@ func (a *App) selectRecentEntry(kind config.RecordKind, id int) {
 	case config.RecordKindItem:
 		a.recentItemDetail = a.service.GetItemDetail(id)
 		a.recentItemRecipeIdx = 0
-		a.recentItemScroll.Y = 0
+		resetScroll(a.recentItemScroll)
 	case config.RecordKindQuest:
 		a.recentQuest = a.service.GetQuestDetail(id)
 		a.recentQuestSummaryOpen = false
 		a.recentQuestDialogueOpen = false
-		a.recentQuestScroll.Y = 0
+		resetScroll(a.recentQuestScroll)
 		isCur := func() bool { return a.recentSelectedKind == config.RecordKindQuest && a.recentSelectedID == id }
 		a.loadQuestTextAsync(
 			id,
@@ -369,25 +370,25 @@ func (a *App) selectRecentEntry(kind config.RecordKind, id int) {
 		}
 	case config.RecordKindLeve:
 		a.recentLeve = a.service.GetLeveDetail(id)
-		a.recentLeveScroll.Y = 0
+		resetScroll(a.recentLeveScroll)
 	case config.RecordKindDuty:
 		a.recentDuty = a.service.GetDutyDetail(id)
-		a.recentDutyScroll.Y = 0
+		resetScroll(a.recentDutyScroll)
 	case config.RecordKindMount:
 		a.recentMount = a.service.GetMountDetail(id)
-		a.recentMountScroll.Y = 0
+		resetScroll(a.recentMountScroll)
 	case config.RecordKindCompanion:
 		a.recentCompanion = a.service.GetCompanionDetail(id)
-		a.recentCompanionScroll.Y = 0
+		resetScroll(a.recentCompanionScroll)
 	case config.RecordKindTripleTriadCard:
 		a.recentTTCard = a.service.GetTripleTriadCardDetail(id)
-		a.recentTTScroll.Y = 0
+		resetScroll(a.recentTTScroll)
 	case config.RecordKindAction:
 		a.recentAction = a.service.GetActionDetail(id, 0)
-		a.recentActionScroll.Y = 0
+		resetScroll(a.recentActionScroll)
 	case config.RecordKindBGM, config.RecordKindOrchestrion:
 		a.recentMusicDetail = a.service.GetMusicDetail(config.MusicKindOfRecord(kind), id)
-		a.recentMusicScroll.Y = 0
+		resetScroll(a.recentMusicScroll)
 		if a.recentMusicDetail != nil {
 			targetKind := kind
 			targetID := id
@@ -549,7 +550,7 @@ func (a *App) resetRecentFilters() {
 	a.recentFilter = "all"
 	a.recentPage = 1
 	a.recentPageStr = "1"
-	a.recentListScroll.Y = 0
+	resetScroll(a.recentListScroll)
 }
 
 func (a *App) recentKindTag(kind config.RecordKind) (string, pillKind) {
@@ -575,55 +576,53 @@ func (a *App) recentKindTag(kind config.RecordKind) (string, pillKind) {
 	}
 }
 
-func (a *App) renderRecentView(c *ui.Context) {
+func (a *App) renderRecentView() {
 	a.ensureRecentSelection()
-	kitResizer(c, "recent-split", &a.listW, itemListMinWidth, itemListMaxWidth, 8, a.t("shell.resize_recent_list"),
-		func() { a.renderRecentListPane(c) },
-		func() { a.renderRecentDetailPane(c) },
+	kitResizer("recent-split", &a.listW, itemListMinWidth, itemListMaxWidth, 8, a.t("shell.resize_recent_list"),
+		func() { a.renderRecentListPane() },
+		func() { a.renderRecentDetailPane() },
 	)
 }
 
-func (a *App) renderRecentListPane(c *ui.Context) {
-	t := themeOf(c)
-	filtered, counts := a.filteredRecentEntries()
-	page, totalPages, start, end := paginateListRange(len(filtered), a.recentPage, 30)
-	if page != a.recentPage {
-		a.recentPage = page
-		a.recentPageStr = strconv.Itoa(page)
-	}
-	pageItems := filtered[start:end]
+func (a *App) renderRecentListPane() {
+	t := themeOf()
+	_, counts := a.filteredRecentEntries()
 
-	kitPanel(c, a.panelRadius(c)).Fill().Children(func() {
-		ui.Column(c).FillWidth().Padding(10, 12, 10, 12).Gap(8).
-			BorderWidth(0, 0, hairline, 0).BorderColor(t.border).Children(func() {
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(6).Children(func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Baseline).Grow(1).Shrink(1).Children(func() {
-					ui.Text(c, a.t("recent.title")).FontSize(t.text.base).FontWeight(600).TextColor(t.foreground).SingleLine()
-					cntTxt := a.tf("recent.count_cap", "count", formatInt(counts.all), "max", strconv.Itoa(config.MaxRecentRecords))
-					if a.hasRecentFilter() {
-						cntTxt = a.tf("common.items_count", "count", formatInt(len(filtered)))
-					}
-					numText(c, cntTxt).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
-				})
+	kitPanel(a.panelRadius()).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12, 10, 12), s.Gap(8), s.BorderColor(t.border), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
+			ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+				hdrFiltered, hdrCounts := a.filteredRecentEntries()
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(6)).Children(func() {
+					ui.Row().Style(s.Gap(6), s.Align(s.Baseline), s.Grow(1), s.Shrink(1)).Children(func() {
+						ui.Text(a.t("recent.title")).Style(s.FontSize(t.text.base), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true))
+						cntTxt := a.tf("recent.count_cap", "count", formatInt(hdrCounts.all), "max", strconv.Itoa(config.MaxRecentRecords))
+						if a.hasRecentFilter() {
+							cntTxt = a.tf("common.items_count", "count", formatInt(len(hdrFiltered)))
+						}
+						numText(cntTxt).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
+					})
 
-				ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-					if a.hasRecentFilter() {
-						if kitButton(c, "recent-reset", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}) {
-							a.resetRecentFilters()
+					ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+						if a.hasRecentFilter() {
+							kitButton("recent-reset", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
+								a.resetRecentFilters()
+								a.markDirty()
+							})
 						}
-					}
-					if counts.all > 0 {
-						if kitButton(c, "recent-clear", a.t("recent.clear_all"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
-							a.clearRecent()
+						if hdrCounts.all > 0 {
+							kitButton("recent-clear", a.t("recent.clear_all"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
+								a.clearRecent()
+								a.markDirty()
+							})
 						}
-					}
+					})
 				})
 			})
 
-			a.renderPageSearchInput(c, "recent-page-search", &a.recentQueryQ, a.t("search.recent_placeholder"), a.t("search.recent_label"), func() {
+			a.renderPageSearchInput("recent-page-search", &a.recentQueryQ, a.t("search.recent_placeholder"), a.t("search.recent_label"), func() {
 				a.recentPage = 1
 				a.recentPageStr = "1"
-				a.recentListScroll.Y = 0
+				resetScroll(a.recentListScroll)
 			})
 
 			filters := []struct {
@@ -642,133 +641,139 @@ func (a *App) renderRecentListPane(c *ui.Context) {
 				{"action", a.t("recent.filter_action"), counts.action},
 				{"music", a.t("recent.filter_music"), counts.music},
 			}
-			ui.Row(c).FillWidth().Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Wrap(true), s.Align(s.Center)).Children(func() {
 				for _, f := range filters {
 					active := a.recentFilter == f.mode
 					cntStr := ""
 					if f.cnt > 0 {
 						cntStr = formatInt(f.cnt)
 					}
-					if kitToggleChip(c, "rec-flt-"+f.mode, f.label, cntStr, active, nil) {
+					kitToggleChip("rec-flt-"+f.mode, f.label, cntStr, active, nil).OnClick(func() {
 						a.recentFilter = f.mode
 						a.recentPage = 1
 						a.recentPageStr = "1"
-						a.recentListScroll.Y = 0
-					}
+						resetScroll(a.recentListScroll)
+						a.markDirty()
+					})
 				}
 			})
 		})
 
-		if counts.all == 0 {
-			kitEmpty(c, icoClock, a.t("recent.empty_title"), a.t("recent.empty_desc"), nil)
-		} else if len(pageItems) == 0 {
-			kitEmpty(c, icoSearch, a.t("recent.empty_filter_title"), a.t("recent.empty_filter_desc"), func() {
-				if kitButton(c, "recent-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
-					a.resetRecentFilters()
-				}
-			})
-		} else {
-			ui.Scroll(c.Key("recent-list-scroll")).TrackScroll(&a.recentListScroll).Grow(1).Shrink(1).Children(func() {
-				ui.Column(c).FillWidth().Padding(6, 8).Gap(2).Children(func() {
-					for _, e := range pageItems {
-						isSel := e.kind == a.recentSelectedKind && e.id == a.recentSelectedID
-						fav := a.isFavorite(e.kind, e.id)
-						row := ui.ButtonBase(c.Key(fmt.Sprintf("recent-row-%s-%d", e.kind, e.id))).
-							FillWidth().Padding(8, 10).Gap(10).Radius(t.radius.lg).
-							AlignItems(ui.Center).Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
-						switch {
-						case isSel && row.Hovered():
-							row.Background(t.tint(2.25))
-						case isSel:
-							row.Background(t.tint(1.75))
-						case row.Hovered():
-							row.Background(t.tint(1))
-						}
-						row.Children(func() {
-							if config.IsMusicRecordKind(e.kind) && e.iconID <= 0 {
-								icoCol := t.muted
-								bg := t.tint(1)
-								if isSel {
-									icoCol = t.primary
-									bg = t.tint(2)
-								}
-								ui.Box(c).Size(32, 32).Radius(t.radius.md).Background(bg).Border(hairline, t.border).Center().Shrink(0).Children(func() {
-									ui.Icon(c, icoMusic).Size(15, 15).TextColor(icoCol)
-								})
-							} else {
-								a.drawGameIcon(c, e.iconID, false, 32, t.radius.md)
-							}
-							ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(3).Children(func() {
-								ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(6).Children(func() {
-									fw := 500
-									if isSel {
-										fw = 600
-									}
-									ui.Text(c, e.title).FontSize(t.text.sm).FontWeight(fw).TextColor(t.foreground).SingleLine().Grow(1).Shrink(1)
-									ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-										if fav {
-											ui.Icon(c, icoStarFill).Size(11, 11).TextColor(t.attention)
-										}
-										numTextf(c, "#%d", e.id).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
-									})
-								})
-								ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Children(func() {
-									tagLbl, tagKind := a.recentKindTag(e.kind)
-									ui.Row(c).Gap(6).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-										drawPill(c, tagLbl, tagKind)
-										ui.Text(c, e.subtitle).FontSize(t.text.xs).TextColor(t.muted).SingleLine().Grow(1).Shrink(1)
-									})
-									if e.meta != "" {
-										numText(c, e.meta).FontSize(t.text.micro).TextColor(t.muted).SingleLine().Shrink(0)
-									}
-								})
-							})
+		ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+			curFiltered, curCounts := a.filteredRecentEntries()
+			curPage, curTotalPages, curStart, curEnd := paginateListRange(len(curFiltered), a.recentPage, 30)
+			if curPage != a.recentPage {
+				a.recentPage = curPage
+				a.recentPageStr = strconv.Itoa(curPage)
+			}
+			curPageItems := curFiltered[curStart:curEnd]
+			ui.Column().Style(s.Grow(1), s.Shrink(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+				if curCounts.all == 0 {
+					kitEmpty(icoClock, a.t("recent.empty_title"), a.t("recent.empty_desc"), nil)
+				} else if len(curPageItems) == 0 {
+					kitEmpty(icoSearch, a.t("recent.empty_filter_title"), a.t("recent.empty_filter_desc"), func() {
+						kitButton("recent-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
+							a.resetRecentFilters()
+							a.markDirty()
 						})
-						a.attachRecordContextMenu(c, row, e.kind, e.id)
-						rowKey := fmt.Sprintf("%s:%d", e.kind, e.id)
-						if a.scrollRecentListKey != "" && a.scrollRecentListKey == rowKey {
-							row.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollCenter})
-							a.scrollRecentListKey = ""
-						}
-						if row.Clicked() {
-							a.selectRecentEntry(e.kind, e.id)
-							a.persistLastVisitedRecent(e.kind, e.id)
-						}
-					}
-				})
-			})
-		}
+					})
+				} else {
+					ui.ScrollView().Key("recent-list-scroll").TrackScroll(a.recentListScroll).Style(s.Grow(1), s.Shrink(1)).Children(func() {
+						ui.Column().Style(s.Width(s.Fill), s.Padding(6, 8), s.Gap(2)).Children(func() {
+							for _, e := range curPageItems {
+								isSel := e.kind == a.recentSelectedKind && e.id == a.recentSelectedID
+								fav := a.isFavorite(e.kind, e.id)
+								row := ui.ButtonBase().Key(fmt.Sprintf("recent-row-%s-%d", e.kind, e.id)).
+									Style(s.Width(s.Fill), s.Padding(8, 10), s.Gap(10), s.Radius(t.radius.lg), s.Align(s.Center), s.Cursor(s.CursorPointer), kitListRowStyle(isSel), colorTransition(motionFast))
+								row.Children(func() {
+									if config.IsMusicRecordKind(e.kind) && e.iconID <= 0 {
+										icoCol := t.muted
+										bg := t.tint(1)
+										if isSel {
+											icoCol = t.primary
+											bg = t.tint(2)
+										}
+										ui.Box().Style(s.Width(32), s.Height(32), s.Radius(t.radius.md), s.Background(bg), s.BorderWidth(hairline), s.BorderColor(t.border), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+											ui.Icon(icoMusic).Style(s.Width(15), s.Height(15), s.TextColor(icoCol))
+										})
+									} else {
+										a.drawGameIcon(e.iconID, false, 32, t.radius.md)
+									}
+									ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+										ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(6)).Children(func() {
+											fw := 500
+											if isSel {
+												fw = 600
+											}
+											ui.Text(e.title).Style(s.FontSize(t.text.sm), s.FontWeight(s.Weight(fw)), s.TextColor(t.foreground), s.SingleLine(true), s.Grow(1), s.Shrink(1))
+											ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+												if fav {
+													ui.Icon(icoStarFill).Style(s.Width(11), s.Height(11), s.TextColor(t.attention))
+												}
+												numTextf("#%d", e.id).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true))
+											})
+										})
+										ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(8)).Children(func() {
+											tagLbl, tagKind := a.recentKindTag(e.kind)
+											ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
+												drawPill(tagLbl, tagKind)
+												ui.Text(e.subtitle).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true), s.Grow(1), s.Shrink(1))
+											})
+											if e.meta != "" {
+												numText(e.meta).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true), s.NoShrink(true))
+											}
+										})
+									})
+								})
+								a.attachRecordContextMenu(row, e.kind, e.id)
+								rowKey := fmt.Sprintf("%s:%d", e.kind, e.id)
+								if a.scrollRecentListKey != "" && a.scrollRecentListKey == rowKey {
+									row.ScrollIntoView(ui.ScrollIntoViewOptions{Align: s.Center})
+									a.scrollRecentListKey = ""
+								}
+								ek, eid := e.kind, e.id
+								row.OnClick(func() {
+									a.selectRecentEntry(ek, eid)
+									a.persistLastVisitedRecent(ek, eid)
+									a.markContentDirty()
+								})
+							}
+						})
+					})
+				}
 
-		a.renderPaginationBar(
-			c,
-			"recent-pg",
-			page,
-			totalPages,
-			&a.recentPageStr,
-			func(next int) {
-				a.recentPage = next
-				a.recentPageStr = strconv.Itoa(next)
-				a.recentListScroll.Y = 0
-			},
-		)
+				a.renderPaginationBar(
+					"recent-pg",
+					curPage,
+					curTotalPages,
+					&a.recentPageStr,
+					func(next int) {
+						a.recentPage = next
+						a.recentPageStr = strconv.Itoa(next)
+						resetScroll(a.recentListScroll)
+						a.markSearchDirty()
+					},
+				)
+			})
+		})
 	})
 }
 
-func (a *App) renderRecentDetailPane(c *ui.Context) {
+func (a *App) renderRecentDetailPane() {
 	switch a.recentSelectedKind {
 	case config.RecordKindItem:
-		a.renderItemDetailWithOpts(c, itemDetailPaneOpts{
+		a.renderItemDetailWithOpts(itemDetailPaneOpts{
 			keyPrefix:       "recent-item",
 			showOpenInMain:  true,
 			detail:          a.recentItemDetail,
 			activeRecipeIdx: &a.recentItemRecipeIdx,
-			scroll:          &a.recentItemScroll,
+			scroll:          a.recentItemScroll,
 			onJumpItem:      a.inspectItemFromOtherTab,
 			onJumpQuest:     a.inspectQuestFromOtherTab,
 			onJumpLeve:      a.inspectLeveFromOtherTab,
 		})
 	case config.RecordKindQuest:
-		a.renderQuestDetailWithOpts(c, questDetailPaneOpts{
+		a.renderQuestDetailWithOpts(questDetailPaneOpts{
 			keyPrefix:        "recent-quest",
 			showOpenInMain:   true,
 			quest:            a.recentQuest,
@@ -778,82 +783,82 @@ func (a *App) renderRecentDetailPane(c *ui.Context) {
 			cutscenesLoading: a.recentQuestCutscenesLoading,
 			summaryOpen:      &a.recentQuestSummaryOpen,
 			dialogueOpen:     &a.recentQuestDialogueOpen,
-			scroll:           &a.recentQuestScroll,
+			scroll:           a.recentQuestScroll,
 			onJumpItem:       a.inspectItemFromOtherTab,
 			onJumpQuest:      a.inspectQuestFromOtherTab,
 			onJumpBGM:        a.inspectBGMFromOtherTab,
 		})
 	case config.RecordKindLeve:
-		a.renderLeveDetailWithOpts(c, leveDetailPaneOpts{
+		a.renderLeveDetailWithOpts(leveDetailPaneOpts{
 			keyPrefix:      "recent-leve",
 			showOpenInMain: true,
 			leve:           a.recentLeve,
-			scroll:         &a.recentLeveScroll,
+			scroll:         a.recentLeveScroll,
 			onJumpItem:     a.inspectItemFromOtherTab,
 		})
 	case config.RecordKindDuty:
-		a.renderDutyDetailWithOpts(c, dutyDetailPaneOpts{
+		a.renderDutyDetailWithOpts(dutyDetailPaneOpts{
 			keyPrefix:      "recent-duty",
 			showOpenInMain: true,
 			duty:           a.recentDuty,
-			scroll:         &a.recentDutyScroll,
+			scroll:         a.recentDutyScroll,
 			onJumpItem:     a.inspectItemFromOtherTab,
 			onJumpQuest:    a.inspectQuestFromOtherTab,
 			onJumpDuty:     a.inspectDutyFromOtherTab,
 			onJumpBGM:      a.inspectBGMFromOtherTab,
 		})
 	case config.RecordKindMount:
-		a.renderMountDetailWithOpts(c, mountDetailPaneOpts{
+		a.renderMountDetailWithOpts(mountDetailPaneOpts{
 			keyPrefix:      "recent-mount",
 			showOpenInMain: true,
 			mount:          a.recentMount,
-			scroll:         &a.recentMountScroll,
+			scroll:         a.recentMountScroll,
 			onJumpItem:     a.inspectItemFromOtherTab,
 			onJumpBGM:      a.inspectBGMFromOtherTab,
 		})
 	case config.RecordKindCompanion:
-		a.renderCompanionDetailWithOpts(c, companionDetailPaneOpts{
+		a.renderCompanionDetailWithOpts(companionDetailPaneOpts{
 			keyPrefix:      "recent-companion",
 			showOpenInMain: true,
 			companion:      a.recentCompanion,
-			scroll:         &a.recentCompanionScroll,
+			scroll:         a.recentCompanionScroll,
 			onJumpItem:     a.inspectItemFromOtherTab,
 		})
 	case config.RecordKindTripleTriadCard:
-		a.renderTripleTriadDetailWithOpts(c, tripleTriadDetailPaneOpts{
+		a.renderTripleTriadDetailWithOpts(tripleTriadDetailPaneOpts{
 			keyPrefix:      "recent-tt",
 			showOpenInMain: true,
 			card:           a.recentTTCard,
-			scroll:         &a.recentTTScroll,
+			scroll:         a.recentTTScroll,
 			onJumpItem:     a.inspectItemFromOtherTab,
 			onJumpQuest:    a.inspectQuestFromOtherTab,
 			onJumpDuty:     a.inspectDutyFromOtherTab,
 			onJumpAch:      a.inspectAchievementFromOtherTab,
 		})
 	case config.RecordKindAction:
-		a.renderActionDetailWithOpts(c, actionDetailPaneOpts{
+		a.renderActionDetailWithOpts(actionDetailPaneOpts{
 			keyPrefix:      "recent-action",
 			showOpenInMain: true,
 			action:         a.recentAction,
-			scroll:         &a.recentActionScroll,
+			scroll:         a.recentActionScroll,
 			onJumpQuest:    a.inspectQuestFromOtherTab,
 			onJumpAction:   a.inspectActionFromOtherTab,
 		})
 	case config.RecordKindBGM, config.RecordKindOrchestrion:
 		targetKind := a.recentSelectedKind
 		targetID := a.recentSelectedID
-		a.renderMusicDetailWithOpts(c, musicDetailPaneOpts{
+		a.renderMusicDetailWithOpts(musicDetailPaneOpts{
 			keyPrefix:      "recent-music",
 			showOpenInMain: true,
 			entry:          a.recentMusicDetail,
 			slot:           &a.recentMusicAudioSlot,
-			scroll:         &a.recentMusicScroll,
+			scroll:         a.recentMusicScroll,
 			isStillCurrent: func() bool { return a.recentSelectedKind == targetKind && a.recentSelectedID == targetID },
 			onJumpQuest:    a.inspectQuestFromOtherTab,
 		})
 	default:
-		kitPanel(c, a.panelRadius(c)).Grow(1).Shrink(1).FillHeight().Children(func() {
-			kitEmpty(c, icoClock, a.t("recent.detail_empty_title"), a.t("recent.detail_empty_desc"), nil)
+		kitPanel(a.panelRadius()).Style(s.Grow(1), s.Shrink(1), s.Height(s.Fill)).Children(func() {
+			kitEmpty(icoClock, a.t("recent.detail_empty_title"), a.t("recent.detail_empty_desc"), nil)
 		})
 	}
 }

@@ -39,7 +39,7 @@ jobs:
 
       - name: Check Go formatting (gofmt)
         run: |
-          UNFORMATTED=$(gofmt -l main.go schemas_embed.go resources internal)
+          UNFORMATTED=$(gofmt -l main.go schemas_embed.go resources internal cmd)
           if [ -n "$UNFORMATTED" ]; then
             echo "以下 Go 文件未通过 gofmt 格式化检查:"
             echo "$UNFORMATTED"
@@ -50,13 +50,13 @@ jobs:
         run: go mod verify
 
       - name: Run go vet
-        run: go vet . ./internal/...
+        run: go vet . ./internal/... ./cmd/...
 
       - name: Run MyGo static analyzer (mygo vet)
         run: go tool mygo vet .
 
       - name: Run unit and headless Native UI tests
-        run: go test -race -v -count=1 . ./internal/...
+        run: go test -race -v -count=1 . ./internal/... ./cmd/...
 
   build-check:
     name: Build Windows (${{ matrix.arch }})
@@ -86,7 +86,8 @@ jobs:
           GOFLAGS: -tags=mygo_nowebview
         run: |
           VERSION=$(jq -r '.version' mygo.json)
-          MYGO_LDFLAGS="-X main.appVersion=${VERSION}" go tool mygo build -platform "windows/${{ matrix.arch }}"
+          MYGO_LDFLAGS="-X main.appVersion=${VERSION}" go tool mygo build -skip-installer -platform "windows/${{ matrix.arch }}"
+          go run ./cmd/pack-installer -arch "${{ matrix.arch }}" -version "${VERSION}"
           ls -lh "build/windows-${{ matrix.arch }}"
 
       - name: Verify expected Windows outputs

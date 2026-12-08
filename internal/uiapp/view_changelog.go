@@ -8,6 +8,7 @@ import (
 
 	"github.com/InfSein/xiv-explorer/internal/changelog"
 	"github.com/InfSein/xiv-explorer/internal/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -69,7 +70,7 @@ func (a *App) resetChangelogFilters() {
 	a.changelogSearch = ""
 	a.changelogCatFilter = "all"
 	a.changelogVerFilter = ""
-	a.changelogScroll.Y = 0
+	resetScroll(a.changelogScroll)
 }
 
 func (a *App) changelogCategoryLabel(kind changelog.CategoryKind) string {
@@ -88,7 +89,7 @@ func (a *App) changelogCategoryLabel(kind changelog.CategoryKind) string {
 }
 
 // changelogCategoryTitleColor 返回更新日志章节标题的语义文字色。
-func changelogCategoryTitleColor(t uiTokens, kind changelog.CategoryKind) ui.Color {
+func changelogCategoryTitleColor(t uiTokens, kind changelog.CategoryKind) s.Color {
 	switch kind {
 	case changelog.CategoryAdded:
 		return t.successText
@@ -161,8 +162,8 @@ func filterChangelogReleases(releases []changelog.Release, verFilter, catFilter,
 	return out
 }
 
-func (a *App) renderChangelogView(c *ui.Context) {
-	t := themeOf(c)
+func (a *App) renderChangelogView() {
+	t := themeOf()
 	doc, ok := a.loadCurrentChangelog()
 	releases := doc.NonEmptyReleases()
 
@@ -184,23 +185,23 @@ func (a *App) renderChangelogView(c *ui.Context) {
 		}
 	}
 
-	filtered := filterChangelogReleases(releases, a.changelogVerFilter, a.changelogCatFilter, a.changelogSearch)
-
-	kitPanel(c, a.panelRadius(c)).Fill().Children(func() {
+	kitPanel(a.panelRadius()).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		// 1. 统一页头：标题 + 版本选择 + 搜索框 + 分类筛选
-		ui.Column(c).FillWidth().Padding(12, 16, 10, 16).Gap(8).
-			BorderWidth(0, 0, hairline, 0).BorderColor(t.border).Children(func() {
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Wrap().Gap(8).Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-					ui.Text(c, a.t("changelog.title")).FontSize(t.text.base).FontWeight(600).TextColor(t.foreground).SingleLine()
+		ui.Column().Style(s.Width(s.Fill), s.Padding(12, 16, 10, 16), s.Gap(8), s.BorderColor(t.border), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Wrap(true), s.Gap(8)).Children(func() {
+				ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+					ui.Text(a.t("changelog.title")).Style(s.FontSize(t.text.base), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true))
 				})
 
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-					if a.hasChangelogFilter() {
-						if kitButton(c, "cl-reset", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}) {
-							a.resetChangelogFilters()
+				ui.Row().Style(s.Gap(8), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+					ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+						if a.hasChangelogFilter() {
+							kitButton("cl-reset", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
+								a.resetChangelogFilters()
+								a.markDirty()
+							})
 						}
-					}
+					})
 
 					verOpts := []selectOption[string]{{value: "", label: a.t("changelog.all_versions")}}
 					for _, rel := range releases {
@@ -212,81 +213,89 @@ func (a *App) renderChangelogView(c *ui.Context) {
 						}
 						verOpts = append(verOpts, selectOption[string]{value: rel.Version, label: lbl})
 					}
-					if kitSelect(c, "cl-ver-select", &a.changelogVerFilter, verOpts, 186, 236, true) {
-						a.changelogScroll.Y = 0
-					}
+					kitSelect("cl-ver-select", &a.changelogVerFilter, verOpts, 186, 236, true, func() {
+						resetScroll(a.changelogScroll)
+						a.markDirty()
+					})
 				})
 			})
 
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Wrap().Gap(8).Children(func() {
-				ui.Box(c).Grow(1).MinWidth(200).MaxWidth(360).Children(func() {
-					a.renderPageSearchInput(c, "changelog-page-search", &a.changelogSearch, a.t("changelog.search_placeholder"), a.t("changelog.search_label"), func() {
-						a.changelogScroll.Y = 0
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Wrap(true), s.Gap(8)).Children(func() {
+				ui.Box().Style(s.Grow(1), s.MinWidth(200), s.MaxWidth(360)).Children(func() {
+					a.renderPageSearchInput("changelog-page-search", &a.changelogSearch, a.t("changelog.search_placeholder"), a.t("changelog.search_label"), func() {
+						resetScroll(a.changelogScroll)
 					})
 				})
 
-				ui.Row(c).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
-					if kitToggleChip(c, "cl-cat-all", a.t("changelog.cat_all"), formatInt(totalEntries), a.changelogCatFilter == "all", nil) {
+				ui.Row().Style(s.Gap(4), s.Wrap(true), s.Align(s.Center)).Children(func() {
+					kitToggleChip("cl-cat-all", a.t("changelog.cat_all"), formatInt(totalEntries), a.changelogCatFilter == "all", nil).OnClick(func() {
 						a.changelogCatFilter = "all"
-						a.changelogScroll.Y = 0
-					}
+						resetScroll(a.changelogScroll)
+						a.markDirty()
+					})
 					for _, def := range changelogCategoryDefs {
 						cnt := catCounts[def.kind]
 						if cnt == 0 && a.changelogCatFilter != def.key {
 							continue
 						}
-						if kitToggleChip(c, "cl-cat-"+def.key, a.changelogCategoryLabel(def.kind), formatInt(cnt), a.changelogCatFilter == def.key, nil) {
+						kitToggleChip("cl-cat-"+def.key, a.changelogCategoryLabel(def.kind), formatInt(cnt), a.changelogCatFilter == def.key, nil).OnClick(func() {
 							a.changelogCatFilter = def.key
-							a.changelogScroll.Y = 0
-						}
+							resetScroll(a.changelogScroll)
+							a.markDirty()
+						})
 					}
 				})
 			})
 		})
 
-		// 2. 主内容区
-		if !ok {
-			kitEmpty(c, icoChangelog, a.t("changelog.load_error_title"), a.changelogErr, nil)
-			return
-		}
-		if len(filtered) == 0 {
-			kitEmpty(c, icoChangelog, a.t("changelog.empty_title"), a.t("changelog.empty_desc"), func() {
-				if a.hasChangelogFilter() {
-					if kitButton(c, "cl-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
-						a.resetChangelogFilters()
-					}
+		// 2. 主内容区（随 searchRev 局部刷新，保持页头搜索框焦点）
+		ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+			ui.Column().Style(s.Grow(1), s.Shrink(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+				if !ok {
+					kitEmpty(icoChangelog, a.t("changelog.load_error_title"), a.changelogErr, nil)
+					return
 				}
-			})
-			return
-		}
-
-		cleanAppVer := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(a.appVersion), "v"), "V")
-
-		ui.Scroll(c.Key("changelog-scroll")).TrackScroll(&a.changelogScroll).Grow(1).Shrink(1).FillWidth().Children(func() {
-			ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(20, 24, 32, 24).Children(func() {
-				ui.Column(c).FillWidth().MaxWidth(760).Gap(16).Children(func() {
-					if !a.hasChangelogFilter() && len(doc.IntroSpans) > 0 {
-						kitBlock(c, ui.Row(c).FillWidth().Padding(10, 14).Gap(10).AlignItems(ui.Center), toneCard).Children(func() {
-							ui.Icon(c, icoInfo).Size(iconSm, iconSm).Shrink(0).TextColor(t.primary)
-							ui.Box(c).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-								renderChangelogRichText(c, doc.IntroSpans, t.text.xs, 400, t.subdued, lineProse, t)
+				filtered := filterChangelogReleases(releases, a.changelogVerFilter, a.changelogCatFilter, a.changelogSearch)
+				if len(filtered) == 0 {
+					kitEmpty(icoChangelog, a.t("changelog.empty_title"), a.t("changelog.empty_desc"), func() {
+						if a.hasChangelogFilter() {
+							kitButton("cl-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
+								a.resetChangelogFilters()
+								a.markDirty()
 							})
-						})
-					}
+						}
+					})
+					return
+				}
 
-					for _, rel := range filtered {
-						a.renderChangelogReleaseCard(c, t, rel, cleanAppVer, latestReleasedVer)
-					}
+				cleanAppVer := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(a.appVersion), "v"), "V")
+
+				ui.ScrollView().Key("changelog-scroll").TrackScroll(a.changelogScroll).Style(s.Grow(1), s.Shrink(1), s.Width(s.Fill)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(20, 24, 32, 24)).Children(func() {
+						ui.Column().Style(s.Width(s.Fill), s.MaxWidth(760), s.Gap(16)).Children(func() {
+							if !a.hasChangelogFilter() && len(doc.IntroSpans) > 0 {
+								kitBlock(ui.Row().Style(s.Width(s.Fill), s.Padding(10, 14), s.Gap(10), s.Align(s.Center)), toneCard).Children(func() {
+									ui.Icon(icoInfo).Style(s.Width(iconSm), s.Height(iconSm), s.NoShrink(true), s.TextColor(t.primary))
+									ui.Box().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
+										renderChangelogRichText(doc.IntroSpans, t.text.xs, 400, t.subdued, lineProse, t)
+									})
+								})
+							}
+
+							for _, rel := range filtered {
+								a.renderChangelogReleaseCard(t, rel, cleanAppVer, latestReleasedVer)
+							}
+						})
+					})
 				})
 			})
 		})
 	})
 }
 
-func (a *App) renderChangelogReleaseCard(c *ui.Context, t uiTokens, rel changelog.Release, cleanAppVer, latestReleasedVer string) {
+func (a *App) renderChangelogReleaseCard(t uiTokens, rel changelog.Release, cleanAppVer, latestReleasedVer string) {
 	collapsed := a.changelogCollapsed[rel.Version]
-	card := ui.Column(c.Key("cl-rel-"+rel.Version)).FillWidth().Radius(t.radius.xl).
-		Background(t.background).Border(hairline, t.border).Clip()
+	card := ui.Column().Key("cl-rel-"+rel.Version).Style(s.Width(s.Fill), s.Radius(t.radius.xl), s.Background(t.background), s.BorderWidth(hairline), s.BorderColor(t.border), s.Overflow(s.Clip))
 
 	card.Children(func() {
 		toggleIco := icoChevronDown
@@ -297,37 +306,30 @@ func (a *App) renderChangelogReleaseCard(c *ui.Context, t uiTokens, rel changelo
 		}
 
 		// 整条版本卡头栏可点击展开/收起，用克制的纯文本汇总替代多枚彩色统计胶囊
-		hdr := ui.ButtonBase(c.Key("cl-toggle-"+rel.Version)).Label(toggleTip).
-			FillWidth().Padding(13, 18).Gap(12).Background(t.card).
-			Justify(ui.SpaceBetween).AlignItems(ui.Center).
-			Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
-		if hdr.Hovered() {
-			hdr.Background(t.hover)
-		}
+		hdr := ui.ButtonBase().Key("cl-toggle-"+rel.Version).Label(toggleTip).
+			Style(s.Width(s.Fill), s.Padding(13, 18), s.Gap(12), s.Background(t.card), s.Hover(s.Background(t.hover)), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Cursor(s.CursorPointer), colorTransition(motionFast))
 		if !collapsed {
-			hdr.BorderWidth(0, 0, hairline, 0).BorderColor(t.border)
+			hdr.Style(s.BorderWidth(0, 0, hairline, 0), s.BorderColor(t.border))
 		}
 		hdr.Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Grow(1).Shrink(1).Children(func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true), s.Grow(1), s.Shrink(1)).Children(func() {
 				if rel.IsUnreleased {
-					ui.Text(c, a.t("changelog.unreleased_title")).FontSize(t.text.xl).FontWeight(600).
-						LetterSpacing(-0.3).TextColor(t.foreground).SingleLine()
-					drawPill(c, a.t("changelog.badge_unreleased"), pillWarning)
+					ui.Text(a.t("changelog.unreleased_title")).Style(s.FontSize(t.text.xl), s.FontWeight(600), s.LetterSpacing(-0.3), s.TextColor(t.foreground), s.SingleLine(true))
+					drawPill(a.t("changelog.badge_unreleased"), pillWarning)
 				} else {
-					numText(c, "v"+rel.Version).FontSize(t.text.xl).FontWeight(600).
-						LetterSpacing(-0.3).TextColor(t.foreground).SingleLine()
+					numText("v"+rel.Version).Style(s.FontSize(t.text.xl), s.FontWeight(600), s.LetterSpacing(-0.3), s.TextColor(t.foreground), s.SingleLine(true))
 					if cleanAppVer != "" && rel.Version == cleanAppVer {
-						drawPill(c, a.t("changelog.badge_current"), pillPositive)
+						drawPill(a.t("changelog.badge_current"), pillPositive)
 					} else if latestReleasedVer != "" && rel.Version == latestReleasedVer {
-						drawPill(c, a.t("changelog.badge_latest"), pillAccent)
+						drawPill(a.t("changelog.badge_latest"), pillAccent)
 					}
 				}
 				if rel.Date != "" {
-					numText(c, rel.Date).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
+					numText(rel.Date).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
 				}
 			})
 
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Shrink(0).Children(func() {
+			ui.Row().Style(s.Gap(10), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 				var summaryParts []string
 				for _, sec := range rel.Sections {
 					cntStr := formatInt(len(sec.Items))
@@ -343,28 +345,29 @@ func (a *App) renderChangelogReleaseCard(c *ui.Context, t uiTokens, rel changelo
 					}
 				}
 				if len(summaryParts) > 0 {
-					numText(c, strings.Join(summaryParts, " · ")).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
+					numText(strings.Join(summaryParts, " · ")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
 				}
-				ui.Icon(c, toggleIco).Size(iconSm, iconSm).Shrink(0).TextColor(t.muted)
+				ui.Icon(toggleIco).Style(s.Width(iconSm), s.Height(iconSm), s.NoShrink(true), s.TextColor(t.muted))
 			})
 		})
-		if hdr.Clicked() {
+		hdr.OnClick(func() {
 			if a.changelogCollapsed == nil {
 				a.changelogCollapsed = make(map[string]bool)
 			}
 			a.changelogCollapsed[rel.Version] = !collapsed
-		}
+			a.markContentDirty()
+		})
 
 		if collapsed {
 			return
 		}
 
 		// 版本正文区：扁平语义小标题 + 清晰缩进列表，避免卡片内再套彩色横幅框
-		ui.Column(c).FillWidth().Padding(16, 18, 18, 18).Gap(18).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Padding(16, 18, 18, 18), s.Gap(18)).Children(func() {
 			for i, sec := range rel.Sections {
-				col := ui.Column(c).FillWidth().Gap(10)
+				col := ui.Column().Style(s.Width(s.Fill), s.Gap(10))
 				if i > 0 {
-					col.Padding(14, 0, 0, 0).BorderWidth(hairline, 0, 0, 0).BorderColor(t.border)
+					col.Style(s.Padding(14, 0, 0, 0), s.BorderWidth(hairline, 0, 0, 0), s.BorderColor(t.border))
 				}
 				col.Children(func() {
 					secText := changelogCategoryTitleColor(t, sec.Kind)
@@ -372,11 +375,11 @@ func (a *App) renderChangelogReleaseCard(c *ui.Context, t uiTokens, rel changelo
 					if heading == "" {
 						heading = a.changelogCategoryLabel(sec.Kind)
 					}
-					ui.Text(c, heading).FontSize(t.text.sm).FontWeight(600).TextColor(secText).SingleLine()
+					ui.Text(heading).Style(s.FontSize(t.text.sm), s.FontWeight(600), s.TextColor(secText), s.SingleLine(true))
 
-					ui.Column(c).FillWidth().Padding(0, 4, 0, 4).Gap(10).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Padding(0, 4, 0, 4), s.Gap(10)).Children(func() {
 						for _, item := range sec.Items {
-							renderChangelogItem(c, t, item)
+							renderChangelogItem(t, item)
 						}
 					})
 				})
@@ -385,34 +388,34 @@ func (a *App) renderChangelogReleaseCard(c *ui.Context, t uiTokens, rel changelo
 	})
 }
 
-func renderChangelogItem(c *ui.Context, t uiTokens, item changelog.ChangeItem) {
-	ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Start).Children(func() {
+func renderChangelogItem(t uiTokens, item changelog.ChangeItem) {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Start)).Children(func() {
 		// 中性小圆点与首行文本中线垂直对齐，避免与章节分组头在视觉上混为一谈
-		ui.Box(c).Width(8).Height(20).Shrink(0).Center().Children(func() {
-			ui.Box(c).Size(4, 4).Radius(t.radius.full).Background(t.idle)
+		ui.Box().Style(s.Width(8), s.Height(20), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			ui.Box().Style(s.Width(4), s.Height(4), s.Radius(t.radius.full), s.Background(t.idle))
 		})
 
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(4).Children(func() {
+		ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(4)).Children(func() {
 			hasTitle := len(item.TitleSpans) > 0
 			if hasTitle {
-				renderChangelogRichText(c, item.TitleSpans, t.text.sm, 600, t.foreground, lineUI, t)
+				renderChangelogRichText(item.TitleSpans, t.text.sm, 600, t.foreground, lineUI, t)
 			}
 			if len(item.BodySpans) > 0 {
 				bodyCol := t.subdued
 				if !hasTitle {
 					bodyCol = t.foreground
 				}
-				renderChangelogRichText(c, item.BodySpans, t.text.sm, 400, bodyCol, lineProse, t)
+				renderChangelogRichText(item.BodySpans, t.text.sm, 400, bodyCol, lineProse, t)
 			}
 			if len(item.SubItems) > 0 {
-				ui.Column(c).FillWidth().Padding(4, 0, 0, 2).Gap(6).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(4, 0, 0, 2), s.Gap(6)).Children(func() {
 					for _, sub := range item.SubItems {
-						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Start).Children(func() {
-							ui.Box(c).Width(10).Height(19).Shrink(0).Center().Children(func() {
-								ui.Box(c).Size(5, 5).Radius(t.radius.full).Border(strokeWidth, t.muted)
+						ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Start)).Children(func() {
+							ui.Box().Style(s.Width(10), s.Height(19), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+								ui.Box().Style(s.Width(5), s.Height(5), s.Radius(t.radius.full), s.BorderWidth(strokeWidth), s.BorderColor(t.muted))
 							})
-							ui.Box(c).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-								renderChangelogRichText(c, sub.Spans, t.text.xs, 400, t.subdued, lineProse, t)
+							ui.Box().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
+								renderChangelogRichText(sub.Spans, t.text.xs, 400, t.subdued, lineProse, t)
 							})
 						})
 					}
@@ -426,29 +429,21 @@ func toChangelogUISpan(sp changelog.InlineSpan, fontSize float32, t uiTokens) ui
 	switch sp.Kind {
 	case changelog.SpanCode:
 		return ui.Span{
-			Text:            sp.Text,
-			Size:            max(t.text.micro, fontSize-1),
-			Weight:          500,
-			Color:           t.foreground,
-			Background:      t.tint(1.35),
-			Radius:          t.radius.sm,
-			PaddingX:        4,
-			PaddingY:        1,
-			NoLetterSpacing: true,
-			Features:        "tnum",
+			Text:  sp.Text,
+			Style: s.Of(s.LetterSpacing(0), s.FontSize(max(t.text.micro, fontSize-1)), s.FontWeight(500), s.TextColor(t.foreground), s.Background(t.tint(1.35)), s.Radius(t.radius.sm), s.FontFeatures("tnum"), s.Padding(1, 4)),
 		}
 	case changelog.SpanBold:
 		return ui.Span{
-			Text:   sp.Text,
-			Weight: 600,
-			Color:  t.foreground,
+			Text: sp.Text,
+			Style: s.Of(s.FontWeight(600),
+				s.TextColor(t.foreground)),
 		}
 	default:
 		return ui.Span{Text: sp.Text}
 	}
 }
 
-func renderChangelogRichText(c *ui.Context, spans []changelog.InlineSpan, fontSize float32, baseWeight int, baseColor ui.Color, lh float32, t uiTokens) {
+func renderChangelogRichText(spans []changelog.InlineSpan, fontSize float32, baseWeight int, baseColor s.Color, lh float32, t uiTokens) {
 	if len(spans) == 0 {
 		return
 	}
@@ -464,24 +459,22 @@ func renderChangelogRichText(c *ui.Context, spans []changelog.InlineSpan, fontSi
 		for _, sp := range spans {
 			uiSpans = append(uiSpans, toChangelogUISpan(sp, fontSize, t))
 		}
-		ui.RichText(c, uiSpans...).FontSize(fontSize).FontWeight(baseWeight).TextColor(baseColor).
-			LineHeight(lh).FontFeatures("tnum").Selectable().FillWidth()
+		ui.Spans(uiSpans).Style(s.FontSize(fontSize), s.FontWeight(s.Weight(baseWeight)), s.TextColor(baseColor), s.LineHeight(lh), s.FontFeatures("tnum"), s.Width(s.Fill)).Selectable()
 		return
 	}
 
-	rt := ui.RichText(c).FontSize(fontSize).FontWeight(baseWeight).TextColor(baseColor).
-		LineHeight(lh).FontFeatures("tnum").Selectable().FillWidth()
+	rt := ui.RichText(func() {}).Style(s.FontSize(fontSize), s.FontWeight(s.Weight(baseWeight)), s.TextColor(baseColor), s.LineHeight(lh), s.FontFeatures("tnum"), s.Width(s.Fill)).Selectable()
 	rt.Children(func() {
 		for _, sp := range spans {
 			switch sp.Kind {
 			case changelog.SpanLink:
-				ui.Link(c, sp.Text, sp.URL).TextColor(t.primary).Underline()
+				ui.Link(sp.Text, sp.URL).Style(s.TextColor(t.primary), s.Underline(true))
 			case changelog.SpanBold:
-				ui.Text(c, sp.Text).FontWeight(600).TextColor(t.foreground)
+				ui.Text(sp.Text).Style(s.FontWeight(600), s.TextColor(t.foreground))
 			case changelog.SpanCode:
-				ui.RichText(c, toChangelogUISpan(sp, fontSize, t))
+				ui.Spans([]ui.Span{toChangelogUISpan(sp, fontSize, t)})
 			default:
-				ui.Text(c, sp.Text)
+				ui.Text(sp.Text)
 			}
 		}
 	})

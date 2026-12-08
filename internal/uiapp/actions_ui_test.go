@@ -525,6 +525,7 @@ func TestActionAndTraitCardWidthsUniformAcrossIncompleteRows(t *testing.T) {
 	// 切换到 PvE 职业特性，校验特性卡片尾行单卡与满行 4 卡宽度一致
 	app.actionMode = "pve"
 	app.actionPvESubTab = "trait"
+	app.SyncUI()
 	tt.Frame()
 	tt.Frame()
 
@@ -644,7 +645,7 @@ func TestActionsExportModalInteractionAndViewport(t *testing.T) {
 		t.Fatalf("PvP 全部导出预览异常: mode=%q texts=%v", app.actionExportMode, tt.Texts())
 	}
 
-	tt.SetSize(1024, 640)
+	tt.Resize(1024, 640)
 	tt.Frame()
 	if !tt.HasText("导出到目录") || !tt.HasText("打包为 ZIP") {
 		t.Fatalf("1024×640 下导出弹窗底部按钮缺失: %v", tt.Texts())

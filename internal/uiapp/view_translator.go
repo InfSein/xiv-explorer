@@ -12,6 +12,7 @@ import (
 	"github.com/InfSein/xiv-explorer/internal/ai"
 	"github.com/InfSein/xiv-explorer/internal/config"
 	"github.com/InfSein/xiv-explorer/internal/gamedata"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -307,9 +308,10 @@ func (a *App) MatchTranslatorGlossary() {
 		a.transMissingTargetDB = res.MissingTargetDB
 		a.transMatchMs = res.ElapsedMs
 		a.transTermFilter = ""
-		a.transGlossaryScroll.Y = 0
+		resetScroll(a.transGlossaryScroll)
 
 		a.transTerms = a.applyTranslatorGlossarySelection(res.Terms, srcLang, dstLang)
+		a.markDirty()
 	}
 
 	if a.win == nil {
@@ -347,7 +349,7 @@ func (a *App) StartTranslation() {
 	a.transError = ""
 	a.transResultText = ""
 	a.transStartedAt = time.Now()
-	a.transResultScroll.Y = 0
+	resetScroll(a.transResultScroll)
 	a.transActiveHistoryID = ""
 
 	a.persistTranslatorTermPreferences()
@@ -383,6 +385,7 @@ func (a *App) StartTranslation() {
 				}
 			}
 		}
+		a.markDirty()
 		return
 	}
 
@@ -432,108 +435,110 @@ func (a *App) StopTranslation() {
 	a.transBusy = false
 }
 
-func (a *App) renderTranslatorView(c *ui.Context) {
-	kitPanel(c, a.panelRadius(c)).Fill().Children(func() {
+func (a *App) renderTranslatorView() {
+	kitPanel(a.panelRadius()).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		// 1. 顶部工具栏：语言方向选择（默认 日 → 中）+ AI 状态与历史/清空
-		a.renderTranslatorHeader(c)
+		a.renderTranslatorHeader()
 
 		// 按需内联提示条（未配置 AI / 单服跨语提示 / 后台索引构建提示 / 错误）
-		a.renderTranslatorBanners(c)
+		a.renderTranslatorBanners()
 
 		// 2. 主工作区（左侧翻译区 + 可展开的右侧历史抽屉）
-		ui.Row(c).Grow(1).Shrink(1).FillWidth().MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).FillHeight().Children(func() {
+		ui.Row().Style(s.Grow(1), s.Shrink(1), s.Width(s.Fill), s.MinHeight(0), s.Align(s.Stretch)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
 				// 上半区：原文与译文左右 50/50 并排
-				ui.Row(c).Grow(1.15).Shrink(1).FillWidth().MinHeight(200).AlignItems(ui.Stretch).Children(func() {
-					a.renderTranslatorSourcePane(c)
-					kitSeparator(c, true).FillHeight()
-					a.renderTranslatorResultPane(c)
+				ui.Row().Style(s.Grow(1.15), s.Shrink(1), s.Width(s.Fill), s.MinHeight(200), s.Align(s.Stretch)).Children(func() {
+					a.renderTranslatorSourcePane()
+					kitSeparator(true).Style(s.Height(s.Fill))
+					a.renderTranslatorResultPane()
 				})
 
-				kitSeparator(c, false)
+				kitSeparator(false)
 
 				// 下半区：匹配术语表（同名原文互斥 0~1 勾选并记忆选择）
-				a.renderTranslatorGlossaryPane(c)
+				a.renderTranslatorGlossaryPane()
 			})
 
 			if a.transHistoryOpen {
-				kitSeparator(c, true).FillHeight()
-				a.renderTranslatorHistoryPane(c)
+				kitSeparator(true).Style(s.Height(s.Fill))
+				a.renderTranslatorHistoryPane()
 			}
 		})
 	})
 }
 
-func (a *App) renderTranslatorHistoryPane(c *ui.Context) {
-	t := themeOf(c)
+func (a *App) renderTranslatorHistoryPane() {
+	t := themeOf()
 	recs := a.aiHistory.Translations
-	ui.Column(c.Key("trans-history-drawer")).Width(300).Shrink(0).FillHeight().Background(t.sidebar).Children(func() {
-		ui.Row(c).FillWidth().Padding(10, 12).Gap(6).Justify(ui.SpaceBetween).AlignItems(ui.Center).
-			BorderWidth(0, 0, hairline, 0).BorderColor(t.border).Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Grow(1).Shrink(1).Children(func() {
-				ui.Text(c, a.t("translator.history_title")).FontSize(t.text.xs).FontWeight(600).TextColor(t.foreground).SingleLine()
+	ui.Column().Key("trans-history-drawer").Style(s.Width(300), s.NoShrink(true), s.Height(s.Fill), s.Background(t.sidebar)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Padding(10, 12), s.Gap(6), s.Justify(s.SpaceBetween), s.Align(s.Center), s.BorderColor(t.border), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
+			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Grow(1), s.Shrink(1)).Children(func() {
+				ui.Text(a.t("translator.history_title")).Style(s.FontSize(t.text.xs), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true))
 				if len(recs) > 0 {
-					numTextf(c, "(%d)", len(recs)).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+					numTextf("(%d)", len(recs)).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true))
 				}
 			})
-			ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+			ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 				if len(recs) > 0 {
-					if kitButton(c, "trans-hist-clear", a.t("translator.history_clear_all"), btnOpts{variant: btnGhost, size: btnSizeXs, disabled: a.transBusy}) {
+					kitButton("trans-hist-clear", a.t("translator.history_clear_all"), btnOpts{variant: btnGhost, size: btnSizeXs, disabled: a.transBusy}).OnClick(func() {
 						a.clearTranslatorHistory()
-					}
+						a.markDirty()
+					})
 				}
-				if kitIconButton(c, "trans-hist-close", icoClose, a.t("common.close"), btnOpts{variant: btnGhost, size: btnSizeXs}) {
+				kitIconButton("trans-hist-close", icoClose, a.t("common.close"), btnOpts{variant: btnGhost, size: btnSizeXs}).OnClick(func() {
 					a.transHistoryOpen = false
-				}
+					a.markDirty()
+				})
 			})
 		})
 
 		if len(recs) == 0 {
-			kitEmpty(c, icoClock, a.t("translator.history_empty"), "", nil)
+			kitEmpty(icoClock, a.t("translator.history_empty"), "", nil)
 			return
 		}
 
-		ui.Scroll(c.Key("trans-history-scroll")).TrackScroll(&a.transHistoryScroll).Grow(1).FillWidth().Children(func() {
-			ui.Column(c).FillWidth().Padding(8).Gap(6).Children(func() {
+		ui.ScrollView().Key("trans-history-scroll").TrackScroll(a.transHistoryScroll).Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(8), s.Gap(6)).Children(func() {
 				for _, rec := range recs {
 					isCur := a.transActiveHistoryID == rec.ID
-					card := ui.Row(c.Key("trans-hist-card-"+rec.ID)).FillWidth().Padding(8, 10).Gap(6).Radius(t.radius.md).
-						Border(hairline, t.border).AlignItems(ui.Start)
+					card := ui.Row().Key("trans-hist-card-"+rec.ID).Style(s.Width(s.Fill), s.Padding(8, 10), s.Gap(6), s.Radius(t.radius.md), s.BorderWidth(hairline), s.BorderColor(t.border), s.Align(s.Start))
 					if isCur {
-						card.Background(t.tint(1.75)).Border(hairline, t.primary)
+						card.Style(s.Background(t.tint(1.75)), s.BorderColor(t.primary))
 					} else {
-						card.Background(t.card)
+						card.Style(s.Background(t.card))
 					}
 					card.Children(func() {
-						bodyBtn := ui.ButtonBase(c.Key("trans-hist-load-" + rec.ID)).Label(collapseHistoryPreview(rec.SourceText, 24)).
-							Grow(1).Shrink(1).MinWidth(0).AlignItems(ui.Start).Gap(4).Cursor(ui.CursorPointer)
+						bodyBtn := ui.ButtonBase().Key("trans-hist-load-"+rec.ID).Label(collapseHistoryPreview(rec.SourceText, 24)).
+							Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Align(s.Start), s.Gap(4), s.Cursor(s.CursorPointer))
 						bodyBtn.Children(func() {
-							ui.Column(c).FillWidth().Gap(4).Children(func() {
-								ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(4).Children(func() {
-									ui.Textf(c, "%s → %s", a.translatorLangLabel(rec.SourceLang), a.translatorLangLabel(rec.TargetLang)).
-										FontSize(t.text.micro).FontWeight(600).TextColor(t.primary).SingleLine()
-									numText(c, time.UnixMilli(rec.CreatedAt).Format("01-02 15:04")).
-										FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+							ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+								ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(4)).Children(func() {
+									ui.Textf("%s → %s", a.translatorLangLabel(rec.SourceLang), a.translatorLangLabel(rec.TargetLang)).
+										Style(s.FontSize(t.text.micro), s.FontWeight(600), s.TextColor(t.primary), s.SingleLine(true))
+									numText(time.UnixMilli(rec.CreatedAt).Format("01-02 15:04")).
+										Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true))
 								})
 								if prevSrc := collapseHistoryPreview(rec.SourceText, 36); prevSrc != "" {
-									ui.Text(c, prevSrc).FontSize(t.text.xs).FontWeight(500).TextColor(t.foreground).SingleLine().Shrink(1)
+									ui.Text(prevSrc).Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(t.foreground), s.SingleLine(true), s.Shrink(1))
 								}
 								if prevDst := collapseHistoryPreview(rec.ResultText, 40); prevDst != "" {
-									ui.Text(c, prevDst).FontSize(t.text.micro).TextColor(t.muted).SingleLine().Shrink(1)
+									ui.Text(prevDst).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true), s.Shrink(1))
 								}
 								if len(rec.Terms) > 0 {
-									numText(c, a.tf("translator.history_terms_count", "count", strconv.Itoa(len(rec.Terms)))).
-										FontSize(t.text.micro).TextColor(t.subdued).SingleLine()
+									numText(a.tf("translator.history_terms_count", "count", strconv.Itoa(len(rec.Terms)))).
+										Style(s.FontSize(t.text.micro), s.TextColor(t.subdued), s.SingleLine(true))
 								}
 							})
 						})
-						if bodyBtn.Clicked() {
+						bodyBtn.OnClick(func() {
 							a.loadTranslationRecord(rec.ID)
-						}
+							a.markContentDirty()
+						})
 
-						if kitIconButton(c, "trans-hist-del-"+rec.ID, icoTrash, a.t("translator.history_delete"), btnOpts{variant: btnGhost, size: btnSizeXs}) {
+						kitIconButton("trans-hist-del-"+rec.ID, icoTrash, a.t("translator.history_delete"), btnOpts{variant: btnGhost, size: btnSizeXs}).OnClick(func() {
 							a.deleteTranslationRecord(rec.ID)
-						}
+							a.markDirty()
+						})
 					})
 				}
 			})
@@ -541,48 +546,51 @@ func (a *App) renderTranslatorHistoryPane(c *ui.Context) {
 	})
 }
 
-func (a *App) renderTranslatorHeader(c *ui.Context) {
-	t := themeOf(c)
+func (a *App) renderTranslatorHeader() {
+	t := themeOf()
 	langOpts := a.translatorLangOptions()
 
-	ui.Row(c).FillWidth().Padding(10, 16).Gap(12).Justify(ui.SpaceBetween).AlignItems(ui.Center).
-		BorderWidth(0, 0, hairline, 0).BorderColor(t.border).Children(func() {
-		ui.Row(c).Gap(12).AlignItems(ui.Center).Wrap().Grow(1).Shrink(1).Children(func() {
-			ui.Text(c, a.t("translator.title")).FontSize(t.text.base).FontWeight(600).TextColor(t.foreground).SingleLine()
+	ui.Row().Style(s.Width(s.Fill), s.Padding(10, 16), s.Gap(12), s.Justify(s.SpaceBetween), s.Align(s.Center), s.BorderColor(t.border), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
+		ui.Row().Style(s.Gap(12), s.Align(s.Center), s.Wrap(true), s.Grow(1), s.Shrink(1)).Children(func() {
+			ui.Text(a.t("translator.title")).Style(s.FontSize(t.text.base), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true))
 
 			// 源语言 ⇄ 目标语言组合控件
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 				prevSrc := a.transSrcLang
-				if kitSelect(c, "trans-src-lang", &a.transSrcLang, langOpts, 96, 120, false) {
+				kitSelect("trans-src-lang", &a.transSrcLang, langOpts, 96, 120, false, func() {
 					if a.transSrcLang == a.transDstLang {
 						a.transDstLang = prevSrc
 					}
 					a.transTerms = nil
 					a.transMatchedOnce = false
-				}
-				if kitIconButton(c, "trans-swap-lang", icoSwap, a.t("translator.swap_langs"), btnOpts{variant: btnGhost, size: btnSizeSm}) {
+					a.markDirty()
+				})
+				kitIconButton("trans-swap-lang", icoSwap, a.t("translator.swap_langs"), btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
 					a.transSrcLang, a.transDstLang = a.transDstLang, a.transSrcLang
 					a.transTerms = nil
 					a.transMatchedOnce = false
-				}
+					a.markDirty()
+				})
 				prevDst := a.transDstLang
-				if kitSelect(c, "trans-dst-lang", &a.transDstLang, langOpts, 96, 120, false) {
+				kitSelect("trans-dst-lang", &a.transDstLang, langOpts, 96, 120, false, func() {
 					if a.transDstLang == a.transSrcLang {
 						a.transSrcLang = prevDst
 					}
 					a.transTerms = nil
 					a.transMatchedOnce = false
-				}
+					a.markDirty()
+				})
 			})
 		})
 
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
+		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 			if a.isAIConfigured() {
-				drawPill(c, a.cfg.AI.Model, pillNeutral)
+				drawPill(a.cfg.AI.Model, pillNeutral)
 			} else {
-				if kitButton(c, "trans-go-settings", a.t("settings.ai_go_configure"), btnOpts{variant: btnOutline, size: btnSizeSm, icon: icoSettings}) {
+				kitButton("trans-go-settings", a.t("settings.ai_go_configure"), btnOpts{variant: btnOutline, size: btnSizeSm, icon: icoSettings}).OnClick(func() {
 					a.navigateTab(tabSettings)
-				}
+					a.markDirty()
+				})
 			}
 			histLbl := a.t("translator.history_btn")
 			if n := len(a.aiHistory.Translations); n > 0 {
@@ -592,11 +600,12 @@ func (a *App) renderTranslatorHeader(c *ui.Context) {
 			if a.transHistoryOpen {
 				histVar = btnSecondary
 			}
-			if kitButton(c, "trans-history-toggle", histLbl, btnOpts{variant: histVar, size: btnSizeSm, icon: icoClock}) {
+			kitButton("trans-history-toggle", histLbl, btnOpts{variant: histVar, size: btnSizeSm, icon: icoClock}).OnClick(func() {
 				a.transHistoryOpen = !a.transHistoryOpen
-			}
+				a.markDirty()
+			})
 			hasContent := a.transSourceText != "" || a.transResultText != "" || len(a.transTerms) > 0
-			if kitButton(c, "trans-clear-all", a.t("common.clear"), btnOpts{variant: btnGhost, size: btnSizeSm, disabled: !hasContent || a.transBusy}) {
+			kitButton("trans-clear-all", a.t("common.clear"), btnOpts{variant: btnGhost, size: btnSizeSm, disabled: !hasContent || a.transBusy}).OnClick(func() {
 				a.transSourceText = ""
 				a.transResultText = ""
 				a.transTerms = nil
@@ -604,172 +613,180 @@ func (a *App) renderTranslatorHeader(c *ui.Context) {
 				a.transTermFilter = ""
 				a.transError = ""
 				a.transActiveHistoryID = ""
-			}
+				a.markDirty()
+			})
 		})
 	})
 }
 
-func (a *App) renderTranslatorBanners(c *ui.Context) {
-	t := themeOf(c)
+func (a *App) renderTranslatorBanners() {
+	t := themeOf()
 	showSingleWarn := a.transMissingTargetDB && a.transMatchedOnce
 	showIndexHint := a.isTextIndexPending() && !showSingleWarn
 	if a.transError == "" && !showSingleWarn && !showIndexHint {
 		return
 	}
-	ui.Column(c).FillWidth().Padding(8, 16, 0, 16).Gap(6).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Padding(8, 16, 0, 16), s.Gap(6)).Children(func() {
 		if a.transError != "" {
-			kitAlert(c, toneDanger, a.transError)
+			kitAlert(toneDanger, a.transError)
 		}
 		if showSingleWarn {
-			kitAlert(c, toneWarning, a.t("translator.single_client_warn"))
+			kitAlert(toneWarning, a.t("translator.single_client_warn"))
 		} else if showIndexHint {
-			kitBlock(c, ui.Row(c).FillWidth().Padding(7, 12).Gap(8).AlignItems(ui.Center), toneInfo).Children(func() {
-				ui.Spinner(c).FontSize(iconSm).TextColor(t.primary)
-				ui.Text(c, a.t("translator.index_building_hint")).FontSize(t.text.xs).Grow(1).Shrink(1)
+			kitBlock(ui.Row().Style(s.Width(s.Fill), s.Padding(7, 12), s.Gap(8), s.Align(s.Center)), toneInfo).Children(func() {
+				ui.Spinner().Style(s.FontSize(iconSm), s.TextColor(t.primary))
+				ui.Text(a.t("translator.index_building_hint")).Style(s.FontSize(t.text.xs), s.Grow(1), s.Shrink(1))
 			})
 		}
 	})
 }
 
-func (a *App) renderTranslatorSourcePane(c *ui.Context) {
-	t := themeOf(c)
+func (a *App) renderTranslatorSourcePane() {
+	c := ui.Current()
+	t := themeOf()
 	charCnt := utf8.RuneCountInString(a.transSourceText)
 
-	ui.Column(c).Grow(1).Shrink(1).MinWidth(0).FillHeight().Padding(10, 14, 12, 16).Gap(8).Children(func() {
-		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Baseline).Children(func() {
-				ui.Text(c, a.t("translator.source_title")+" · "+a.translatorLangLabel(a.transSrcLang)).
-					FontSize(t.text.xs).FontWeight(600).TextColor(t.subdued).SingleLine()
-				numText(c, a.tf("translator.char_count", "count", formatInt(charCnt))).
-					FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+	ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Height(s.Fill), s.Padding(10, 14, 12, 16), s.Gap(8)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(8)).Children(func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Baseline)).Children(func() {
+				ui.Text(a.t("translator.source_title")+" · "+a.translatorLangLabel(a.transSrcLang)).
+					Style(s.FontSize(t.text.xs), s.FontWeight(600), s.TextColor(t.subdued), s.SingleLine(true))
+				numText(a.tf("translator.char_count", "count", formatInt(charCnt))).
+					Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true))
 			})
 
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-				if kitButton(c, "trans-paste-btn", a.t("translator.paste_btn"), btnOpts{variant: btnGhost, size: btnSizeXs, disabled: a.transBusy}) {
-					if clip := c.ReadClipboard(); clip != "" {
+			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+				kitButton("trans-paste-btn", a.t("translator.paste_btn"), btnOpts{variant: btnGhost, size: btnSizeXs, disabled: a.transBusy}).OnClick(func() {
+					if clip := c.Clipboard().Text(); clip != "" {
 						a.transSourceText = clip
 						a.transError = ""
 					}
-				}
+					a.markDirty()
+				})
 				matchLbl := a.t("translator.match_btn")
 				if a.transMatchBusy {
 					matchLbl = a.t("translator.matching")
 				}
-				if kitButton(c, "trans-match-btn", matchLbl, btnOpts{
+				kitButton("trans-match-btn", matchLbl, btnOpts{
 					variant:  btnSecondary,
 					size:     btnSizeSm,
 					icon:     icoSearch,
 					disabled: a.transMatchBusy || strings.TrimSpace(a.transSourceText) == "",
-				}) {
+				}).OnClick(func() {
 					a.MatchTranslatorGlossary()
-				}
+					a.markDirty()
+				})
 			})
 		})
 
-		if kitTextArea(c, "trans-source-area", &a.transSourceText, kitTextAreaOpts{
+		kitTextArea("trans-source-area", &a.transSourceText, kitTextAreaOpts{
 			placeholder: a.t("translator.source_placeholder"),
 			label:       a.t("translator.source_title"),
 			disabled:    a.transBusy,
 			fillHeight:  true,
-		}).Changed() {
+			sig:         a.strSig(&a.transSourceText),
+		}).OnChange(func() {
 			a.transError = ""
-		}
+		})
 	})
 }
 
-func (a *App) renderTranslatorResultPane(c *ui.Context) {
-	t := themeOf(c)
+func (a *App) renderTranslatorResultPane() {
+	c := ui.Current()
+	t := themeOf()
 	copied := time.Now().Before(a.transCopiedUntil)
 
-	ui.Column(c).Grow(1).Shrink(1).MinWidth(0).FillHeight().Padding(10, 16, 12, 14).Gap(8).Children(func() {
-		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, a.t("translator.target_title")+" · "+a.translatorLangLabel(a.transDstLang)).
-					FontSize(t.text.xs).FontWeight(600).TextColor(t.subdued).SingleLine()
+	ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Height(s.Fill), s.Padding(10, 16, 12, 14), s.Gap(8)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(8)).Children(func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Text(a.t("translator.target_title")+" · "+a.translatorLangLabel(a.transDstLang)).
+					Style(s.FontSize(t.text.xs), s.FontWeight(600), s.TextColor(t.subdued), s.SingleLine(true))
 				if a.transBusy {
-					ui.Spinner(c).FontSize(iconSm).TextColor(t.primary)
-					numTextf(c, "%.1fs", time.Since(a.transStartedAt).Seconds()).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+					ui.Spinner().Style(s.FontSize(iconSm), s.TextColor(t.primary))
+					numTextf("%.1fs", time.Since(a.transStartedAt).Seconds()).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true))
 				}
 			})
 
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 				copyLbl := a.t("translator.copy_result")
 				if copied {
 					copyLbl = a.t("translator.copied")
 				}
-				if kitButton(c, "trans-copy-btn", copyLbl, btnOpts{
+				kitButton("trans-copy-btn", copyLbl, btnOpts{
 					variant:  btnOutline,
 					size:     btnSizeSm,
 					icon:     icoCopy,
 					disabled: strings.TrimSpace(a.transResultText) == "",
-				}) {
+				}).OnClick(func() {
 					c.WriteClipboard(a.transResultText)
 					a.transCopiedUntil = time.Now().Add(2 * time.Second)
-				}
+					a.markDirty()
+				})
 
 				if a.transBusy {
-					if kitButton(c, "trans-stop-btn", a.t("translator.stop_btn"), btnOpts{
+					kitButton("trans-stop-btn", a.t("translator.stop_btn"), btnOpts{
 						variant: btnDanger,
 						size:    btnSizeSm,
 						icon:    icoStop,
-					}) {
+					}).OnClick(func() {
 						a.StopTranslation()
-					}
+						a.markDirty()
+					})
 				} else {
-					if kitButton(c, "trans-run-btn", a.t("translator.translate_btn"), btnOpts{
+					kitButton("trans-run-btn", a.t("translator.translate_btn"), btnOpts{
 						variant:  btnDefault,
 						size:     btnSizeSm,
 						icon:     icoTranslate,
 						disabled: strings.TrimSpace(a.transSourceText) == "" || !a.isAIConfigured(),
-					}) {
+					}).OnClick(func() {
 						a.StartTranslation()
-					}
+						a.markDirty()
+					})
 				}
 			})
 		})
 
 		// 译文展示容器（与左侧输入框等高对齐、支持自由拖选复制）
-		ui.Column(c).FillWidth().Grow(1).Shrink(1).Radius(t.radius.lg).Background(t.card).Border(hairline, t.border).Clip().Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Shrink(1), s.Radius(t.radius.lg), s.Background(t.card), s.BorderWidth(hairline), s.BorderColor(t.border), s.Overflow(s.Clip)).Children(func() {
 			switch {
 			case a.transResultText != "":
-				ui.Scroll(c.Key("trans-result-scroll")).TrackScroll(&a.transResultScroll).Grow(1).FillWidth().Children(func() {
-					ui.Column(c).FillWidth().Padding(10, 12).Selectable().Children(func() {
-						ui.Text(c, a.transResultText).FontSize(t.text.sm).LineHeight(lineProse).TextColor(t.foreground).FillWidth()
+				ui.ScrollView().Key("trans-result-scroll").TrackScroll(a.transResultScroll).Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12)).Selectable().Children(func() {
+						ui.Text(a.transResultText).Style(s.FontSize(t.text.sm), s.LineHeight(lineProse), s.TextColor(t.foreground), s.Width(s.Fill))
 					})
 				})
 			case a.transBusy:
-				kitLoading(c, a.t("translator.translating"), "")
+				kitLoading(a.t("translator.translating"), "")
 			default:
-				kitEmpty(c, icoTranslate, a.t("translator.result_empty_title"), a.t("translator.result_empty_desc"), nil)
+				kitEmpty(icoTranslate, a.t("translator.result_empty_title"), a.t("translator.result_empty_desc"), nil)
 			}
 		})
 	})
 }
 
-func (a *App) renderTranslatorGlossaryPane(c *ui.Context) {
-	t := themeOf(c)
+func (a *App) renderTranslatorGlossaryPane() {
+	t := themeOf()
 	total := len(a.transTerms)
 	selectedCnt := a.countSelectedGlossaryTerms()
 
-	ui.Column(c).Grow(0.85).Shrink(1).FillWidth().MinHeight(170).Children(func() {
+	ui.Column().Style(s.Grow(0.85), s.Shrink(1), s.Width(s.Fill), s.MinHeight(170)).Children(func() {
 		// 术语表工具条
-		ui.Row(c).FillWidth().Padding(8, 16).Gap(10).Justify(ui.SpaceBetween).AlignItems(ui.Center).
-			Background(t.card).BorderWidth(0, 0, hairline, 0).BorderColor(t.border).Children(func() {
-			ui.Row(c).Gap(10).AlignItems(ui.Baseline).Children(func() {
-				ui.Text(c, a.t("translator.glossary_title")).FontSize(t.text.xs).FontWeight(600).TextColor(t.foreground).SingleLine()
+		ui.Row().Style(s.Width(s.Fill), s.Padding(8, 16), s.Gap(10), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Background(t.card), s.BorderColor(t.border), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
+			ui.Row().Style(s.Gap(10), s.Align(s.Baseline)).Children(func() {
+				ui.Text(a.t("translator.glossary_title")).Style(s.FontSize(t.text.xs), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true))
 				if a.transMatchedOnce {
-					numText(c, a.tf("translator.glossary_stats",
+					numText(a.tf("translator.glossary_stats",
 						"selected", strconv.Itoa(selectedCnt),
 						"total", strconv.Itoa(total),
 						"ms", formatElapsedMs(a.transMatchMs),
-					)).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+					)).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true))
 				}
 			})
 
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 				if total > 0 {
-					ui.Box(c).Width(180).Children(func() {
-						kitInput(c, "trans-term-filter", &a.transTermFilter, kitInputOpts{
+					ui.Box().Style(s.Width(180)).Children(func() {
+						kitInput("trans-term-filter", &a.transTermFilter, kitInputOpts{
 							placeholder: a.t("translator.glossary_filter_placeholder"),
 							label:       a.t("translator.glossary_filter_placeholder"),
 							size:        btnSizeXs,
@@ -778,14 +795,16 @@ func (a *App) renderTranslatorGlossaryPane(c *ui.Context) {
 						})
 					})
 					uniqueCnt := a.countUniqueGlossarySources()
-					if kitButton(c, "trans-sel-all", a.t("translator.glossary_select_all"), btnOpts{variant: btnGhost, size: btnSizeXs, disabled: selectedCnt >= uniqueCnt}) {
+					kitButton("trans-sel-all", a.t("translator.glossary_select_all"), btnOpts{variant: btnGhost, size: btnSizeXs, disabled: selectedCnt >= uniqueCnt}).OnClick(func() {
 						a.selectAllGlossaryTerms()
-					}
-					if kitButton(c, "trans-sel-none", a.t("translator.glossary_select_none"), btnOpts{variant: btnGhost, size: btnSizeXs, disabled: selectedCnt == 0}) {
+						a.markDirty()
+					})
+					kitButton("trans-sel-none", a.t("translator.glossary_select_none"), btnOpts{variant: btnGhost, size: btnSizeXs, disabled: selectedCnt == 0}).OnClick(func() {
 						for i := range a.transTerms {
 							a.transTerms[i].Selected = false
 						}
-					}
+						a.markDirty()
+					})
 				}
 			})
 		})
@@ -793,15 +812,15 @@ func (a *App) renderTranslatorGlossaryPane(c *ui.Context) {
 		// 术语列表内容
 		switch {
 		case a.transMatchBusy:
-			kitLoading(c, a.t("translator.matching"), "")
+			kitLoading(a.t("translator.matching"), "")
 		case !a.transMatchedOnce:
-			kitEmpty(c, icoTextSearch, a.t("translator.glossary_empty_title"), a.t("translator.glossary_empty_desc"), nil)
+			kitEmpty(icoTextSearch, a.t("translator.glossary_empty_title"), a.t("translator.glossary_empty_desc"), nil)
 		case total == 0:
-			kitEmpty(c, icoCheck, a.t("translator.glossary_none_found"), "", nil)
+			kitEmpty(icoCheck, a.t("translator.glossary_none_found"), "", nil)
 		default:
 			kw := strings.ToLower(strings.TrimSpace(a.transTermFilter))
-			ui.Scroll(c.Key("trans-glossary-scroll")).TrackScroll(&a.transGlossaryScroll).Grow(1).FillWidth().Children(func() {
-				ui.Column(c).FillWidth().Children(func() {
+			ui.ScrollView().Key("trans-glossary-scroll").TrackScroll(a.transGlossaryScroll).Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill)).Children(func() {
 					rowIdx := 0
 					for i := range a.transTerms {
 						item := &a.transTerms[i]
@@ -812,13 +831,13 @@ func (a *App) renderTranslatorGlossaryPane(c *ui.Context) {
 							continue
 						}
 						if rowIdx > 0 {
-							kitSeparator(c, false).Margin(0, 16)
+							kitSeparator(false).Style(s.Margin(0, 16))
 						}
 						rowIdx++
-						a.renderGlossaryRow(c, i, item)
+						a.renderGlossaryRow(i, item)
 					}
 					if rowIdx == 0 {
-						ui.Text(c, a.t("common.none")).FontSize(t.text.xs).TextColor(t.muted).Padding(20, 16).TextAlign(ui.Center).FillWidth()
+						ui.Text(a.t("common.none")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.Padding(20, 16), s.TextAlign(s.Center), s.Width(s.Fill))
 					}
 				})
 			})
@@ -826,19 +845,14 @@ func (a *App) renderTranslatorGlossaryPane(c *ui.Context) {
 	})
 }
 
-func (a *App) renderGlossaryRow(c *ui.Context, idx int, item *translatorTermItem) {
-	t := themeOf(c)
-	row := ui.Row(c.Key(fmt.Sprintf("trans-term-row-%d", idx))).FillWidth().Padding(6, 16).Gap(10).
-		AlignItems(ui.Center).Transition(colorTransition(motionFast))
-	if row.Hovered() {
-		row.Background(t.tint(0.8))
-	}
+func (a *App) renderGlossaryRow(idx int, item *translatorTermItem) {
+	t := themeOf()
+	row := ui.Row().Key(fmt.Sprintf("trans-term-row-%d", idx)).Style(s.Width(s.Fill), s.Padding(6, 16), s.Gap(10), s.Align(s.Center), s.Hover(s.Background(t.tint(0.8))), colorTransition(motionFast))
 	row.Children(func() {
-		prevSelected := item.Selected
-		kitCheckbox(c, fmt.Sprintf("trans-term-cb-%d", idx), &item.Selected, item.Term.Source)
-		if item.Selected != prevSelected {
+		kitCheckbox(fmt.Sprintf("trans-term-cb-%d", idx), &item.Selected, item.Term.Source, func() {
 			a.setGlossaryTermSelected(idx, item.Selected)
-		}
+			a.markContentDirty()
+		})
 
 		srcCol := t.foreground
 		dstCol := t.primary
@@ -848,29 +862,30 @@ func (a *App) renderGlossaryRow(c *ui.Context, idx int, item *translatorTermItem
 		}
 
 		// 原文术语 → 目标译名
-		ui.Row(c).Grow(1).Shrink(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Selectable().Children(func() {
-			ui.Text(c, item.Term.Source).FontSize(t.text.xs).FontWeight(500).TextColor(srcCol).SingleLine().Shrink(1)
-			ui.Icon(c, icoArrowRight).Size(iconXs, iconXs).Shrink(0).TextColor(t.muted)
-			ui.Text(c, item.Term.Target).FontSize(t.text.xs).FontWeight(600).TextColor(dstCol).SingleLine().Grow(1).Shrink(1)
+		ui.Row().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(8), s.Align(s.Center)).Selectable().Children(func() {
+			ui.Text(item.Term.Source).Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(srcCol), s.SingleLine(true), s.Shrink(1))
+			ui.Icon(icoArrowRight).Style(s.Width(iconXs), s.Height(iconXs), s.NoShrink(true), s.TextColor(t.muted))
+			ui.Text(item.Term.Target).Style(s.FontSize(t.text.xs), s.FontWeight(600), s.TextColor(dstCol), s.SingleLine(true), s.Grow(1), s.Shrink(1))
 		})
 
 		// 分类徽章 + 来源表 + 可选跳转详情
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-			drawPill(c, a.translatorCategoryLabel(item.Term.Category), pillNeutral)
+		ui.Row().Style(s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+			drawPill(a.translatorCategoryLabel(item.Term.Category), pillNeutral)
 			if item.Term.SheetName != "" {
-				numText(c, item.Term.SheetName).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+				numText(item.Term.SheetName).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true))
 			}
 			if item.Term.Occurrences > 1 {
-				numTextf(c, "×%d", item.Term.Occurrences).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+				numTextf("×%d", item.Term.Occurrences).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true))
 			}
 			if item.Term.JumpKind != "" && item.Term.JumpID > 0 {
 				tip := a.textSearchJumpTooltip(item.Term.JumpKind)
-				if kitIconButton(c, fmt.Sprintf("trans-term-jump-%d", idx), icoExternalLink, tip, btnOpts{variant: btnGhost, size: btnSizeXs}) {
+				kitIconButton(fmt.Sprintf("trans-term-jump-%d", idx), icoExternalLink, tip, btnOpts{variant: btnGhost, size: btnSizeXs}).OnClick(func() {
 					a.inspectTextSearchHit(gamedata.TextSearchHit{
 						JumpKind: item.Term.JumpKind,
 						JumpID:   item.Term.JumpID,
 					})
-				}
+					a.markDirty()
+				})
 			}
 		})
 	})

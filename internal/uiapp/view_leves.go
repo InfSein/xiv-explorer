@@ -6,6 +6,7 @@ import (
 
 	"github.com/InfSein/xiv-explorer/internal/config"
 	"github.com/InfSein/xiv-explorer/internal/gamedata"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -19,10 +20,10 @@ func (a *App) leveScopeFilters() []itemScopeDef {
 	}
 }
 
-func (a *App) renderLevesView(c *ui.Context) {
-	kitResizer(c, "leve-split", &a.listW, itemListMinWidth, itemListMaxWidth, 8, a.t("shell.resize_leve_list"),
-		func() { a.renderLeveListPane(c) },
-		func() { a.renderLeveDetailPane(c) },
+func (a *App) renderLevesView() {
+	kitResizer("leve-split", &a.listW, itemListMinWidth, itemListMaxWidth, 8, a.t("shell.resize_leve_list"),
+		func() { a.renderLeveListPane() },
+		func() { a.renderLeveDetailPane() },
 	)
 }
 
@@ -42,22 +43,27 @@ func (a *App) resetLeveFilters() {
 	a.refreshLeves()
 }
 
-func (a *App) renderLeveListPane(c *ui.Context) {
-	t := themeOf(c)
-	kitPanel(c, a.panelRadius(c)).Fill().Children(func() {
-		ui.Column(c).FillWidth().Padding(10, 12, 10, 12).Gap(8).
-			BorderWidth(0, 0, hairline, 0).BorderColor(t.border).Children(func() {
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(6).Children(func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Baseline).Grow(1).Shrink(1).Children(func() {
-					ui.Text(c, a.t("leves.title")).FontSize(t.text.base).FontWeight(600).TextColor(t.foreground).SingleLine()
-					numText(c, a.tf("common.items_count", "count", formatInt(a.leveRes.Total))).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
+func (a *App) renderLeveListPane() {
+	t := themeOf()
+	kitPanel(a.panelRadius()).Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Padding(10, 12, 10, 12), style.Gap(8), style.BorderColor(t.border), style.BorderWidth(0, 0, hairline, 0)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Gap(6)).Children(func() {
+				ui.Row().Style(style.Gap(6), style.Align(style.Baseline), style.Grow(1), style.Shrink(1)).Children(func() {
+					ui.Text(a.t("leves.title")).Style(style.FontSize(t.text.base), style.FontWeight(600), style.TextColor(t.foreground), style.SingleLine(true))
+					ui.Text(func() string {
+						_ = a.rx.searchRev.Get()
+						return a.tf("common.items_count", "count", formatInt(a.leveRes.Total))
+					}).Style(style.FontFeatures("tnum"), style.FontSize(t.text.xs), style.TextColor(t.muted), style.SingleLine(true))
 				})
-				ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-					if a.hasLeveFilter() {
-						if kitButton(c, "leve-reset", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}) {
-							a.resetLeveFilters()
+				ui.Row().Style(style.Gap(4), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+					ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+						if a.hasLeveFilter() {
+							kitButton("leve-reset", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
+								a.resetLeveFilters()
+								a.markDirty()
+							})
 						}
-					}
+					})
 					typeOpts := []selectOption[int]{{value: 0, label: a.t("leves.all_roles")}}
 					if a.status != nil {
 						for _, at := range a.status.LeveAssignmentTypes {
@@ -67,67 +73,75 @@ func (a *App) renderLeveListPane(c *ui.Context) {
 							})
 						}
 					}
-					if kitSelect(c, "leve-assign-select", &a.leveQuery.AssignmentTypeID, typeOpts, 136, 200, true) {
+					kitSelect("leve-assign-select", &a.leveQuery.AssignmentTypeID, typeOpts, 136, 200, true, func() {
 						a.leveQuery.Page = 1
 						a.refreshLeves()
-					}
+						a.markDirty()
+					})
 				})
 			})
 
 			// 页面内置搜索栏
-			a.renderPageSearchInput(c, "leve-page-search", &a.leveQuery.Q, a.t("search.leve_placeholder"), a.t("search.leve_label"), func() {
+			a.renderPageSearchInput("leve-page-search", &a.leveQuery.Q, a.t("search.leve_placeholder"), a.t("search.leve_label"), func() {
 				a.leveQuery.Page = 1
 				a.refreshLeves()
 			})
 
-			ui.Row(c).FillWidth().Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Gap(4), style.Wrap(true), style.Align(style.Center)).Children(func() {
 				for _, f := range a.leveScopeFilters() {
 					active := a.leveQuery.Kind == f.mode
-					if kitToggleChip(c, "l-scope-"+f.mode, f.label, "", active, nil) {
+					kitToggleChip("l-scope-"+f.mode, f.label, "", active, nil).OnClick(func() {
 						a.leveQuery.Kind = f.mode
 						a.leveQuery.Page = 1
 						a.refreshLeves()
-					}
+						a.markDirty()
+					})
 				}
-				if a.renderLatestFilterChip(c, "l-scope-latest-new", a.latestLeveCount(), a.leveQuery.NewOnly) {
+				a.renderLatestFilterChip("l-scope-latest-new", a.latestLeveCount(), a.leveQuery.NewOnly, func() {
 					a.leveQuery.NewOnly = !a.leveQuery.NewOnly
 					a.leveQuery.Page = 1
 					a.refreshLeves()
-				}
+				})
 			})
 		})
 
-		if len(a.leveRes.Items) == 0 {
-			kitEmpty(c, icoClipboard, a.t("leves.empty_title"), a.t("leves.empty_desc"), func() {
-				if kitButton(c, "leve-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
-					a.resetLeveFilters()
+		ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+			ui.Column().Style(style.Grow(1), style.Shrink(1), style.Width(style.Fill), style.MinHeight(0)).Children(func() {
+				if len(a.leveRes.Items) == 0 {
+					kitEmpty(icoClipboard, a.t("leves.empty_title"), a.t("leves.empty_desc"), func() {
+						kitButton("leve-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
+							a.resetLeveFilters()
+							a.markDirty()
+						})
+					})
+				} else {
+					ui.ScrollView().Key("leve-list-scroll").TrackScroll(a.leveListScroll).Style(style.Grow(1), style.Shrink(1)).Children(func() {
+						ui.Column().Style(style.Width(style.Fill), style.Padding(6, 8), style.Gap(2)).Children(func() {
+							for _, lv := range a.leveRes.Items {
+								isSel := lv.ID == a.selectedLeveID
+								fav := a.isFavorite(config.RecordKindLeve, lv.ID)
+								lid := lv.ID
+								a.renderLeveListRow(fmt.Sprintf("leve-row-%d", lid), lv, isSel, fav, &a.scrollLeveListToID).OnClick(func() {
+									a.selectLeve(lid)
+									a.markDirty()
+								})
+							}
+						})
+					})
 				}
-			})
-		} else {
-			ui.Scroll(c.Key("leve-list-scroll")).TrackScroll(&a.leveListScroll).Grow(1).Shrink(1).Children(func() {
-				ui.Column(c).FillWidth().Padding(6, 8).Gap(2).Children(func() {
-					for _, lv := range a.leveRes.Items {
-						isSel := lv.ID == a.selectedLeveID
-						fav := a.isFavorite(config.RecordKindLeve, lv.ID)
-						if a.renderLeveListRow(c, fmt.Sprintf("leve-row-%d", lv.ID), lv, isSel, fav, &a.scrollLeveListToID) {
-							a.selectLeve(lv.ID)
-						}
-					}
-				})
-			})
-		}
 
-		a.renderPaginationBar(
-			c,
-			"leve-pg",
-			a.leveRes.Page,
-			a.leveRes.TotalPages,
-			&a.levePageStr,
-			func(next int) {
-				a.leveQuery.Page = next
-				a.refreshLeves()
-			},
-		)
+				a.renderPaginationBar(
+					"leve-pg",
+					a.leveRes.Page,
+					a.leveRes.TotalPages,
+					&a.levePageStr,
+					func(next int) {
+						a.leveQuery.Page = next
+						a.refreshLeves()
+					},
+				)
+			})
+		})
 	})
 }
 
@@ -145,59 +159,51 @@ func leveKindPillKind(kind string) pillKind {
 }
 
 // renderLeveListRow 绘制单条理符列表行（供「理符」页面与「收藏」理符标签页复用）。
-func (a *App) renderLeveListRow(c *ui.Context, key string, lv gamedata.LeveEntry, isSel, favorited bool, scrollToID *int) bool {
-	t := themeOf(c)
-	row := ui.ButtonBase(c.Key(key)).
-		FillWidth().Padding(8, 10).Gap(10).Radius(t.radius.lg).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
-	switch {
-	case isSel && row.Hovered():
-		row.Background(t.tint(2.25))
-	case isSel:
-		row.Background(t.tint(1.75))
-	case row.Hovered():
-		row.Background(t.tint(1))
-	}
+func (a *App) renderLeveListRow(key string, lv gamedata.LeveEntry, isSel, favorited bool, scrollToID *int) ui.Element {
+	t := themeOf()
+	row := ui.ButtonBase().Key(key).
+		Style(style.Width(style.Fill), style.Padding(8, 10), style.Gap(10), style.Radius(t.radius.lg), style.Align(style.Center), style.Cursor(style.CursorPointer)).Style(colorTransition(motionFast))
+	row.Style(kitListRowStyle(isSel))
 	iconID := lv.AssignmentTypeIconID
 	if iconID <= 0 {
 		iconID = lv.IconCityState
 	}
 	row.Children(func() {
-		a.drawGameIcon(c, iconID, false, 32, t.radius.md)
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(3).Children(func() {
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(6).Children(func() {
+		a.drawGameIcon(iconID, false, 32, t.radius.md)
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(3)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Gap(6)).Children(func() {
 				fw := 500
 				if isSel {
 					fw = 600
 				}
-				ui.Text(c, lv.NameCn).FontSize(t.text.sm).FontWeight(fw).TextColor(t.foreground).SingleLine().Grow(1).Shrink(1)
-				ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+				ui.Text(lv.NameCn).Style(style.FontSize(t.text.sm), style.FontWeight(style.Weight(fw)), style.TextColor(t.foreground), style.SingleLine(true), style.Grow(1), style.Shrink(1))
+				ui.Row().Style(style.Gap(4), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 					if a.isNewLeve(lv.ID) {
-						a.drawLatestBadge(c)
+						a.drawLatestBadge()
 					}
 					if favorited {
-						ui.Icon(c, icoStarFill).Size(11, 11).TextColor(t.attention)
+						ui.Icon(icoStarFill).Style(style.Width(11), style.Height(11), style.TextColor(t.attention))
 					}
-					numTextf(c, "#%d", lv.ID).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+					numTextf("#%d", lv.ID).Style(style.FontSize(t.text.micro), style.TextColor(t.muted), style.SingleLine(true))
 				})
 			})
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Gap(8)).Children(func() {
 				sub := nonEmptyStr(lv.AssignmentTypeName, nonEmptyStr(lv.ClassJobCategoryName, lv.LeveKindLabel))
-				ui.Text(c, sub).FontSize(t.text.xs).TextColor(t.muted).SingleLine().Grow(1).Shrink(1)
+				ui.Text(sub).Style(style.FontSize(t.text.xs), style.TextColor(t.muted), style.SingleLine(true), style.Grow(1), style.Shrink(1))
 				meta := ""
 				if lv.ClassJobLevel > 0 {
 					meta = fmt.Sprintf("Lv.%d", lv.ClassJobLevel)
 				}
-				numText(c, meta).FontSize(t.text.micro).TextColor(t.muted).SingleLine().Shrink(0)
+				numText(meta).Style(style.FontSize(t.text.micro), style.TextColor(t.muted), style.SingleLine(true), style.NoShrink(true))
 			})
 		})
 	})
-	a.attachLeveContextMenu(c, row, lv)
+	a.attachLeveContextMenu(row, lv)
 	if scrollToID != nil && lv.ID == *scrollToID {
-		row.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollCenter})
+		row.ScrollIntoView(ui.ScrollIntoViewOptions{Align: style.Center})
 		*scrollToID = 0
 	}
-	return row.Clicked()
+	return row
 }
 
 type leveDetailPaneOpts struct {
@@ -208,21 +214,21 @@ type leveDetailPaneOpts struct {
 	onJumpItem     func(int)
 }
 
-func (a *App) renderLeveDetailPane(c *ui.Context) {
-	a.renderLeveDetailWithOpts(c, leveDetailPaneOpts{
+func (a *App) renderLeveDetailPane() {
+	a.renderLeveDetailWithOpts(leveDetailPaneOpts{
 		keyPrefix:  "wb-leve",
 		leve:       a.selectedLeve,
-		scroll:     &a.leveDetailScroll,
+		scroll:     a.leveDetailScroll,
 		onJumpItem: a.inspectItemFromOtherTab,
 	})
 }
 
-func (a *App) renderLeveDetailWithOpts(c *ui.Context, opts leveDetailPaneOpts) {
-	t := themeOf(c)
-	kitPanel(c, a.panelRadius(c)).Grow(1).Shrink(1).FillHeight().Children(func() {
+func (a *App) renderLeveDetailWithOpts(opts leveDetailPaneOpts) {
+	t := themeOf()
+	kitPanel(a.panelRadius()).Style(style.Grow(1), style.Shrink(1), style.Height(style.Fill)).Children(func() {
 		lv := opts.leve
 		if lv == nil {
-			kitEmpty(c, icoClipboard, a.t("leves.detail_empty_title"), a.t("leves.detail_empty_desc"), nil)
+			kitEmpty(icoClipboard, a.t("leves.detail_empty_title"), a.t("leves.detail_empty_desc"), nil)
 			return
 		}
 
@@ -232,47 +238,47 @@ func (a *App) renderLeveDetailWithOpts(c *ui.Context, opts leveDetailPaneOpts) {
 		}
 		scroll := opts.scroll
 		if scroll == nil {
-			scroll = &a.leveDetailScroll
+			scroll = a.leveDetailScroll
 		}
 
-		ui.Row(c).FillWidth().Height(42).Padding(0, 16).Gap(10).
-			BorderWidth(0, 0, hairline, 0).BorderColor(t.border).
-			Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-				numText(c, a.tf("leves.id_header", "id", fmt.Sprintf("%d", lv.ID))).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
+		ui.Row().Style(style.Width(style.Fill), style.Height(42), style.Padding(0, 16), style.Gap(10), style.BorderColor(t.border), style.Justify(style.SpaceBetween), style.Align(style.Center), style.BorderWidth(0, 0, hairline, 0)).Children(func() {
+			ui.Row().Style(style.Gap(6), style.Align(style.Center), style.Grow(1), style.Shrink(1), style.MinWidth(0)).Children(func() {
+				numText(a.tf("leves.id_header", "id", fmt.Sprintf("%d", lv.ID))).Style(style.FontSize(t.text.xs), style.TextColor(t.muted), style.SingleLine(true))
 				if opts.showOpenInMain {
-					if kitIconButton(c, opts.keyPrefix+"-open-main", icoExternalLink, a.t("recent.open_in_leves"), btnOpts{variant: btnGhost, size: btnSizeXs}) {
+					kitIconButton(opts.keyPrefix+"-open-main", icoExternalLink, a.t("recent.open_in_leves"), btnOpts{variant: btnGhost, size: btnSizeXs}).OnClick(func() {
 						a.inspectLeveFromOtherTab(lv.ID)
-					}
+						a.markDirty()
+					})
 				}
 			})
 
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
+			ui.Row().Style(style.Gap(8), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 				fav := a.isFavorite(config.RecordKindLeve, lv.ID)
-				if kitFavoriteToggleButton(c, opts.keyPrefix+"-fav-btn", a.t("favorites.add_btn"), a.t("favorites.added_btn"), fav) {
+				kitFavoriteToggleButton(opts.keyPrefix+"-fav-btn", a.t("favorites.add_btn"), a.t("favorites.added_btn"), fav).OnClick(func() {
 					a.toggleFavorite(config.RecordKindLeve, lv.ID)
-				}
+					a.markDirty()
+				})
 			})
 		})
 
-		ui.Scroll(c.Key(opts.keyPrefix + "-scroll")).TrackScroll(scroll).Grow(1).Shrink(1).FillWidth().Children(func() {
-			ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(20, 24, 32, 24).Children(func() {
-				ui.Column(c).FillWidth().MaxWidth(880).Gap(20).Children(func() {
+		ui.ScrollView().Key(opts.keyPrefix+"-scroll").TrackScroll(scroll).Style(style.Grow(1), style.Shrink(1), style.Width(style.Fill)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Align(style.Center), style.Padding(20, 24, 32, 24)).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.MaxWidth(880), style.Gap(20)).Children(func() {
 					iconID := lv.AssignmentTypeIconID
 					if iconID <= 0 {
 						iconID = lv.IconCityState
 					}
-					ui.Row(c).FillWidth().Gap(14).AlignItems(ui.Start).Children(func() {
-						a.drawGameIcon(c, iconID, false, 52, t.radius.xl)
-						ui.Column(c).Gap(6).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-							ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-								a.renderDetailPrimaryNameWithCopy(c, opts.keyPrefix, lv.ID, lv.NameCn)
+					ui.Row().Style(style.Width(style.Fill), style.Gap(14), style.Align(style.Start)).Children(func() {
+						a.drawGameIcon(iconID, false, 52, t.radius.xl)
+						ui.Column().Style(style.Gap(6), style.Grow(1), style.Shrink(1), style.MinWidth(0)).Children(func() {
+							ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Wrap(true)).Children(func() {
+								a.renderDetailPrimaryNameWithCopy(opts.keyPrefix, lv.ID, lv.NameCn)
 								if a.isNewLeve(lv.ID) {
-									a.drawLatestBadge(c)
+									a.drawLatestBadge()
 								}
-								numTextf(c, "#%d", lv.ID).FontSize(t.text.xs).TextColor(t.muted).Selectable()
+								numTextf("#%d", lv.ID).Style(style.FontSize(t.text.xs), style.TextColor(t.muted)).Selectable()
 							})
-							a.renderDetailSecondaryNamesWithCopy(c, opts.keyPrefix, lv.ID, lv.NameCn, lv.NameJa, lv.NameEn)
+							a.renderDetailSecondaryNamesWithCopy(opts.keyPrefix, lv.ID, lv.NameCn, lv.NameJa, lv.NameEn)
 							var meta []string
 							meta = append(meta, lv.AssignmentTypeName)
 							if lv.ClassJobLevel > 0 {
@@ -287,13 +293,13 @@ func (a *App) renderLeveDetailWithOpts(c *ui.Context, opts leveDetailPaneOpts) {
 							if lv.ClientName != "" {
 								meta = append(meta, a.tf("leves.client", "name", lv.ClientName))
 							}
-							numText(c, strings.Join(meta, " · ")).FontSize(t.text.xs).TextColor(t.subdued)
+							numText(strings.Join(meta, " · ")).Style(style.FontSize(t.text.xs), style.TextColor(t.subdued))
 						})
 					})
 
 					if lv.DescriptionCn != "" {
-						kitBlock(c, ui.Box(c).FillWidth().Padding(10, 14), toneCard).Children(func() {
-							ui.Text(c, lv.DescriptionCn).FontSize(t.text.sm).LineHeight(lineProse).TextColor(t.subdued).Selectable()
+						kitBlock(ui.Box().Style(style.Width(style.Fill), style.Padding(10, 14)), toneCard).Children(func() {
+							ui.Text(lv.DescriptionCn).Style(style.FontSize(t.text.sm), style.LineHeight(lineProse), style.TextColor(t.subdued)).Selectable()
 						})
 					}
 
@@ -305,52 +311,52 @@ func (a *App) renderLeveDetailWithOpts(c *ui.Context, opts leveDetailPaneOpts) {
 					if lv.GilReward <= 0 {
 						gilStr = a.t("common.none")
 					}
-					kitBlock(c, ui.Row(c).FillWidth().Clip(), toneCard).Children(func() {
-						drawMetricSplitCell(c, a.t("leves.base_exp"), expStr, false)
-						drawMetricSplitCell(c, a.t("leves.gil_reward"), gilStr, true)
-						drawMetricSplitCell(c, a.t("leves.kind_label"), nonEmptyStr(lv.LeveKindLabel, emptyPlaceholder), true)
+					kitBlock(ui.Row().Style(style.Width(style.Fill), style.Overflow(style.Clip)), toneCard).Children(func() {
+						drawMetricSplitCell(a.t("leves.base_exp"), expStr, false)
+						drawMetricSplitCell(a.t("leves.gil_reward"), gilStr, true)
+						drawMetricSplitCell(a.t("leves.kind_label"), nonEmptyStr(lv.LeveKindLabel, emptyPlaceholder), true)
 					})
 
 					// 消耗与时限独立模块
-					drawDetailSection(c, a.t("leves.cost_limit"), "", nil, func() {
-						kitBlock(c, ui.Column(c).FillWidth().Padding(10, 14), toneCard).Children(func() {
+					drawDetailSection(a.t("leves.cost_limit"), "", nil, func() {
+						kitBlock(ui.Column().Style(style.Width(style.Fill), style.Padding(10, 14)), toneCard).Children(func() {
 							var lines []string
 							if lv.TimeLimit > 0 {
 								lines = append(lines, a.tf("leves.time_limit_line", "min", fmt.Sprintf("%d", lv.TimeLimit)))
 							}
 							lines = append(lines, a.tf("leves.allowance_line", "count", fmt.Sprintf("%d", max(1, lv.AllowanceCost))))
-							numText(c, strings.Join(lines, "\n")).FontSize(t.text.sm).LineHeight(lineProse).TextColor(t.foreground).Selectable()
+							numText(strings.Join(lines, "\n")).Style(style.FontSize(t.text.sm), style.LineHeight(lineProse), style.TextColor(t.foreground)).Selectable()
 						})
 					})
 
 					// 接取与执行地点
 					if lv.PlaceNameIssued != "" || lv.PlaceNameStart != "" || lv.LevemeteLocation != nil || lv.StartLocation != nil || lv.GatheringTargetLocation != nil {
-						drawDetailSection(c, a.t("leves.locations_title"), "", nil, func() {
-							ui.Column(c).FillWidth().Gap(8).Children(func() {
+						drawDetailSection(a.t("leves.locations_title"), "", nil, func() {
+							ui.Column().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
 								if lv.PlaceNameIssued != "" || lv.LevemeteLocation != nil {
-									ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Wrap().Children(func() {
-										ui.Text(c, a.tf("leves.issued_at", "name", nonEmptyStr(lv.PlaceNameIssued, a.t("leves.issued_fallback")))).FontSize(t.text.xs).TextColor(t.foreground)
+									ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Gap(8), style.Wrap(true)).Children(func() {
+										ui.Text(a.tf("leves.issued_at", "name", nonEmptyStr(lv.PlaceNameIssued, a.t("leves.issued_fallback")))).Style(style.FontSize(t.text.xs), style.TextColor(t.foreground))
 										if lv.LevemeteLocation != nil {
-											a.renderMapLocationBtn(c, fmt.Sprintf("lv-issued-map-%d", lv.ID), lv.NameCn, a.t("leves.map_issued_sub"), lv.LevemeteLocation)
+											a.renderMapLocationBtn(fmt.Sprintf("lv-issued-map-%d", lv.ID), lv.NameCn, a.t("leves.map_issued_sub"), lv.LevemeteLocation)
 										}
 									})
 								}
 								if lv.PlaceNameStart != "" || lv.StartLocation != nil {
-									ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Wrap().Children(func() {
+									ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Gap(8), style.Wrap(true)).Children(func() {
 										zone := lv.PlaceNameStart
 										if lv.PlaceNameStartZone != "" && lv.PlaceNameStartZone != zone {
 											zone += " · " + lv.PlaceNameStartZone
 										}
-										ui.Text(c, a.tf("leves.target_zone", "name", nonEmptyStr(zone, a.t("leves.start_fallback")))).FontSize(t.text.xs).TextColor(t.foreground)
+										ui.Text(a.tf("leves.target_zone", "name", nonEmptyStr(zone, a.t("leves.start_fallback")))).Style(style.FontSize(t.text.xs), style.TextColor(t.foreground))
 										if lv.StartLocation != nil {
-											a.renderMapLocationBtn(c, fmt.Sprintf("lv-start-map-%d", lv.ID), lv.NameCn, a.t("leves.map_start_sub"), lv.StartLocation)
+											a.renderMapLocationBtn(fmt.Sprintf("lv-start-map-%d", lv.ID), lv.NameCn, a.t("leves.map_start_sub"), lv.StartLocation)
 										}
 									})
 								}
 								if lv.GatheringTargetLocation != nil {
-									ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Wrap().Children(func() {
-										ui.Text(c, a.t("leves.gather_area")).FontSize(t.text.xs).TextColor(t.foreground)
-										a.renderMapLocationBtn(c, fmt.Sprintf("lv-gath-map-%d", lv.ID), lv.NameCn, a.t("leves.map_gather_sub"), lv.GatheringTargetLocation)
+									ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Gap(8), style.Wrap(true)).Children(func() {
+										ui.Text(a.t("leves.gather_area")).Style(style.FontSize(t.text.xs), style.TextColor(t.foreground))
+										a.renderMapLocationBtn(fmt.Sprintf("lv-gath-map-%d", lv.ID), lv.NameCn, a.t("leves.map_gather_sub"), lv.GatheringTargetLocation)
 									})
 								}
 							})
@@ -363,27 +369,26 @@ func (a *App) renderLeveDetailWithOpts(c *ui.Context, opts leveDetailPaneOpts) {
 						if lv.CraftRepeats > 0 {
 							meta = a.tf("leves.turnin_repeats", "repeats", fmt.Sprintf("%d", lv.CraftRepeats), "total", fmt.Sprintf("%d", 1+lv.CraftRepeats))
 						}
-						drawDetailSection(c, a.t("leves.turnin_title"), meta, nil, func() {
-							ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
+						drawDetailSection(a.t("leves.turnin_title"), meta, nil, func() {
+							ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Wrap(true)).Children(func() {
 								for idx, ti := range lv.TurnInItems {
-									btn := kitLinkSurface(c, ui.ButtonBase(c.Key(fmt.Sprintf("lv-turn-%d-%d", lv.ID, idx))).Label(a.tf("common.view_item", "name", ti.ItemName)).
-										MinWidth(240).Grow(1).Shrink(1).Padding(7, 10).Radius(t.radius.lg).
-										Justify(ui.SpaceBetween).AlignItems(ui.Center))
+									btn := kitLinkSurface(ui.ButtonBase().Key(fmt.Sprintf("lv-turn-%d-%d", lv.ID, idx)).Label(a.tf("common.view_item", "name", ti.ItemName)).
+										Style(style.MinWidth(240), style.Grow(1), style.Shrink(1), style.Padding(7, 10), style.Radius(t.radius.lg), style.Justify(style.SpaceBetween), style.Align(style.Center)))
 									btn.Children(func() {
-										ui.Row(c).Gap(8).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-											a.drawGameIcon(c, ti.IconID, false, 26, t.radius.md)
-											ui.Column(c).Gap(2).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-												ui.Text(c, ti.ItemName).FontSize(t.text.xs).FontWeight(500).TextColor(t.foreground).SingleLine()
+										ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Grow(1), style.Shrink(1), style.MinWidth(0)).Children(func() {
+											a.drawGameIcon(ti.IconID, false, 26, t.radius.md)
+											ui.Column().Style(style.Gap(2), style.Grow(1), style.Shrink(1), style.MinWidth(0)).Children(func() {
+												ui.Text(ti.ItemName).Style(style.FontSize(t.text.xs), style.FontWeight(500), style.TextColor(t.foreground), style.SingleLine(true))
 												if lv.CraftRepeats > 0 {
-													numText(c, a.tf("leves.turnin_round_total", "per", fmt.Sprintf("%d", ti.Count), "total", fmt.Sprintf("%d", ti.Count*(1+lv.CraftRepeats)))).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+													numText(a.tf("leves.turnin_round_total", "per", fmt.Sprintf("%d", ti.Count), "total", fmt.Sprintf("%d", ti.Count*(1+lv.CraftRepeats)))).Style(style.FontSize(t.text.micro), style.TextColor(t.muted), style.SingleLine(true))
 												}
 											})
 										})
-										numTextf(c, "×%d", ti.Count).FontSize(t.text.xs).FontWeight(600).TextColor(t.infoText).SingleLine().Shrink(0)
+										numTextf("×%d", ti.Count).Style(style.FontSize(t.text.xs), style.FontWeight(600), style.TextColor(t.infoText), style.SingleLine(true), style.NoShrink(true))
 									})
-									if btn.Clicked() {
+									btn.OnClick(func() {
 										onJumpItem(ti.ItemID)
-									}
+									})
 								}
 							})
 						})
@@ -393,47 +398,45 @@ func (a *App) renderLeveDetailWithOpts(c *ui.Context, opts leveDetailPaneOpts) {
 					hasDetails := lv.RuleName != "" || lv.FishingSpotName != "" || lv.SpearfishingPlaceName != "" ||
 						len(lv.Objectives) > 0 || len(lv.CombatTargets) > 0 || len(lv.RequiredObjectiveItems) > 0
 					if hasDetails {
-						drawDetailSection(c, a.t("leves.rules_title"), lv.RuleName, nil, func() {
-							ui.Column(c).FillWidth().Gap(8).Children(func() {
+						drawDetailSection(a.t("leves.rules_title"), lv.RuleName, nil, func() {
+							ui.Column().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
 								if lv.FishingSpotName != "" {
-									ui.Text(c, a.tf("leves.fishing_spot", "name", lv.FishingSpotName)).FontSize(t.text.xs).TextColor(t.subdued)
+									ui.Text(a.tf("leves.fishing_spot", "name", lv.FishingSpotName)).Style(style.FontSize(t.text.xs), style.TextColor(t.subdued))
 								}
 								if lv.SpearfishingPlaceName != "" {
-									ui.Text(c, a.tf("leves.spearfishing_spot", "name", lv.SpearfishingPlaceName)).FontSize(t.text.xs).TextColor(t.subdued)
+									ui.Text(a.tf("leves.spearfishing_spot", "name", lv.SpearfishingPlaceName)).Style(style.FontSize(t.text.xs), style.TextColor(t.subdued))
 								}
 								for _, obj := range lv.Objectives {
-									ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Start).Children(func() {
-										ui.Box(c).Width(6).Height(18).Shrink(0).Center().Children(func() {
-											ui.Box(c).Size(4, 4).Radius(t.radius.full).Background(t.idle)
+									ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Start)).Children(func() {
+										ui.Box().Style(style.Width(6), style.Height(18), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+											ui.Box().Style(style.Width(4), style.Height(4), style.Radius(t.radius.full), style.Background(t.idle))
 										})
-										ui.Text(c, obj).FontSize(t.text.xs).TextColor(t.subdued).Grow(1).Shrink(1)
+										ui.Text(obj).Style(style.FontSize(t.text.xs), style.TextColor(t.subdued), style.Grow(1), style.Shrink(1))
 									})
 								}
 								if len(lv.CombatTargets) > 0 {
-									ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
+									ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Wrap(true)).Children(func() {
 										for idx, ct := range lv.CombatTargets {
-											ui.Row(c.Key(fmt.Sprintf("lv-bnpc-%d-%d", lv.ID, idx))).Padding(5, 9).Radius(t.radius.md).
-												Background(t.card).Gap(6).AlignItems(ui.Center).Children(func() {
-												ui.Text(c, ct.BNpcName).FontSize(t.text.xs).FontWeight(500).TextColor(t.foreground)
+											ui.Row().Key(fmt.Sprintf("lv-bnpc-%d-%d", lv.ID, idx)).Style(style.Padding(5, 9), style.Radius(t.radius.md), style.Background(t.card), style.Gap(6), style.Align(style.Center)).Children(func() {
+												ui.Text(ct.BNpcName).Style(style.FontSize(t.text.xs), style.FontWeight(500), style.TextColor(t.foreground))
 												if ct.Level > 0 {
-													numTextf(c, "Lv.%d", ct.Level).FontSize(t.text.micro).TextColor(t.muted)
+													numTextf("Lv.%d", ct.Level).Style(style.FontSize(t.text.micro), style.TextColor(t.muted))
 												}
 												if ct.Count > 0 {
-													numTextf(c, "×%d", ct.Count).FontSize(t.text.xs).FontWeight(600).TextColor(t.infoText)
+													numTextf("×%d", ct.Count).Style(style.FontSize(t.text.xs), style.FontWeight(600), style.TextColor(t.infoText))
 												}
 											})
 										}
 									})
 								}
 								if len(lv.RequiredObjectiveItems) > 0 {
-									ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
+									ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Wrap(true)).Children(func() {
 										for idx, oi := range lv.RequiredObjectiveItems {
-											ui.Row(c.Key(fmt.Sprintf("lv-objitem-%d-%d", lv.ID, idx))).Padding(5, 9).Radius(t.radius.md).
-												Background(t.card).Gap(6).AlignItems(ui.Center).Children(func() {
-												ui.Text(c, oi.ItemName).FontSize(t.text.xs).TextColor(t.foreground)
-												numTextf(c, "×%d", oi.Count).FontSize(t.text.xs).FontWeight(600).TextColor(t.infoText)
+											ui.Row().Key(fmt.Sprintf("lv-objitem-%d-%d", lv.ID, idx)).Style(style.Padding(5, 9), style.Radius(t.radius.md), style.Background(t.card), style.Gap(6), style.Align(style.Center)).Children(func() {
+												ui.Text(oi.ItemName).Style(style.FontSize(t.text.xs), style.TextColor(t.foreground))
+												numTextf("×%d", oi.Count).Style(style.FontSize(t.text.xs), style.FontWeight(600), style.TextColor(t.infoText))
 												if oi.DropRate > 0 {
-													numTextf(c, "%d%%", oi.DropRate).FontSize(t.text.micro).TextColor(t.muted)
+													numTextf("%d%%", oi.DropRate).Style(style.FontSize(t.text.micro), style.TextColor(t.muted))
 												}
 											})
 										}
@@ -445,31 +448,31 @@ func (a *App) renderLeveDetailWithOpts(c *ui.Context, opts leveDetailPaneOpts) {
 
 					// 概率奖励道具池
 					if len(lv.RewardGroups) > 0 {
-						drawDetailSection(c, a.t("leves.reward_pool_title"), a.tf("leves.reward_pool_meta", "count", fmt.Sprintf("%d", len(lv.RewardGroups))), nil, func() {
-							ui.Column(c).FillWidth().Gap(10).Children(func() {
+						drawDetailSection(a.t("leves.reward_pool_title"), a.tf("leves.reward_pool_meta", "count", fmt.Sprintf("%d", len(lv.RewardGroups))), nil, func() {
+							ui.Column().Style(style.Width(style.Fill), style.Gap(10)).Children(func() {
 								for gIdx, grp := range lv.RewardGroups {
 									if gIdx > 0 {
-										kitSeparator(c, false)
+										kitSeparator(false)
 									}
-									ui.Column(c.Key(fmt.Sprintf("lv-rgrp-%d-%d", lv.ID, gIdx))).FillWidth().Gap(6).Children(func() {
-										numText(c, a.tf("leves.drop_prob", "pct", fmt.Sprintf("%d", grp.ProbabilityPercent))).FontSize(t.text.xs).FontWeight(600).TextColor(t.foreground)
-										ui.Row(c).FillWidth().Gap(6).Wrap().Children(func() {
+									ui.Column().Key(fmt.Sprintf("lv-rgrp-%d-%d", lv.ID, gIdx)).Style(style.Width(style.Fill), style.Gap(6)).Children(func() {
+										numText(a.tf("leves.drop_prob", "pct", fmt.Sprintf("%d", grp.ProbabilityPercent))).Style(style.FontSize(t.text.xs), style.FontWeight(600), style.TextColor(t.foreground))
+										ui.Row().Style(style.Width(style.Fill), style.Gap(6), style.Wrap(true)).Children(func() {
 											for iIdx, ri := range grp.Items {
-												btn := kitLinkSurface(c, ui.ButtonBase(c.Key(fmt.Sprintf("lv-ritem-%d-%d-%d", lv.ID, gIdx, iIdx))).Label(a.tf("common.view_item", "name", ri.ItemName)).
-													Padding(4, 8).Radius(t.radius.md))
+												btn := kitLinkSurface(ui.ButtonBase().Key(fmt.Sprintf("lv-ritem-%d-%d-%d", lv.ID, gIdx, iIdx)).Label(a.tf("common.view_item", "name", ri.ItemName)).
+													Style(style.Padding(4, 8), style.Radius(t.radius.md)))
 												btn.Children(func() {
-													ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-														a.drawGameIcon(c, ri.IconID, ri.IsHQ, 18, t.radius.xs)
-														ui.Text(c, ri.ItemName).FontSize(t.text.xs).TextColor(t.foreground).SingleLine()
+													ui.Row().Style(style.Gap(5), style.Align(style.Center)).Children(func() {
+														a.drawGameIcon(ri.IconID, ri.IsHQ, 18, t.radius.xs)
+														ui.Text(ri.ItemName).Style(style.FontSize(t.text.xs), style.TextColor(t.foreground), style.SingleLine(true))
 														if ri.IsHQ {
-															drawPill(c, "HQ", pillWarning)
+															drawPill("HQ", pillWarning)
 														}
-														numTextf(c, "×%d", ri.Count).FontSize(t.text.xs).FontWeight(600).TextColor(t.infoText).SingleLine()
+														numTextf("×%d", ri.Count).Style(style.FontSize(t.text.xs), style.FontWeight(600), style.TextColor(t.infoText), style.SingleLine(true))
 													})
 												})
-												if btn.Clicked() {
+												btn.OnClick(func() {
 													onJumpItem(ri.ItemID)
-												}
+												})
 											}
 										})
 									})

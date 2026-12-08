@@ -7,6 +7,7 @@ import (
 
 	"github.com/InfSein/xiv-explorer/internal/config"
 	"github.com/InfSein/xiv-explorer/internal/gamedata"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -127,52 +128,44 @@ func (a *App) formatActionRowMeta(act gamedata.JobActionEntry) string {
 	return "-"
 }
 
-func (a *App) renderActionListRow(c *ui.Context, key string, act gamedata.JobActionEntry, isSel, favorited bool) bool {
-	t := themeOf(c)
-	row := ui.ButtonBase(c.Key(key)).Label(act.NameCn).
-		FillWidth().Padding(8, 10).Gap(10).Radius(t.radius.lg).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
-	switch {
-	case isSel && row.Hovered():
-		row.Background(t.tint(2.25))
-	case isSel:
-		row.Background(t.tint(1.75))
-	case row.Hovered():
-		row.Background(t.tint(1))
-	}
+func (a *App) renderActionListRow(key string, act gamedata.JobActionEntry, isSel, favorited bool) ui.Element {
+	t := themeOf()
+	row := ui.ButtonBase().Key(key).Label(act.NameCn).
+		Style(style.Width(style.Fill), style.Padding(8, 10), style.Gap(10), style.Radius(t.radius.lg), style.Align(style.Center), style.Cursor(style.CursorPointer)).Style(colorTransition(motionFast))
+	row.Style(kitListRowStyle(isSel))
 	row.Children(func() {
 		if act.IconID > 0 {
-			a.drawGameIcon(c, act.IconID, false, 32, t.radius.md)
+			a.drawGameIcon(act.IconID, false, 32, t.radius.md)
 		} else {
-			ui.Box(c).Size(32, 32).Radius(t.radius.md).Background(t.tint(1)).Border(hairline, t.border).Center().Shrink(0).Children(func() {
-				ui.Icon(c, icoAction).Size(15, 15).TextColor(t.muted)
+			ui.Box().Style(style.Width(32), style.Height(32), style.Radius(t.radius.md), style.Background(t.tint(1)), style.BorderWidth(hairline), style.BorderColor(t.border), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+				ui.Icon(icoAction).Style(style.Width(15), style.Height(15), style.TextColor(t.muted))
 			})
 		}
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(3).Children(func() {
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(6).Children(func() {
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(3)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Gap(6)).Children(func() {
 				fw := 500
 				if isSel {
 					fw = 600
 				}
-				ui.Text(c, act.NameCn).FontSize(t.text.sm).FontWeight(fw).TextColor(t.foreground).SingleLine().Grow(1).Shrink(1)
-				ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+				ui.Text(act.NameCn).Style(style.FontSize(t.text.sm), style.FontWeight(style.Weight(fw)), style.TextColor(t.foreground), style.SingleLine(true), style.Grow(1), style.Shrink(1))
+				ui.Row().Style(style.Gap(4), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 					if a.isNewAction(act.ID) {
-						a.drawLatestBadge(c)
+						a.drawLatestBadge()
 					}
 					if favorited {
-						ui.Icon(c, icoStarFill).Size(11, 11).TextColor(t.attention)
+						ui.Icon(icoStarFill).Style(style.Width(11), style.Height(11), style.TextColor(t.attention))
 					}
-					numTextf(c, "#%d", act.ID).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+					numTextf("#%d", act.ID).Style(style.FontSize(t.text.micro), style.TextColor(t.muted), style.SingleLine(true))
 				})
 			})
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Text(c, a.formatActionRowSubtitle(act)).FontSize(t.text.xs).TextColor(t.muted).SingleLine().Grow(1).Shrink(1)
-				numText(c, a.formatActionRowMeta(act)).FontSize(t.text.micro).TextColor(t.muted).SingleLine().Shrink(0)
+			ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Gap(8)).Children(func() {
+				ui.Text(a.formatActionRowSubtitle(act)).Style(style.FontSize(t.text.xs), style.TextColor(t.muted), style.SingleLine(true), style.Grow(1), style.Shrink(1))
+				numText(a.formatActionRowMeta(act)).Style(style.FontSize(t.text.micro), style.TextColor(t.muted), style.SingleLine(true), style.NoShrink(true))
 			})
 		})
 	})
-	a.attachActionContextMenu(c, row, act)
-	return row.Clicked()
+	a.attachActionContextMenu(row, act)
+	return row
 }
 
 func (a *App) hasActionFilter() bool {
@@ -183,7 +176,7 @@ func (a *App) resetActionFilters() {
 	a.actionSearchQ = ""
 	a.actionNewOnly = false
 	a.actionCrossJob = false
-	a.actionGridScroll.Y = 0
+	resetScroll(a.actionGridScroll)
 }
 
 // computeActionLayoutWidths 根据容器真实宽度计算三栏安全宽度与网格列数，
@@ -234,23 +227,49 @@ func computeActionLayoutWidths(totalW, prefJobsW, prefDetailW float32) (effJobsW
 }
 
 // renderRightSplitterGrip 绘制用于调节右侧固定栏宽度的反向竖向分隔握柄（向左拖拽加宽，向右拖拽收窄）。
-func renderRightSplitterGrip(c *ui.Context, key any, size *float32, minW, maxW, width float32, label string) {
-	t := themeOf(c)
-	grip := ui.Box(c.Key(key)).Width(width).Shrink(0).Center().
-		Role(ui.RoleSplitter).Label(label).Cursor(ui.CursorResizeEW)
-	dx, _, held := grip.Dragged()
-	if dx != 0 {
-		*size = min(max(*size-dx, minW), maxW)
-	}
-	if held || grip.Hovered() {
-		grip.Children(func() {
-			ui.Box(c).Width(gripWidth).Height(gripHeight).Radius(t.radius.full).Background(t.foreground.Alpha(0.24))
+func renderRightSplitterGrip(key any, size *float32, wSig *ui.Signal[float32], minW, maxW, width float32, label string) {
+	t := themeOf()
+	hovered := ui.NewSignal(false)
+	dragging := ui.NewSignal(false)
+	var startWinX, startSize float32
+
+	grip := ui.Box().Key(key).Role(ui.RoleSplitter).Label(label).Style(
+		style.Width(width),
+		style.NoShrink(true),
+		style.Align(style.Center),
+		style.Justify(style.Center),
+		style.Cursor(style.CursorResizeEW),
+	)
+	grip.OnHover(func(in bool) { hovered.Set(in) })
+	grip.OnPointer(func(ev ui.PointerEvent) {
+		switch ev.Kind {
+		case ui.PointerPress:
+			if ev.Button == 0 {
+				dragging.Set(true)
+				startWinX = ev.Window.X
+				startSize = *size
+			}
+		case ui.PointerMove:
+			if dragging.Peek() {
+				next := min(max(startSize-(ev.Window.X-startWinX), minW), maxW)
+				*size = next
+				if wSig != nil {
+					wSig.Set(next)
+				}
+			}
+		case ui.PointerRelease, ui.PointerCancel:
+			dragging.Set(false)
+		}
+	})
+	grip.Children(func() {
+		ui.Show(func() bool { return hovered.Get() || dragging.Get() }, func() {
+			ui.Box().Style(style.Width(gripWidth), style.Height(gripHeight), style.Radius(t.radius.full), style.Background(t.foreground.Alpha(0.24)))
 		})
-	}
+	})
 }
 
 // renderActionsView 渲染「数据 → 技能」三栏工作台：左侧职能分组职业栏 + 中央响应式四列网格 + 右侧可调宽技能详情面板。
-func (a *App) renderActionsView(c *ui.Context) {
+func (a *App) renderActionsView() {
 	if a.actionJobsW < actionJobsMinWidth {
 		a.actionJobsW = actionJobsDefaultWidth
 	}
@@ -258,40 +277,64 @@ func (a *App) renderActionsView(c *ui.Context) {
 		a.actionDetailW = actionDetailDefaultWidth
 	}
 
-	root := ui.Row(c.Key("action-view-root")).Grow(1).Shrink(1).FillHeight().AlignItems(ui.Stretch)
-	effJobsW, effDetailW, _, cols := computeActionLayoutWidths(root.Bounds().W, a.actionJobsW, a.actionDetailW)
+	jobsWSig := ui.NewSignal(a.actionJobsW)
+	detailWSig := ui.NewSignal(a.actionDetailW)
+
+	root := ui.Row().Key("action-view-root").Style(style.Grow(1), style.Shrink(1), style.Height(style.Fill), style.Align(style.Stretch))
+	rootSize := root.Size()
+	colsMemo := ui.NewMemo(func() int {
+		_, _, _, cols := computeActionLayoutWidths(rootSize.Get().Width, jobsWSig.Get(), detailWSig.Get())
+		return cols
+	})
 
 	root.Children(func() {
-		ui.Column(c).Width(effJobsW).Shrink(0).FillHeight().ClipX().Children(func() {
-			a.renderActionJobsPane(c)
+		ui.Column().Style(
+			style.Width(func() style.Length {
+				effJobsW, _, _, _ := computeActionLayoutWidths(rootSize.Get().Width, jobsWSig.Get(), detailWSig.Get())
+				return style.Px(effJobsW)
+			}),
+			style.NoShrink(true),
+			style.Height(style.Fill),
+			style.Overflow(style.ClipX),
+		).Children(func() {
+			a.renderActionJobsPane()
 		})
-		renderSplitterGrip(c, "action-jobs-grip", &a.actionJobsW, actionJobsMinWidth, actionJobsMaxWidth, actionSplitterGap, a.t("shell.resize_action_jobs"))
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).FillHeight().ClipX().Children(func() {
-			a.renderActionGridPane(c, cols)
+		renderSplitterGrip("action-jobs-grip", &a.actionJobsW, jobsWSig, actionJobsMinWidth, actionJobsMaxWidth, actionSplitterGap, a.t("shell.resize_action_jobs"))
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Height(style.Fill), style.Overflow(style.ClipX)).Children(func() {
+			ui.DynamicOn(colsMemo.Get, func(cols int) {
+				a.renderActionGridPane(cols)
+			})
 		})
-		renderRightSplitterGrip(c, "action-detail-grip", &a.actionDetailW, actionDetailMinWidth, actionDetailMaxWidth, actionSplitterGap, a.t("shell.resize_action_detail"))
-		ui.Column(c).Width(effDetailW).Shrink(0).FillHeight().ClipX().Children(func() {
-			a.renderActionDetailPane(c)
+		renderRightSplitterGrip("action-detail-grip", &a.actionDetailW, detailWSig, actionDetailMinWidth, actionDetailMaxWidth, actionSplitterGap, a.t("shell.resize_action_detail"))
+		ui.Column().Style(
+			style.Width(func() style.Length {
+				_, effDetailW, _, _ := computeActionLayoutWidths(rootSize.Get().Width, jobsWSig.Get(), detailWSig.Get())
+				return style.Px(effDetailW)
+			}),
+			style.NoShrink(true),
+			style.Height(style.Fill),
+			style.Overflow(style.ClipX),
+		).Children(func() {
+			a.renderActionDetailPane()
 		})
 	})
 }
 
-func (a *App) renderActionJobsPane(c *ui.Context) {
-	t := themeOf(c)
-	kitPanel(c, a.panelRadius(c)).Fill().Children(func() {
-		ui.Row(c).FillWidth().Padding(10, 10).Justify(ui.SpaceBetween).AlignItems(ui.Center).
-			BorderWidth(0, 0, hairline, 0).BorderColor(t.border).Children(func() {
-			ui.Text(c, a.t("actions.jobs_header")).FontSize(t.text.sm).FontWeight(600).TextColor(t.foreground).SingleLine()
-			numText(c, formatInt(len(a.actionJobs))).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+func (a *App) renderActionJobsPane() {
+	t := themeOf()
+	kitPanel(a.panelRadius()).Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Padding(10, 10), style.Justify(style.SpaceBetween), style.Align(style.Center), style.BorderColor(t.border), style.BorderWidth(0, 0, hairline, 0)).Children(func() {
+			ui.Text(a.t("actions.jobs_header")).Style(style.FontSize(t.text.sm), style.FontWeight(600), style.TextColor(t.foreground), style.SingleLine(true))
+			numText(formatInt(len(a.actionJobs))).Style(style.FontSize(t.text.micro), style.TextColor(t.muted), style.SingleLine(true))
 		})
 
 		if len(a.actionJobs) == 0 {
-			kitEmpty(c, icoAction, a.t("actions.empty_title"), a.t("actions.empty_desc"), nil)
+			kitEmpty(icoAction, a.t("actions.empty_title"), a.t("actions.empty_desc"), nil)
 			return
 		}
 
-		ui.Scroll(c.Key("action-jobs-scroll")).TrackScroll(&a.actionJobsScroll).Grow(1).Shrink(1).Children(func() {
-			ui.Column(c).FillWidth().Padding(6, 5, 12, 5).Gap(1).Children(func() {
+		ui.ScrollView().Key("action-jobs-scroll").TrackScroll(a.actionJobsScroll).Style(style.Grow(1), style.Shrink(1)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Padding(6, 5, 12, 5), style.Gap(1)).Children(func() {
 				lastGroup := ""
 				for _, job := range a.actionJobs {
 					if job.RoleGroup != lastGroup {
@@ -299,170 +342,165 @@ func (a *App) renderActionJobsPane(c *ui.Context) {
 						if lastGroup == "" {
 							topPad = 2
 						}
-						ui.Text(c, a.actionRoleGroupLabel(job.RoleGroup)).
-							FontSize(t.text.micro).FontWeight(600).TextColor(t.muted).
-							Padding(topPad, 7, 3, 7).SingleLine()
+						ui.Text(a.actionRoleGroupLabel(job.RoleGroup)).
+							Style(style.FontSize(t.text.micro), style.FontWeight(600), style.TextColor(t.muted), style.Padding(topPad, 7, 3, 7), style.SingleLine(true))
 						lastGroup = job.RoleGroup
 					}
 					isSel := !a.actionCrossJob && job.ID == a.selectedActionJobID
-					row := ui.ButtonBase(c.Key(fmt.Sprintf("act-job-%d", job.ID))).
-						Label(job.NameCn).Selected(isSel).
-						FillWidth().Height(28).Padding(0, 7).Gap(7).Radius(t.radius.md).
-						AlignItems(ui.Center).Justify(ui.Start).
-						Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
-					switch {
-					case isSel && row.Hovered():
-						row.Background(t.tint(2.25))
-					case isSel:
-						row.Background(t.tint(1.75))
-					case row.Hovered():
-						row.Background(t.tint(1))
-					}
+					row := ui.ButtonBase().Key(fmt.Sprintf("act-job-%d", job.ID)).
+						Label(job.NameCn).AccessSelected(isSel).Group().
+						Style(style.Width(style.Fill), style.Height(28), style.Padding(0, 7), style.Gap(7), style.Radius(t.radius.md), style.Align(style.Center), style.Justify(style.Start), style.Cursor(style.CursorPointer), kitListRowStyle(isSel), colorTransition(motionFast))
 					row.Children(func() {
-						a.drawGameIcon(c, job.IconID, false, 18, t.radius.sm)
-						fw := 400
-						fg := t.subdued
+						a.drawGameIcon(job.IconID, false, 18, t.radius.sm)
+						var textAttr style.Attr
 						if isSel {
-							fw = 600
-							fg = t.foreground
-						} else if row.Hovered() {
-							fg = t.foreground
+							textAttr = style.Of(style.FontWeight(600), style.TextColor(t.foreground))
+						} else {
+							textAttr = style.Of(style.FontWeight(400), style.TextColor(t.subdued), style.GroupHover(style.TextColor(t.foreground)))
 						}
-						ui.Text(c, job.NameCn).FontSize(t.text.xs).FontWeight(fw).TextColor(fg).SingleLine().Grow(1).Shrink(1)
+						ui.Text(job.NameCn).Style(style.FontSize(t.text.xs), textAttr, style.SingleLine(true), style.Grow(1), style.Shrink(1))
 					})
 					if a.scrollActionJobToID == job.ID {
-						row.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollCenter})
+						row.ScrollIntoView(ui.ScrollIntoViewOptions{Align: style.Center})
 						a.scrollActionJobToID = 0
 					}
-					if row.Clicked() {
+					row.OnClick(func() {
 						a.actionCrossJob = false
 						a.selectActionJob(job.ID, true)
-					}
+						a.markDirty()
+					})
 				}
 			})
 		})
 	})
 }
 
-func (a *App) renderActionGridPane(c *ui.Context, cols int) {
-	t := themeOf(c)
+func (a *App) renderActionGridPane(cols int) {
+	t := themeOf()
 	roster := a.selectedActionRoster()
 
-	kitPanel(c, a.panelRadius(c)).Fill().Children(func() {
+	kitPanel(a.panelRadius()).Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
 		// 紧凑双层顶栏：第 1 行职业头卡 + PvE/PvP 切换，第 2 行子标签 + 搜索与跨职业筛选
-		ui.Column(c).FillWidth().Padding(10, 12, 10, 12).Gap(8).
-			BorderWidth(0, 0, hairline, 0).BorderColor(t.border).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Padding(10, 12, 10, 12), style.Gap(8), style.BorderColor(t.border), style.BorderWidth(0, 0, hairline, 0)).Children(func() {
 			// 第一行：当前职业头卡 + PvE/PvP 切换器
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Wrap().Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(140).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Gap(8), style.Wrap(true)).Children(func() {
+				ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Grow(1), style.Shrink(1), style.MinWidth(140)).Children(func() {
 					if a.actionCrossJob || roster == nil {
-						ui.Icon(c, icoAction).Size(18, 18).TextColor(t.primary).Shrink(0)
-						ui.Text(c, a.t("actions.title")).FontSize(t.text.base).FontWeight(600).TextColor(t.foreground).SingleLine()
+						ui.Icon(icoAction).Style(style.Width(18), style.Height(18), style.TextColor(t.primary), style.NoShrink(true))
+						ui.Text(a.t("actions.title")).Style(style.FontSize(t.text.base), style.FontWeight(600), style.TextColor(t.foreground), style.SingleLine(true))
 					} else {
-						a.drawGameIcon(c, roster.Job.IconID, false, 24, t.radius.md)
-						ui.Column(c).Gap(1).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-							ui.Row(c).Gap(6).AlignItems(ui.Baseline).Children(func() {
-								ui.Text(c, roster.Job.NameCn).FontSize(t.text.base).FontWeight(600).TextColor(t.foreground).SingleLine()
-								ui.Text(c, roster.Job.Abbreviation).FontSize(t.text.micro).FontWeight(500).TextColor(t.muted).SingleLine()
+						a.drawGameIcon(roster.Job.IconID, false, 24, t.radius.md)
+						ui.Column().Style(style.Gap(1), style.Grow(1), style.Shrink(1), style.MinWidth(0)).Children(func() {
+							ui.Row().Style(style.Gap(6), style.Align(style.Baseline)).Children(func() {
+								ui.Text(roster.Job.NameCn).Style(style.FontSize(t.text.base), style.FontWeight(600), style.TextColor(t.foreground), style.SingleLine(true))
+								ui.Text(roster.Job.Abbreviation).Style(style.FontSize(t.text.micro), style.FontWeight(500), style.TextColor(t.muted), style.SingleLine(true))
 							})
 							if sec := a.secondaryDataLines(roster.Job.NameCn, roster.Job.NameJa, roster.Job.NameEn); len(sec) > 0 {
 								var parts []string
 								for _, s := range sec {
 									parts = append(parts, s.text)
 								}
-								ui.Text(c, strings.Join(parts, " / ")).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+								ui.Text(strings.Join(parts, " / ")).Style(style.FontSize(t.text.micro), style.TextColor(t.muted), style.SingleLine(true))
 							}
 						})
 					}
 				})
 
 				if !a.actionCrossJob && roster != nil {
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+					ui.Row().Style(style.Gap(6), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 						modeIdx := 0
 						if a.actionMode == "pvp" {
 							modeIdx = 1
 						}
 						if roster.Job.HasPvP {
-							if next, chg := kitSegmentedTabs(c, "action-mode-seg", modeIdx, []string{
+							kitSegmentedTabs("action-mode-seg", modeIdx, []string{
 								a.t("actions.mode_pve"),
 								a.t("actions.mode_pvp"),
-							}); chg {
+							}, func(next int) {
 								if next == 1 {
 									a.actionMode = "pvp"
 								} else {
 									a.actionMode = "pve"
 								}
-								a.actionGridScroll.Y = 0
+								resetScroll(a.actionGridScroll)
 								a.ensureActionSelectionForCurrentView(true)
-							}
+								a.markDirty()
+							})
 						} else {
-							drawPill(c, a.t("actions.mode_pve"), pillOutline)
+							drawPill(a.t("actions.mode_pve"), pillOutline)
 						}
 
-						if kitButton(c, "action-export-btn", a.t("actions_export.btn"), btnOpts{
+						kitButton("action-export-btn", a.t("actions_export.btn"), btnOpts{
 							variant: btnOutline,
 							size:    btnSizeSm,
 							icon:    icoDownload,
-						}) {
+						}).OnClick(func() {
 							a.openActionExportModal()
-						}
+							a.markDirty()
+						})
 					})
 				}
 			})
 
 			// 第二行：左侧 PvE 子标签 + 右侧搜索框与跨职业/最新筛选（窄屏自动优雅换行）
-			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Gap(6), style.Align(style.Center), style.Wrap(true)).Children(func() {
 				if !a.actionCrossJob && roster != nil && a.actionMode != "pvp" {
-					a.renderPvESubTabBar(c, roster)
+					a.renderPvESubTabBar(roster)
 				}
 
 				ph := a.t("search.action_placeholder")
 				if a.actionCrossJob {
 					ph = a.t("search.action_all_placeholder")
 				}
-				ui.Box(c).Grow(1).MinWidth(150).Children(func() {
-					a.renderPageSearchInput(c, "action-page-search", &a.actionSearchQ, ph, a.t("search.action_label"), func() {
-						a.actionGridScroll.Y = 0
+				ui.Box().Style(style.Grow(1), style.MinWidth(150)).Children(func() {
+					a.renderPageSearchInput("action-page-search", &a.actionSearchQ, ph, a.t("search.action_label"), func() {
+						resetScroll(a.actionGridScroll)
 					})
 				})
-				if kitToggleChip(c, "action-cross-job-chip", a.t("actions.cross_job_toggle"), "", a.actionCrossJob, nil) {
+				kitToggleChip("action-cross-job-chip", a.t("actions.cross_job_toggle"), "", a.actionCrossJob, nil).OnClick(func() {
 					a.actionCrossJob = !a.actionCrossJob
-					a.actionGridScroll.Y = 0
-				}
-				if a.renderLatestFilterChip(c, "action-scope-latest-new", a.latestActionCount(), a.actionNewOnly) {
+					resetScroll(a.actionGridScroll)
+					a.markDirty()
+				})
+				a.renderLatestFilterChip("action-scope-latest-new", a.latestActionCount(), a.actionNewOnly, func() {
 					a.actionNewOnly = !a.actionNewOnly
-					a.actionGridScroll.Y = 0
-				}
-				if a.hasActionFilter() {
-					if kitButton(c, "action-reset-btn", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}) {
-						a.resetActionFilters()
+					resetScroll(a.actionGridScroll)
+				})
+				ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+					if a.hasActionFilter() {
+						kitButton("action-reset-btn", a.t("common.reset"), btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
+							a.resetActionFilters()
+							a.markDirty()
+						})
 					}
-				}
+				})
 			})
 		})
 
-		// 主内容区
-		ui.Scroll(c.Key("action-grid-scroll")).TrackScroll(&a.actionGridScroll).Grow(1).Shrink(1).FillWidth().Children(func() {
-			ui.Column(c).FillWidth().Padding(12, 12, 24, 12).Gap(14).Children(func() {
-				if a.actionCrossJob {
-					a.renderCrossJobActionResults(c, cols)
-					return
-				}
-				if roster == nil {
-					kitEmpty(c, icoAction, a.t("actions.empty_title"), a.t("actions.empty_desc"), nil)
-					return
-				}
-				if a.actionMode == "pvp" {
-					a.renderPvPActionSections(c, roster, cols)
-				} else {
-					a.renderPvEActionSections(c, roster, cols)
-				}
+		// 主内容区（随 searchRev 局部刷新，保持顶部技能搜索框焦点）
+		ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+			ui.ScrollView().Key("action-grid-scroll").TrackScroll(a.actionGridScroll).Style(style.Grow(1), style.Shrink(1), style.Width(style.Fill)).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.Padding(12, 12, 24, 12), style.Gap(14)).Children(func() {
+					if a.actionCrossJob {
+						a.renderCrossJobActionResults(cols)
+						return
+					}
+					if roster == nil {
+						kitEmpty(icoAction, a.t("actions.empty_title"), a.t("actions.empty_desc"), nil)
+						return
+					}
+					if a.actionMode == "pvp" {
+						a.renderPvPActionSections(roster, cols)
+					} else {
+						a.renderPvEActionSections(roster, cols)
+					}
+				})
 			})
 		})
 	})
 }
 
-func (a *App) renderPvESubTabBar(c *ui.Context, roster *gamedata.JobSkillRoster) {
+func (a *App) renderPvESubTabBar(roster *gamedata.JobSkillRoster) {
 	jobTotal := len(roster.PvEBaseActions) + len(roster.PvEJobActions)
 	type subDef struct {
 		key   string
@@ -491,20 +529,21 @@ func (a *App) renderPvESubTabBar(c *ui.Context, roster *gamedata.JobSkillRoster)
 		a.actionPvESubTab = "job"
 	}
 
-	ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+	ui.Row().Style(style.Gap(4), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 		for _, tb := range tabs {
 			active := a.actionPvESubTab == tb.key
-			if kitToggleChip(c, "action-subtab-"+tb.key, tb.label, formatInt(tb.count), active, nil) {
+			kitToggleChip("action-subtab-"+tb.key, tb.label, formatInt(tb.count), active, nil).OnClick(func() {
 				if a.actionPvESubTab != tb.key {
 					a.actionPvESubTab = tb.key
-					a.actionGridScroll.Y = 0
+					resetScroll(a.actionGridScroll)
 					if tb.key == "trait" && len(roster.PvETraits) > 0 {
 						a.selectActionTrait(roster.PvETraits[0])
 					} else {
 						a.ensureActionSelectionForCurrentView(false)
 					}
 				}
-			}
+				a.markDirty()
+			})
 		}
 	})
 }
@@ -557,7 +596,7 @@ func matchTraitKeyword(tr gamedata.JobTraitEntry, qLower string, numericID int) 
 	return false
 }
 
-func (a *App) renderPvEActionSections(c *ui.Context, roster *gamedata.JobSkillRoster, cols int) {
+func (a *App) renderPvEActionSections(roster *gamedata.JobSkillRoster, cols int) {
 	qRaw := strings.TrimSpace(a.actionSearchQ)
 	qLower := strings.ToLower(qRaw)
 	numID := parseSearchNumericID(qRaw)
@@ -566,10 +605,10 @@ func (a *App) renderPvEActionSections(c *ui.Context, roster *gamedata.JobSkillRo
 	case "role":
 		items := a.filterActionIDsInCurrentView(roster.PvERoleActions, qLower, numID)
 		if len(items) == 0 {
-			a.renderActionEmptyState(c)
+			a.renderActionEmptyState()
 			return
 		}
-		a.renderActionCardSection(c, "pve-role", a.t("actions.group_role"), items, cols, false)
+		a.renderActionCardSection("pve-role", a.t("actions.group_role"), items, cols, false)
 
 	case "trait":
 		var matched []gamedata.JobTraitEntry
@@ -580,16 +619,16 @@ func (a *App) renderPvEActionSections(c *ui.Context, roster *gamedata.JobSkillRo
 			matched = append(matched, tr)
 		}
 		if len(matched) == 0 {
-			a.renderActionEmptyState(c)
+			a.renderActionEmptyState()
 			return
 		}
-		a.renderTraitCardSection(c, matched, cols)
+		a.renderTraitCardSection(matched, cols)
 
 	default:
 		baseItems := a.filterActionIDsInCurrentView(roster.PvEBaseActions, qLower, numID)
 		jobItems := a.filterActionIDsInCurrentView(roster.PvEJobActions, qLower, numID)
 		if len(baseItems) == 0 && len(jobItems) == 0 {
-			a.renderActionEmptyState(c)
+			a.renderActionEmptyState()
 			return
 		}
 		if len(baseItems) > 0 {
@@ -597,31 +636,32 @@ func (a *App) renderPvEActionSections(c *ui.Context, roster *gamedata.JobSkillRo
 			if roster.Job.ParentNameCn == "" {
 				title = a.t("actions.group_class_skills")
 			}
-			a.renderActionCardSection(c, "pve-base", title, baseItems, cols, false)
+			a.renderActionCardSection("pve-base", title, baseItems, cols, false)
 		}
 		if len(jobItems) > 0 {
 			title := a.t("actions.group_job_skills")
 			if roster.Job.ParentID == 0 && (roster.Job.RoleGroup == gamedata.JobRoleCrafter || roster.Job.RoleGroup == gamedata.JobRoleGatherer) {
 				title = a.t("actions.group_class_skills")
 			}
-			a.renderActionCardSection(c, "pve-job", title, jobItems, cols, false)
+			a.renderActionCardSection("pve-job", title, jobItems, cols, false)
 		}
 	}
 }
 
-func (a *App) renderPvPActionSections(c *ui.Context, roster *gamedata.JobSkillRoster, cols int) {
+func (a *App) renderPvPActionSections(roster *gamedata.JobSkillRoster, cols int) {
 	if !roster.Job.HasPvP {
-		kitEmpty(c, icoAction, a.t("actions.pvp_unavailable_title"), a.t("actions.pvp_unavailable_desc"), func() {
-			if kitButton(c, "action-back-pve", a.t("actions.mode_pve"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
+		kitEmpty(icoAction, a.t("actions.pvp_unavailable_title"), a.t("actions.pvp_unavailable_desc"), func() {
+			kitButton("action-back-pve", a.t("actions.mode_pve"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
 				a.actionMode = "pve"
 				a.ensureActionSelectionForCurrentView(false)
-			}
+				a.markDirty()
+			})
 		})
 		return
 	}
 
 	if roster.Job.PvPHastePercent > 0 {
-		kitAlert(c, toneInfo, a.tf("actions.pvp_haste_notice",
+		kitAlert(toneInfo, a.tf("actions.pvp_haste_notice",
 			"job", roster.Job.NameCn,
 			"pct", strconv.Itoa(roster.Job.PvPHastePercent),
 		))
@@ -637,24 +677,24 @@ func (a *App) renderPvPActionSections(c *ui.Context, roster *gamedata.JobSkillRo
 	roleItems := a.filterActionIDsInCurrentView(roster.PvPRoleActions, qLower, numID)
 
 	if len(genItems) == 0 && len(lbItems) == 0 && len(comItems) == 0 && len(roleItems) == 0 {
-		a.renderActionEmptyState(c)
+		a.renderActionEmptyState()
 		return
 	}
 	if len(genItems) > 0 {
-		a.renderActionCardSection(c, "pvp-gen", a.t("actions.pvp_group_general"), genItems, cols, false)
+		a.renderActionCardSection("pvp-gen", a.t("actions.pvp_group_general"), genItems, cols, false)
 	}
 	if len(lbItems) > 0 {
-		a.renderActionCardSection(c, "pvp-lb", a.t("actions.pvp_group_limitbreak"), lbItems, cols, false)
+		a.renderActionCardSection("pvp-lb", a.t("actions.pvp_group_limitbreak"), lbItems, cols, false)
 	}
 	if len(comItems) > 0 {
-		a.renderActionCardSection(c, "pvp-com", a.t("actions.pvp_group_common"), comItems, cols, false)
+		a.renderActionCardSection("pvp-com", a.t("actions.pvp_group_common"), comItems, cols, false)
 	}
 	if len(roleItems) > 0 {
-		a.renderActionCardSection(c, "pvp-role", a.t("actions.pvp_group_role"), roleItems, cols, false)
+		a.renderActionCardSection("pvp-role", a.t("actions.pvp_group_role"), roleItems, cols, false)
 	}
 }
 
-func (a *App) renderCrossJobActionResults(c *ui.Context, cols int) {
+func (a *App) renderCrossJobActionResults(cols int) {
 	if a.service == nil {
 		return
 	}
@@ -664,7 +704,7 @@ func (a *App) renderCrossJobActionResults(c *ui.Context, cols int) {
 		NewOnly: a.actionNewOnly,
 	})
 	if res.Total == 0 {
-		a.renderActionEmptyState(c)
+		a.renderActionEmptyState()
 		return
 	}
 	items := res.Items
@@ -674,52 +714,53 @@ func (a *App) renderCrossJobActionResults(c *ui.Context, cols int) {
 		items = items[:maxDisplay]
 	}
 	title := a.tf("actions.cross_job_results", "count", formatInt(res.Total))
-	a.renderActionCardSection(c, "cross-all", title, items, cols, true)
+	a.renderActionCardSection("cross-all", title, items, cols, true)
 	if capped {
-		kitAlert(c, toneInfo, a.tf("actions.cross_job_capped",
+		kitAlert(toneInfo, a.tf("actions.cross_job_capped",
 			"shown", formatInt(maxDisplay),
 			"total", formatInt(res.Total),
 		))
 	}
 }
 
-func (a *App) renderActionEmptyState(c *ui.Context) {
-	kitEmpty(c, icoAction, a.t("actions.empty_title"), a.t("actions.empty_desc"), func() {
+func (a *App) renderActionEmptyState() {
+	kitEmpty(icoAction, a.t("actions.empty_title"), a.t("actions.empty_desc"), func() {
 		if a.hasActionFilter() {
-			if kitButton(c, "action-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}) {
+			kitButton("action-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
 				a.resetActionFilters()
-			}
+				a.markDirty()
+			})
 		}
 	})
 }
 
 // renderActionCardSection 使用按行等宽铺满的网格渲染技能卡片（默认一行 4 个、尾行透明补位，零右侧留白）。
-func (a *App) renderActionCardSection(c *ui.Context, secKey, title string, items []gamedata.JobActionEntry, cols int, showJobMeta bool) {
+func (a *App) renderActionCardSection(secKey, title string, items []gamedata.JobActionEntry, cols int, showJobMeta bool) {
 	if cols < 1 {
 		cols = 1
 	}
-	t := themeOf(c)
-	ui.Column(c).FillWidth().Gap(6).Children(func() {
-		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Baseline).Children(func() {
-			ui.Text(c, title).FontSize(t.text.sm).FontWeight(600).TextColor(t.foreground).SingleLine()
-			numText(c, a.tf("common.items_count", "count", formatInt(len(items)))).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+	t := themeOf()
+	ui.Column().Style(style.Width(style.Fill), style.Gap(6)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween), style.Align(style.Baseline)).Children(func() {
+			ui.Text(title).Style(style.FontSize(t.text.sm), style.FontWeight(600), style.TextColor(t.foreground), style.SingleLine(true))
+			numText(a.tf("common.items_count", "count", formatInt(len(items)))).Style(style.FontSize(t.text.micro), style.TextColor(t.muted), style.SingleLine(true))
 		})
 
-		ui.Column(c).FillWidth().Gap(6).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Gap(6)).Children(func() {
 			for rowStart := 0; rowStart < len(items); rowStart += cols {
 				rowEnd := min(rowStart+cols, len(items))
-				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Stretch).Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Gap(6), style.Align(style.Stretch)).Children(func() {
 					// 每个格位统一使用无内边距、无边框的外层容器占位，避免卡片自身的 Padding/Border
 					// 抬高 flex-basis，从而确保未满行（1/2/3 张卡片）与满行卡片宽度完全一致。
 					for i := rowStart; i < rowEnd; i++ {
 						act := items[i]
 						isSel := a.selectedActionTrait == nil && a.selectedActionID == act.ID
-						ui.Column(c).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
-							a.renderActionCard(c, fmt.Sprintf("act-card-%s-%d", secKey, act.ID), act, isSel, showJobMeta)
+						ui.Column().Style(style.Grow(1), style.Shrink(1), style.Basis(0), style.MinWidth(0)).Children(func() {
+							a.renderActionCard(fmt.Sprintf("act-card-%s-%d", secKey, act.ID), act, isSel, showJobMeta)
 						})
 					}
 					for pad := rowEnd - rowStart; pad < cols; pad++ {
-						ui.Column(c).Grow(1).Shrink(1).Basis(0).MinWidth(0)
+						ui.Column().Style(style.Grow(1), style.Shrink(1), style.Basis(0), style.MinWidth(0))
 					}
 				})
 			}
@@ -727,40 +768,34 @@ func (a *App) renderActionCardSection(c *ui.Context, secKey, title string, items
 	})
 }
 
-func (a *App) renderActionCard(c *ui.Context, key string, act gamedata.JobActionEntry, isSel bool, showJobMeta bool) {
-	t := themeOf(c)
-	card := ui.ButtonBase(c.Key(key)).Label(act.NameCn).Selected(isSel).
-		FillWidth().Grow(1).MinWidth(0).
-		Padding(6, 8).Gap(7).Radius(t.radius.md).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).
-		Border(hairline, t.border).Transition(colorTransition(motionFast))
-	switch {
-	case isSel:
-		card.Background(t.tint(1.85)).Border(hairline, t.primary)
-	case card.Hovered():
-		card.Background(t.tint(1.1))
-	default:
-		card.Background(t.card)
+func (a *App) renderActionCard(key string, act gamedata.JobActionEntry, isSel bool, showJobMeta bool) {
+	t := themeOf()
+	card := ui.ButtonBase().Key(key).Label(act.NameCn).AccessSelected(isSel).
+		Style(style.Width(style.Fill), style.Grow(1), style.MinWidth(0), style.Padding(6, 8), style.Gap(7), style.Radius(t.radius.md), style.Align(style.Center), style.Cursor(style.CursorPointer), style.BorderWidth(hairline), style.BorderColor(t.border), colorTransition(motionFast))
+	if isSel {
+		card.Style(style.Background(t.tint(1.85)), style.BorderColor(t.primary))
+	} else {
+		card.Style(style.Background(t.card), style.Hover(style.Background(t.tint(1.1))))
 	}
 
 	card.Children(func() {
 		if act.IconID > 0 {
-			a.drawGameIcon(c, act.IconID, false, 30, t.radius.md)
+			a.drawGameIcon(act.IconID, false, 30, t.radius.md)
 		} else {
-			ui.Box(c).Size(30, 30).Radius(t.radius.md).Background(t.tint(1)).Border(hairline, t.border).Center().Shrink(0).Children(func() {
-				ui.Icon(c, icoAction).Size(14, 14).TextColor(t.muted)
+			ui.Box().Style(style.Width(30), style.Height(30), style.Radius(t.radius.md), style.Background(t.tint(1)), style.BorderWidth(hairline), style.BorderColor(t.border), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+				ui.Icon(icoAction).Style(style.Width(14), style.Height(14), style.TextColor(t.muted))
 			})
 		}
 
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(2)).Children(func() {
 			fw := 500
 			if isSel {
 				fw = 600
 			}
-			ui.Row(c).FillWidth().Gap(3).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, act.NameCn).FontSize(t.text.xs).FontWeight(fw).TextColor(t.foreground).SingleLine().Grow(1).Shrink(1)
+			ui.Row().Style(style.Width(style.Fill), style.Gap(3), style.Align(style.Center)).Children(func() {
+				ui.Text(act.NameCn).Style(style.FontSize(t.text.xs), style.FontWeight(style.Weight(fw)), style.TextColor(t.foreground), style.SingleLine(true), style.Grow(1), style.Shrink(1))
 				if a.isNewAction(act.ID) {
-					a.drawLatestBadge(c)
+					a.drawLatestBadge()
 				}
 			})
 
@@ -790,46 +825,46 @@ func (a *App) renderActionCard(c *ui.Context, key string, act gamedata.JobAction
 			if len(metaParts) > 0 {
 				metaText = strings.Join(metaParts, " · ")
 			}
-			numText(c, metaText).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+			numText(metaText).Style(style.FontSize(t.text.micro), style.TextColor(t.muted), style.SingleLine(true))
 		})
 	})
 
-	a.attachActionContextMenu(c, card, act)
+	a.attachActionContextMenu(card, act)
 	if a.scrollActionCardToID == act.ID {
-		card.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollCenter})
+		card.ScrollIntoView(ui.ScrollIntoViewOptions{Align: style.Center})
 		a.scrollActionCardToID = 0
 	}
-	if card.Clicked() {
+	card.OnClick(func() {
 		a.selectAction(act.ID, true)
-	}
+	})
 }
 
 // renderTraitCardSection 与技能列表保持完全一致的四列等宽网格卡片排布。
-func (a *App) renderTraitCardSection(c *ui.Context, traits []gamedata.JobTraitEntry, cols int) {
+func (a *App) renderTraitCardSection(traits []gamedata.JobTraitEntry, cols int) {
 	if cols < 1 {
 		cols = 1
 	}
-	t := themeOf(c)
-	ui.Column(c).FillWidth().Gap(6).Children(func() {
-		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Baseline).Children(func() {
-			ui.Text(c, a.t("actions.group_traits")).FontSize(t.text.sm).FontWeight(600).TextColor(t.foreground).SingleLine()
-			numText(c, a.tf("common.items_count", "count", formatInt(len(traits)))).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+	t := themeOf()
+	ui.Column().Style(style.Width(style.Fill), style.Gap(6)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween), style.Align(style.Baseline)).Children(func() {
+			ui.Text(a.t("actions.group_traits")).Style(style.FontSize(t.text.sm), style.FontWeight(600), style.TextColor(t.foreground), style.SingleLine(true))
+			numText(a.tf("common.items_count", "count", formatInt(len(traits)))).Style(style.FontSize(t.text.micro), style.TextColor(t.muted), style.SingleLine(true))
 		})
 
-		ui.Column(c).FillWidth().Gap(6).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Gap(6)).Children(func() {
 			for rowStart := 0; rowStart < len(traits); rowStart += cols {
 				rowEnd := min(rowStart+cols, len(traits))
-				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Stretch).Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Gap(6), style.Align(style.Stretch)).Children(func() {
 					// 与技能网格一致：使用统一无边距外层格位保证满行与未满行卡片宽度严格相等
 					for i := rowStart; i < rowEnd; i++ {
 						tr := traits[i]
 						isSel := a.selectedActionTrait != nil && a.selectedActionTrait.ID == tr.ID
-						ui.Column(c).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
-							a.renderTraitCard(c, fmt.Sprintf("act-trait-%d", tr.ID), tr, isSel)
+						ui.Column().Style(style.Grow(1), style.Shrink(1), style.Basis(0), style.MinWidth(0)).Children(func() {
+							a.renderTraitCard(fmt.Sprintf("act-trait-%d", tr.ID), tr, isSel)
 						})
 					}
 					for pad := rowEnd - rowStart; pad < cols; pad++ {
-						ui.Column(c).Grow(1).Shrink(1).Basis(0).MinWidth(0)
+						ui.Column().Style(style.Grow(1), style.Shrink(1), style.Basis(0), style.MinWidth(0))
 					}
 				})
 			}
@@ -837,47 +872,41 @@ func (a *App) renderTraitCardSection(c *ui.Context, traits []gamedata.JobTraitEn
 	})
 }
 
-func (a *App) renderTraitCard(c *ui.Context, key string, tr gamedata.JobTraitEntry, isSel bool) {
-	t := themeOf(c)
-	card := ui.ButtonBase(c.Key(key)).Label(tr.NameCn).Selected(isSel).
-		FillWidth().Grow(1).MinWidth(0).
-		Padding(6, 8).Gap(7).Radius(t.radius.md).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).
-		Border(hairline, t.border).Transition(colorTransition(motionFast))
-	switch {
-	case isSel:
-		card.Background(t.tint(1.85)).Border(hairline, t.primary)
-	case card.Hovered():
-		card.Background(t.tint(1.1))
-	default:
-		card.Background(t.card)
+func (a *App) renderTraitCard(key string, tr gamedata.JobTraitEntry, isSel bool) {
+	t := themeOf()
+	card := ui.ButtonBase().Key(key).Label(tr.NameCn).AccessSelected(isSel).
+		Style(style.Width(style.Fill), style.Grow(1), style.MinWidth(0), style.Padding(6, 8), style.Gap(7), style.Radius(t.radius.md), style.Align(style.Center), style.Cursor(style.CursorPointer), style.BorderWidth(hairline), style.BorderColor(t.border), colorTransition(motionFast))
+	if isSel {
+		card.Style(style.Background(t.tint(1.85)), style.BorderColor(t.primary))
+	} else {
+		card.Style(style.Background(t.card), style.Hover(style.Background(t.tint(1.1))))
 	}
 
 	card.Children(func() {
 		if tr.IconID > 0 {
-			a.drawGameIcon(c, tr.IconID, false, 30, t.radius.md)
+			a.drawGameIcon(tr.IconID, false, 30, t.radius.md)
 		} else {
-			ui.Box(c).Size(30, 30).Radius(t.radius.md).Background(t.tint(1)).Border(hairline, t.border).Center().Shrink(0).Children(func() {
-				ui.Icon(c, icoAction).Size(14, 14).TextColor(t.muted)
+			ui.Box().Style(style.Width(30), style.Height(30), style.Radius(t.radius.md), style.Background(t.tint(1)), style.BorderWidth(hairline), style.BorderColor(t.border), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+				ui.Icon(icoAction).Style(style.Width(14), style.Height(14), style.TextColor(t.muted))
 			})
 		}
 
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(2)).Children(func() {
 			fw := 500
 			if isSel {
 				fw = 600
 			}
-			ui.Text(c, tr.NameCn).FontSize(t.text.xs).FontWeight(fw).TextColor(t.foreground).SingleLine()
+			ui.Text(tr.NameCn).Style(style.FontSize(t.text.xs), style.FontWeight(style.Weight(fw)), style.TextColor(t.foreground), style.SingleLine(true))
 			if tr.Level > 0 {
-				numText(c, a.tf("actions.level_short", "lv", strconv.Itoa(tr.Level))).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+				numText(a.tf("actions.level_short", "lv", strconv.Itoa(tr.Level))).Style(style.FontSize(t.text.micro), style.TextColor(t.muted), style.SingleLine(true))
 			}
 		})
 	})
 
-	a.attachTraitContextMenu(c, card, tr)
-	if card.Clicked() {
+	a.attachTraitContextMenu(card, tr)
+	card.OnClick(func() {
 		a.selectActionTrait(tr)
-	}
+	})
 }
 
 type actionDetailPaneOpts struct {
@@ -892,13 +921,13 @@ type actionDetailPaneOpts struct {
 	onSwitchJob    func(int)
 }
 
-func (a *App) renderActionDetailPane(c *ui.Context) {
-	a.renderActionDetailWithOpts(c, actionDetailPaneOpts{
+func (a *App) renderActionDetailPane() {
+	a.renderActionDetailWithOpts(actionDetailPaneOpts{
 		keyPrefix:    "wb-action",
 		contextJobID: a.selectedActionJobID,
 		action:       a.selectedAction,
 		trait:        a.selectedActionTrait,
-		scroll:       &a.actionDetailScroll,
+		scroll:       a.actionDetailScroll,
 		onJumpQuest:  a.inspectQuestFromOtherTab,
 		onJumpAction: func(id int) { a.inspectActionFromOtherTab(id) },
 		onSwitchJob: func(jobID int) {
@@ -908,20 +937,20 @@ func (a *App) renderActionDetailPane(c *ui.Context) {
 	})
 }
 
-func (a *App) renderActionDetailWithOpts(c *ui.Context, opts actionDetailPaneOpts) {
-	t := themeOf(c)
-	kitPanel(c, a.panelRadius(c)).Fill().Children(func() {
+func (a *App) renderActionDetailWithOpts(opts actionDetailPaneOpts) {
+	t := themeOf()
+	kitPanel(a.panelRadius()).Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
 		scroll := opts.scroll
 		if scroll == nil {
-			scroll = &a.actionDetailScroll
+			scroll = a.actionDetailScroll
 		}
 		if opts.trait != nil {
-			a.renderTraitDetailContent(c, opts.keyPrefix, opts.trait, scroll, opts.onJumpQuest)
+			a.renderTraitDetailContent(opts.keyPrefix, opts.trait, scroll, opts.onJumpQuest)
 			return
 		}
 		act := opts.action
 		if act == nil {
-			kitEmpty(c, icoAction, a.t("actions.detail_empty_title"), a.t("actions.detail_empty_desc"), nil)
+			kitEmpty(icoAction, a.t("actions.detail_empty_title"), a.t("actions.detail_empty_desc"), nil)
 			return
 		}
 
@@ -942,52 +971,53 @@ func (a *App) renderActionDetailWithOpts(c *ui.Context, opts actionDetailPaneOpt
 		}
 
 		// 顶部固定条
-		ui.Row(c).FillWidth().Height(42).Padding(0, 12).Gap(8).
-			BorderWidth(0, 0, hairline, 0).BorderColor(t.border).
-			Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-				numText(c, a.tf("actions.id_header", "id", strconv.Itoa(displayAct.ID))).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
+		ui.Row().Style(style.Width(style.Fill), style.Height(42), style.Padding(0, 12), style.Gap(8), style.BorderColor(t.border), style.Justify(style.SpaceBetween), style.Align(style.Center), style.BorderWidth(0, 0, hairline, 0)).Children(func() {
+			ui.Row().Style(style.Gap(6), style.Align(style.Center), style.Grow(1), style.Shrink(1), style.MinWidth(0)).Children(func() {
+				numText(a.tf("actions.id_header", "id", strconv.Itoa(displayAct.ID))).Style(style.FontSize(t.text.xs), style.TextColor(t.muted), style.SingleLine(true))
 				if opts.showOpenInMain {
-					if kitIconButton(c, opts.keyPrefix+"-open-main", icoExternalLink, a.t("recent.open_in_actions"), btnOpts{variant: btnGhost, size: btnSizeXs}) {
+					kitIconButton(opts.keyPrefix+"-open-main", icoExternalLink, a.t("recent.open_in_actions"), btnOpts{variant: btnGhost, size: btnSizeXs}).OnClick(func() {
 						a.inspectActionFromOtherTab(displayAct.ID)
-					}
+						a.markDirty()
+					})
 				} else if a.actionCrossJob && displayAct.PrimaryJobID > 0 && opts.onSwitchJob != nil {
 					if roster := a.service.GetJobSkillRoster(displayAct.PrimaryJobID); roster != nil {
-						if kitButton(c, opts.keyPrefix+"-switch-job", a.tf("actions.switch_to_job", "job", roster.Job.NameCn), btnOpts{variant: btnGhost, size: btnSizeXs}) {
+						kitButton(opts.keyPrefix+"-switch-job", a.tf("actions.switch_to_job", "job", roster.Job.NameCn), btnOpts{variant: btnGhost, size: btnSizeXs}).OnClick(func() {
 							opts.onSwitchJob(displayAct.PrimaryJobID)
 							a.inspectActionFromOtherTab(displayAct.ID)
-						}
+							a.markDirty()
+						})
 					}
 				}
 			})
 
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+			ui.Row().Style(style.Gap(6), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 				fav := a.isFavorite(config.RecordKindAction, displayAct.ID)
-				if kitFavoriteToggleButton(c, opts.keyPrefix+"-fav-btn", a.t("favorites.add_btn"), a.t("favorites.added_btn"), fav) {
+				kitFavoriteToggleButton(opts.keyPrefix+"-fav-btn", a.t("favorites.add_btn"), a.t("favorites.added_btn"), fav).OnClick(func() {
 					a.toggleFavorite(config.RecordKindAction, displayAct.ID)
-				}
+					a.markDirty()
+				})
 			})
 		})
 
-		ui.Scroll(c.Key(opts.keyPrefix + "-scroll")).TrackScroll(scroll).Grow(1).Shrink(1).FillWidth().Children(func() {
-			ui.Column(c).FillWidth().Padding(14, 14, 24, 14).Gap(14).Children(func() {
+		ui.ScrollView().Key(opts.keyPrefix+"-scroll").TrackScroll(scroll).Style(style.Grow(1), style.Shrink(1), style.Width(style.Fill)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Padding(14, 14, 24, 14), style.Gap(14)).Children(func() {
 				// 1. 头部：技能图标 + 名称 + 副语言 + 胶囊标签
-				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Start).Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Gap(10), style.Align(style.Start)).Children(func() {
 					if displayAct.IconID > 0 {
-						a.drawGameIcon(c, displayAct.IconID, false, 44, t.radius.lg)
+						a.drawGameIcon(displayAct.IconID, false, 44, t.radius.lg)
 					} else {
-						ui.Box(c).Size(44, 44).Radius(t.radius.lg).Background(t.card).Border(hairline, t.border).Center().Shrink(0).Children(func() {
-							ui.Icon(c, icoAction).Size(20, 20).TextColor(t.muted)
+						ui.Box().Style(style.Width(44), style.Height(44), style.Radius(t.radius.lg), style.Background(t.card), style.BorderWidth(hairline), style.BorderColor(t.border), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+							ui.Icon(icoAction).Style(style.Width(20), style.Height(20), style.TextColor(t.muted))
 						})
 					}
-					ui.Column(c).Gap(4).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-						ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
-							a.renderDetailPrimaryNameWithCopy(c, opts.keyPrefix, displayAct.ID, displayAct.NameCn)
+					ui.Column().Style(style.Gap(4), style.Grow(1), style.Shrink(1), style.MinWidth(0)).Children(func() {
+						ui.Row().Style(style.Gap(6), style.Align(style.Center), style.Wrap(true)).Children(func() {
+							a.renderDetailPrimaryNameWithCopy(opts.keyPrefix, displayAct.ID, displayAct.NameCn)
 							if a.isNewAction(displayAct.ID) {
-								a.drawLatestBadge(c)
+								a.drawLatestBadge()
 							}
 						})
-						a.renderDetailSecondaryNamesWithCopy(c, opts.keyPrefix, displayAct.ID, displayAct.NameCn, displayAct.NameJa, displayAct.NameEn)
+						a.renderDetailSecondaryNamesWithCopy(opts.keyPrefix, displayAct.ID, displayAct.NameCn, displayAct.NameJa, displayAct.NameEn)
 						var metaParts []string
 						if displayAct.CategoryName != "" {
 							metaParts = append(metaParts, displayAct.CategoryName)
@@ -997,21 +1027,21 @@ func (a *App) renderActionDetailWithOpts(c *ui.Context, opts actionDetailPaneOpt
 						}
 						hasPills := displayAct.IsPvP || displayAct.IsRoleAction || displayAct.IsDerived || displayAct.IsSpecialist
 						if len(metaParts) > 0 || hasPills {
-							ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+							ui.Row().Style(style.Gap(6), style.Wrap(true), style.Align(style.Center)).Children(func() {
 								if len(metaParts) > 0 {
-									numText(c, strings.Join(metaParts, " · ")).FontSize(t.text.xs).TextColor(t.subdued).Selectable()
+									numText(strings.Join(metaParts, " · ")).Style(style.FontSize(t.text.xs), style.TextColor(t.subdued)).Selectable()
 								}
 								if displayAct.IsPvP {
-									drawPill(c, a.t("actions.badge_pvp"), pillWarning)
+									drawPill(a.t("actions.badge_pvp"), pillWarning)
 								}
 								if displayAct.IsRoleAction {
-									drawPill(c, a.t("actions.badge_role"), pillAccent)
+									drawPill(a.t("actions.badge_role"), pillAccent)
 								}
 								if displayAct.IsDerived {
-									drawPill(c, a.t("actions.badge_derived"), pillOutline)
+									drawPill(a.t("actions.badge_derived"), pillOutline)
 								}
 								if displayAct.IsSpecialist {
-									drawPill(c, a.t("actions.badge_specialist"), pillPositive)
+									drawPill(a.t("actions.badge_specialist"), pillPositive)
 								}
 							})
 						}
@@ -1019,45 +1049,45 @@ func (a *App) renderActionDetailWithOpts(c *ui.Context, opts actionDetailPaneOpt
 				})
 
 				// 2. 核心战斗参数卡片（咏唱 / 复唱 CD / 消耗 / 距离 / 范围）
-				a.renderActionMetricsBlock(c, &displayAct)
+				a.renderActionMetricsBlock(&displayAct)
 
 				// 3. 技能说明
 				if displayAct.Description != "" {
-					drawDetailSection(c, a.t("actions.section_desc"), "", nil, func() {
-						kitBlock(c, ui.Column(c).FillWidth().Padding(10, 12), toneCard).Children(func() {
-							ui.Text(c, displayAct.Description).FontSize(t.text.sm).LineHeight(lineProse).TextColor(t.foreground).Selectable()
+					drawDetailSection(a.t("actions.section_desc"), "", nil, func() {
+						kitBlock(ui.Column().Style(style.Width(style.Fill), style.Padding(10, 12)), toneCard).Children(func() {
+							ui.Text(displayAct.Description).Style(style.FontSize(t.text.sm), style.LineHeight(lineProse), style.TextColor(t.foreground)).Selectable()
 						})
 					})
 				}
 
 				// 4. 青魔法师专属图鉴信息
 				if displayAct.AozNumber > 0 || displayAct.AozLore != "" {
-					drawDetailSection(c, a.t("actions.section_aoz"), "", nil, func() {
-						kitBlock(c, ui.Column(c).FillWidth().Padding(10, 12).Gap(6), toneCard).Children(func() {
-							ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+					drawDetailSection(a.t("actions.section_aoz"), "", nil, func() {
+						kitBlock(ui.Column().Style(style.Width(style.Fill), style.Padding(10, 12), style.Gap(6)), toneCard).Children(func() {
+							ui.Row().Style(style.Gap(6), style.Align(style.Center), style.Wrap(true)).Children(func() {
 								if displayAct.AozNumber > 0 {
-									drawPill(c, a.tf("actions.aoz_no", "num", fmt.Sprintf("%03d", displayAct.AozNumber)), pillAccent)
+									drawPill(a.tf("actions.aoz_no", "num", fmt.Sprintf("%03d", displayAct.AozNumber)), pillAccent)
 								}
 								if displayAct.AozRank > 0 {
-									drawPill(c, a.tf("common.stars", "stars", strconv.Itoa(displayAct.AozRank)), pillOutline)
+									drawPill(a.tf("common.stars", "stars", strconv.Itoa(displayAct.AozRank)), pillOutline)
 								}
 							})
 							if displayAct.AozLore != "" {
-								ui.Text(c, displayAct.AozLore).FontSize(t.text.xs).LineHeight(lineProse).TextColor(t.muted).Selectable()
+								ui.Text(displayAct.AozLore).Style(style.FontSize(t.text.xs), style.LineHeight(lineProse), style.TextColor(t.muted)).Selectable()
 							}
 						})
 					})
 				}
 
 				// 5. 关联与解锁（任务 / 连击 / 衍生来源 / 可衍生为 / 升级替换 / 适用职业）
-				a.renderActionRelationsSection(c, opts.keyPrefix, &displayAct, onJumpQuest, onJumpAction)
+				a.renderActionRelationsSection(opts.keyPrefix, &displayAct, onJumpQuest, onJumpAction)
 			})
 		})
 	})
 }
 
-func (a *App) renderActionMetricsBlock(c *ui.Context, act *gamedata.JobActionEntry) {
-	t := themeOf(c)
+func (a *App) renderActionMetricsBlock(act *gamedata.JobActionEntry) {
+	t := themeOf()
 	castStr := a.formatActionDuration(act.CastTime100ms, true)
 	recastStr := a.formatActionDuration(act.RecastTime100ms, false)
 	costStr := act.CostLabel
@@ -1067,64 +1097,64 @@ func (a *App) renderActionMetricsBlock(c *ui.Context, act *gamedata.JobActionEnt
 	rangeStr := a.formatActionRange(act)
 	radiusStr := a.formatActionRadius(act)
 
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		kitBlock(c, ui.Row(c).FillWidth().Clip(), toneCard).Children(func() {
-			drawMetricSplitCell(c, a.t("actions.kpi_cast"), castStr, false)
-			drawMetricSplitCell(c, a.t("actions.kpi_recast"), recastStr, true)
-			drawMetricSplitCell(c, a.t("actions.kpi_cost"), costStr, true)
+	ui.Column().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
+		kitBlock(ui.Row().Style(style.Width(style.Fill), style.Overflow(style.Clip)), toneCard).Children(func() {
+			drawMetricSplitCell(a.t("actions.kpi_cast"), castStr, false)
+			drawMetricSplitCell(a.t("actions.kpi_recast"), recastStr, true)
+			drawMetricSplitCell(a.t("actions.kpi_cost"), costStr, true)
 		})
 
 		if act.Source != "craft" {
-			kitBlock(c, ui.Row(c).FillWidth().Clip(), toneCard).Children(func() {
-				drawMetricSplitCell(c, a.t("actions.kpi_range"), rangeStr, false)
-				drawMetricSplitCell(c, a.t("actions.kpi_radius"), radiusStr, true)
+			kitBlock(ui.Row().Style(style.Width(style.Fill), style.Overflow(style.Clip)), toneCard).Children(func() {
+				drawMetricSplitCell(a.t("actions.kpi_range"), rangeStr, false)
+				drawMetricSplitCell(a.t("actions.kpi_radius"), radiusStr, true)
 			})
 		}
 
 		if act.MaxCharges > 1 {
-			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				drawPill(c, a.tf("actions.charges_badge", "count", strconv.Itoa(act.MaxCharges)), pillAccent)
+			ui.Row().Style(style.Width(style.Fill), style.Gap(6), style.Align(style.Center)).Children(func() {
+				drawPill(a.tf("actions.charges_badge", "count", strconv.Itoa(act.MaxCharges)), pillAccent)
 				if act.CooldownGroup > 0 {
-					numTextf(c, "CD #%d", act.CooldownGroup).FontSize(t.text.micro).TextColor(t.muted)
+					numTextf("CD #%d", act.CooldownGroup).Style(style.FontSize(t.text.micro), style.TextColor(t.muted))
 				}
 			})
 		}
 	})
 }
 
-func (a *App) renderActionRelationsSection(c *ui.Context, keyPrefix string, act *gamedata.JobActionEntry, onJumpQuest func(int), onJumpAction func(int)) {
+func (a *App) renderActionRelationsSection(keyPrefix string, act *gamedata.JobActionEntry, onJumpQuest func(int), onJumpAction func(int)) {
 	hasLinks := act.UnlockQuestID > 0 || act.ActionComboID > 0 || act.PreviousActionID > 0 ||
 		len(act.DerivedActions) > 0 || act.UpgradesFromID > 0 || act.UpgradesToID > 0
 	if !hasLinks && act.ClassJobCategory == "" {
 		return
 	}
-	t := themeOf(c)
+	t := themeOf()
 
 	// 仅含「适用职业」而无任何可跳转关联时，采用轻量分割元数据行，避免孤立嵌套卡片
 	if !hasLinks {
-		ui.Column(c).FillWidth().Padding(10, 2, 0, 2).Gap(3).
-			BorderWidth(hairline, 0, 0, 0).BorderColor(t.border).Children(func() {
-			ui.Text(c, a.t("actions.rel_jobs")).FontSize(t.text.micro).FontWeight(600).TextColor(t.muted).SingleLine()
-			ui.Text(c, act.ClassJobCategory).FontSize(t.text.xs).LineHeight(lineProse).TextColor(t.subdued).Selectable()
+		ui.Column().Style(style.Width(style.Fill), style.Padding(10, 2, 0, 2), style.Gap(3), style.BorderColor(t.border), style.BorderWidth(hairline, 0, 0, 0)).Children(func() {
+			ui.Text(a.t("actions.rel_jobs")).Style(style.FontSize(t.text.micro), style.FontWeight(600), style.TextColor(t.muted), style.SingleLine(true))
+			ui.Text(act.ClassJobCategory).Style(style.FontSize(t.text.xs), style.LineHeight(lineProse), style.TextColor(t.subdued)).Selectable()
 		})
 		return
 	}
 
 	renderLinkRow := func(rowKey, label, targetName string, onClick func()) {
-		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Text(c, label).FontSize(t.text.xs).TextColor(t.muted).SingleLine().Shrink(0)
+		ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Gap(8)).Children(func() {
+			ui.Text(label).Style(style.FontSize(t.text.xs), style.TextColor(t.muted), style.SingleLine(true), style.NoShrink(true))
 			if onClick != nil {
-				if kitButton(c, rowKey, targetName, btnOpts{variant: btnGhost, size: btnSizeXs, icon: icoChevronRight}) {
+				kitButton(rowKey, targetName, btnOpts{variant: btnGhost, size: btnSizeXs, icon: icoChevronRight}).OnClick(func() {
 					onClick()
-				}
+					a.markDirty()
+				})
 			} else {
-				ui.Text(c, targetName).FontSize(t.text.xs).TextColor(t.foreground).Selectable()
+				ui.Text(targetName).Style(style.FontSize(t.text.xs), style.TextColor(t.foreground)).Selectable()
 			}
 		})
 	}
 
-	drawDetailSection(c, a.t("actions.section_relations"), "", nil, func() {
-		kitBlock(c, ui.Column(c).FillWidth().Padding(10, 12).Gap(8), toneCard).Children(func() {
+	drawDetailSection(a.t("actions.section_relations"), "", nil, func() {
+		kitBlock(ui.Column().Style(style.Width(style.Fill), style.Padding(10, 12), style.Gap(8)), toneCard).Children(func() {
 			if act.UnlockQuestID > 0 && act.UnlockQuestName != "" {
 				renderLinkRow(keyPrefix+"-rel-quest", a.t("actions.rel_unlock_quest"), act.UnlockQuestName, func() {
 					onJumpQuest(act.UnlockQuestID)
@@ -1167,77 +1197,75 @@ func (a *App) renderActionRelationsSection(c *ui.Context, keyPrefix string, act 
 				renderLinkRow(keyPrefix+"-rel-to", a.t("actions.rel_upgrades_to"), act.UpgradesToName, fn)
 			}
 			if act.ClassJobCategory != "" {
-				ui.Column(c).FillWidth().Gap(3).Children(func() {
-					ui.Text(c, a.t("actions.rel_jobs")).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
-					ui.Text(c, act.ClassJobCategory).FontSize(t.text.xs).LineHeight(lineProse).TextColor(t.foreground).Selectable()
+				ui.Column().Style(style.Width(style.Fill), style.Gap(3)).Children(func() {
+					ui.Text(a.t("actions.rel_jobs")).Style(style.FontSize(t.text.xs), style.TextColor(t.muted), style.SingleLine(true))
+					ui.Text(act.ClassJobCategory).Style(style.FontSize(t.text.xs), style.LineHeight(lineProse), style.TextColor(t.foreground)).Selectable()
 				})
 			}
 		})
 	})
 }
 
-func (a *App) renderTraitDetailContent(c *ui.Context, keyPrefix string, tr *gamedata.JobTraitEntry, scroll *ui.ScrollState, onJumpQuest func(int)) {
-	t := themeOf(c)
-	ui.Row(c).FillWidth().Height(42).Padding(0, 12).Gap(8).
-		BorderWidth(0, 0, hairline, 0).BorderColor(t.border).
-		AlignItems(ui.Center).Children(func() {
-		numText(c, a.tf("actions.trait_id_header", "id", strconv.Itoa(tr.ID))).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
+func (a *App) renderTraitDetailContent(keyPrefix string, tr *gamedata.JobTraitEntry, scroll *ui.ScrollState, onJumpQuest func(int)) {
+	t := themeOf()
+	ui.Row().Style(style.Width(style.Fill), style.Height(42), style.Padding(0, 12), style.Gap(8), style.BorderColor(t.border), style.Align(style.Center), style.BorderWidth(0, 0, hairline, 0)).Children(func() {
+		numText(a.tf("actions.trait_id_header", "id", strconv.Itoa(tr.ID))).Style(style.FontSize(t.text.xs), style.TextColor(t.muted), style.SingleLine(true))
 	})
 
-	ui.Scroll(c.Key(keyPrefix + "-trait-scroll")).TrackScroll(scroll).Grow(1).Shrink(1).FillWidth().Children(func() {
-		ui.Column(c).FillWidth().Padding(14, 14, 24, 14).Gap(14).Children(func() {
-			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Start).Children(func() {
+	ui.ScrollView().Key(keyPrefix+"-trait-scroll").TrackScroll(scroll).Style(style.Grow(1), style.Shrink(1), style.Width(style.Fill)).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Padding(14, 14, 24, 14), style.Gap(14)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Gap(10), style.Align(style.Start)).Children(func() {
 				if tr.IconID > 0 {
-					a.drawGameIcon(c, tr.IconID, false, 44, t.radius.lg)
+					a.drawGameIcon(tr.IconID, false, 44, t.radius.lg)
 				} else {
-					ui.Box(c).Size(44, 44).Radius(t.radius.lg).Background(t.card).Border(hairline, t.border).Center().Shrink(0).Children(func() {
-						ui.Icon(c, icoAction).Size(20, 20).TextColor(t.muted)
+					ui.Box().Style(style.Width(44), style.Height(44), style.Radius(t.radius.lg), style.Background(t.card), style.BorderWidth(hairline), style.BorderColor(t.border), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+						ui.Icon(icoAction).Style(style.Width(20), style.Height(20), style.TextColor(t.muted))
 					})
 				}
-				ui.Column(c).Gap(4).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-					a.renderDetailPrimaryNameWithCopy(c, keyPrefix+"-trait", tr.ID, tr.NameCn)
-					a.renderDetailSecondaryNamesWithCopy(c, keyPrefix+"-trait", tr.ID, tr.NameCn, tr.NameJa, tr.NameEn)
-					ui.Row(c).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
-						drawPill(c, a.t("actions.group_traits"), pillAccent)
+				ui.Column().Style(style.Gap(4), style.Grow(1), style.Shrink(1), style.MinWidth(0)).Children(func() {
+					a.renderDetailPrimaryNameWithCopy(keyPrefix+"-trait", tr.ID, tr.NameCn)
+					a.renderDetailSecondaryNamesWithCopy(keyPrefix+"-trait", tr.ID, tr.NameCn, tr.NameJa, tr.NameEn)
+					ui.Row().Style(style.Gap(4), style.Wrap(true), style.Align(style.Center)).Children(func() {
+						drawPill(a.t("actions.group_traits"), pillAccent)
 						if tr.Level > 0 {
-							drawPill(c, a.tf("actions.level_badge", "lv", strconv.Itoa(tr.Level)), pillOutline)
+							drawPill(a.tf("actions.level_badge", "lv", strconv.Itoa(tr.Level)), pillOutline)
 						}
 					})
 				})
 			})
 
 			if tr.Description != "" {
-				drawDetailSection(c, a.t("actions.section_trait_desc"), "", nil, func() {
-					kitBlock(c, ui.Column(c).FillWidth().Padding(10, 12), toneCard).Children(func() {
-						ui.Text(c, tr.Description).FontSize(t.text.sm).LineHeight(lineProse).TextColor(t.foreground).Selectable()
+				drawDetailSection(a.t("actions.section_trait_desc"), "", nil, func() {
+					kitBlock(ui.Column().Style(style.Width(style.Fill), style.Padding(10, 12)), toneCard).Children(func() {
+						ui.Text(tr.Description).Style(style.FontSize(t.text.sm), style.LineHeight(lineProse), style.TextColor(t.foreground)).Selectable()
 					})
 				})
 			}
 
 			if tr.UnlockQuestID > 0 && tr.UnlockQuestName != "" {
-				drawDetailSection(c, a.t("actions.section_relations"), "", nil, func() {
-					kitBlock(c, ui.Column(c).FillWidth().Padding(10, 12).Gap(8), toneCard).Children(func() {
-						ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Children(func() {
-							ui.Text(c, a.t("actions.rel_unlock_quest")).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
+				drawDetailSection(a.t("actions.section_relations"), "", nil, func() {
+					kitBlock(ui.Column().Style(style.Width(style.Fill), style.Padding(10, 12), style.Gap(8)), toneCard).Children(func() {
+						ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Gap(8)).Children(func() {
+							ui.Text(a.t("actions.rel_unlock_quest")).Style(style.FontSize(t.text.xs), style.TextColor(t.muted), style.SingleLine(true))
 							if onJumpQuest != nil {
-								if kitButton(c, keyPrefix+"-trait-quest", tr.UnlockQuestName, btnOpts{variant: btnGhost, size: btnSizeXs, icon: icoChevronRight}) {
+								kitButton(keyPrefix+"-trait-quest", tr.UnlockQuestName, btnOpts{variant: btnGhost, size: btnSizeXs, icon: icoChevronRight}).OnClick(func() {
 									onJumpQuest(tr.UnlockQuestID)
-								}
+									a.markDirty()
+								})
 							}
 						})
 						if tr.ClassJobCategory != "" {
-							ui.Column(c).FillWidth().Gap(3).Children(func() {
-								ui.Text(c, a.t("actions.rel_jobs")).FontSize(t.text.xs).TextColor(t.muted).SingleLine()
-								ui.Text(c, tr.ClassJobCategory).FontSize(t.text.xs).LineHeight(lineProse).TextColor(t.foreground).Selectable()
+							ui.Column().Style(style.Width(style.Fill), style.Gap(3)).Children(func() {
+								ui.Text(a.t("actions.rel_jobs")).Style(style.FontSize(t.text.xs), style.TextColor(t.muted), style.SingleLine(true))
+								ui.Text(tr.ClassJobCategory).Style(style.FontSize(t.text.xs), style.LineHeight(lineProse), style.TextColor(t.foreground)).Selectable()
 							})
 						}
 					})
 				})
 			} else if tr.ClassJobCategory != "" {
-				ui.Column(c).FillWidth().Padding(10, 2, 0, 2).Gap(3).
-					BorderWidth(hairline, 0, 0, 0).BorderColor(t.border).Children(func() {
-					ui.Text(c, a.t("actions.rel_jobs")).FontSize(t.text.micro).FontWeight(600).TextColor(t.muted).SingleLine()
-					ui.Text(c, tr.ClassJobCategory).FontSize(t.text.xs).LineHeight(lineProse).TextColor(t.subdued).Selectable()
+				ui.Column().Style(style.Width(style.Fill), style.Padding(10, 2, 0, 2), style.Gap(3), style.BorderColor(t.border), style.BorderWidth(hairline, 0, 0, 0)).Children(func() {
+					ui.Text(a.t("actions.rel_jobs")).Style(style.FontSize(t.text.micro), style.FontWeight(600), style.TextColor(t.muted), style.SingleLine(true))
+					ui.Text(tr.ClassJobCategory).Style(style.FontSize(t.text.xs), style.LineHeight(lineProse), style.TextColor(t.subdued)).Selectable()
 				})
 			}
 		})

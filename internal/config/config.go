@@ -53,11 +53,20 @@ type AppConfig struct {
 	IconExportOutputDir   string                 `json:"iconExportOutputDir,omitempty"`
 	DiffExportOutputDir   string                 `json:"diffExportOutputDir,omitempty"`
 	ActionExportOutputDir string                 `json:"actionExportOutputDir,omitempty"`
-	Theme                 string                 `json:"theme,omitempty"`    // "system" | "light" | "dark"，空值默认跟随系统
-	Language              string                 `json:"language,omitempty"` // "zh" | "ja" | "en"，空值表示自动跟随系统语言
+	Theme                 string                 `json:"theme,omitempty"`             // "system" | "light" | "dark"，空值默认跟随系统
+	Language              string                 `json:"language,omitempty"`          // "zh" | "ja" | "en"，空值表示自动跟随系统语言
+	RevealAfterExport     *bool                  `json:"revealAfterExport,omitempty"` // 导出完成后是否自动打开资源管理器并定位文件，未设置时默认开启
 	MusicVolume           *int                   `json:"music_volume,omitempty"`
 	CharacterPreset       *CharacterPresetConfig `json:"characterPreset,omitempty"`
 	AI                    AIConfig               `json:"ai,omitempty"`
+}
+
+// ShouldRevealAfterExport 返回导出完成后是否自动在资源管理器中定位目标文件或目录（未配置时默认开启）。
+func (c AppConfig) ShouldRevealAfterExport() bool {
+	if c.RevealAfterExport == nil {
+		return true
+	}
+	return *c.RevealAfterExport
 }
 
 // ClientInfo 表示经过只读校验后的单个服务器客户端目录信息。

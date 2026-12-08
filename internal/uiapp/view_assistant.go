@@ -11,6 +11,7 @@ import (
 
 	"github.com/InfSein/xiv-explorer/internal/ai"
 	"github.com/InfSein/xiv-explorer/internal/config"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -186,7 +187,7 @@ func (a *App) loadAssistantSession(id string) {
 		a.assistMessages = msgs
 		a.assistDraft = ""
 		a.assistCopiedIdx = -1
-		a.assistScroll.Y = 0
+		resetScroll(a.assistScroll)
 		return
 	}
 }
@@ -212,7 +213,7 @@ func (a *App) ClearAssistantChat() {
 	a.StopAssistant()
 	a.assistMessages = nil
 	a.assistSessionID = ""
-	a.assistScroll.Y = 0
+	resetScroll(a.assistScroll)
 	a.assistCopiedIdx = -1
 }
 
@@ -246,6 +247,7 @@ func (a *App) SendAssistantPrompt(rawPrompt string) {
 		)
 		a.assistScrollBottom = true
 		a.persistCurrentAssistantSession()
+		a.markContentDirty()
 		return
 	}
 
@@ -363,6 +365,7 @@ func (a *App) SendAssistantPrompt(rawPrompt string) {
 			}
 			msg.Error = a.tf("assistant.err_failed", "err", err.Error())
 			a.persistCurrentAssistantSession()
+			a.markDirty()
 			return
 		}
 		if res != nil {
@@ -376,6 +379,7 @@ func (a *App) SendAssistantPrompt(rawPrompt string) {
 		}
 		a.assistScrollBottom = true
 		a.persistCurrentAssistantSession()
+		a.markDirty()
 	}
 
 	cbs := ai.AssistantCallbacks{
@@ -400,33 +404,33 @@ func (a *App) SendAssistantPrompt(rawPrompt string) {
 	}()
 }
 
-func (a *App) renderAssistantView(c *ui.Context) {
-	t := themeOf(c)
-	kitPanel(c, a.panelRadius(c)).Fill().Children(func() {
+func (a *App) renderAssistantView() {
+	t := themeOf()
+	kitPanel(a.panelRadius()).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		// 1. 顶部精简标题栏
-		a.renderAssistantHeader(c)
+		a.renderAssistantHeader()
 
-		ui.Row(c).Grow(1).Shrink(1).FillWidth().MinHeight(0).AlignItems(ui.Stretch).Children(func() {
+		ui.Row().Style(s.Grow(1), s.Shrink(1), s.Width(s.Fill), s.MinHeight(0), s.Align(s.Stretch)).Children(func() {
 			if a.assistHistoryOpen {
-				a.renderAssistantHistoryPane(c)
-				kitSeparator(c, true).FillHeight()
+				a.renderAssistantHistoryPane()
+				kitSeparator(true).Style(s.Height(s.Fill))
 			}
 
-			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).FillHeight().Children(func() {
+			ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
 				// 2. 中部消息阅读流（或空状态示例引导）
-				ui.Scroll(c.Key("assist-chat-scroll")).TrackScroll(&a.assistScroll).Grow(1).Shrink(1).FillWidth().Children(func() {
-					ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(20, 24, 24, 24).Children(func() {
-						ui.Column(c).FillWidth().MaxWidth(840).Gap(18).Children(func() {
+				ui.ScrollView().Key("assist-chat-scroll").TrackScroll(a.assistScroll).Style(s.Grow(1), s.Shrink(1), s.Width(s.Fill)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(20, 24, 24, 24)).Children(func() {
+						ui.Column().Style(s.Width(s.Fill), s.MaxWidth(840), s.Gap(18)).Children(func() {
 							if len(a.assistMessages) == 0 {
-								a.renderAssistantEmptyState(c)
+								a.renderAssistantEmptyState()
 							} else {
 								for i := range a.assistMessages {
-									a.renderAssistantMessage(c, i, &a.assistMessages[i])
+									a.renderAssistantMessage(i, &a.assistMessages[i])
 								}
 								// 底部滚动锚点
-								anchor := ui.Box(c.Key("assist-bottom-anchor")).Size(1, 1)
+								anchor := ui.Box().Key("assist-bottom-anchor").Style(s.Width(1), s.Height(1))
 								if a.assistScrollBottom {
-									anchor.ScrollIntoView()
+									anchor.ScrollIntoView(ui.ScrollIntoViewOptions{})
 									a.assistScrollBottom = false
 								}
 							}
@@ -435,76 +439,77 @@ func (a *App) renderAssistantView(c *ui.Context) {
 				})
 
 				// 3. 底部固定提问输入区（居中 840px 保持一致视觉轴线）
-				ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(10, 24, 14, 24).
-					BorderWidth(hairline, 0, 0, 0).BorderColor(t.border).Background(t.background).Children(func() {
-					a.renderAssistantComposer(c)
+				ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(10, 24, 14, 24), s.BorderColor(t.border), s.Background(t.background), s.BorderWidth(hairline, 0, 0, 0)).Children(func() {
+					a.renderAssistantComposer()
 				})
 			})
 		})
 	})
 }
 
-func (a *App) renderAssistantHistoryPane(c *ui.Context) {
-	t := themeOf(c)
+func (a *App) renderAssistantHistoryPane() {
+	t := themeOf()
 	sessions := a.aiHistory.AssistantSessions
-	ui.Column(c.Key("assist-history-drawer")).Width(260).Shrink(0).FillHeight().Background(t.sidebar).Children(func() {
-		ui.Row(c).FillWidth().Padding(10, 12).Gap(6).Justify(ui.SpaceBetween).AlignItems(ui.Center).
-			BorderWidth(0, 0, hairline, 0).BorderColor(t.border).Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Grow(1).Shrink(1).Children(func() {
-				ui.Text(c, a.t("assistant.history_title")).FontSize(t.text.xs).FontWeight(600).TextColor(t.foreground).SingleLine()
+	ui.Column().Key("assist-history-drawer").Style(s.Width(260), s.NoShrink(true), s.Height(s.Fill), s.Background(t.sidebar)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Padding(10, 12), s.Gap(6), s.Justify(s.SpaceBetween), s.Align(s.Center), s.BorderColor(t.border), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
+			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Grow(1), s.Shrink(1)).Children(func() {
+				ui.Text(a.t("assistant.history_title")).Style(s.FontSize(t.text.xs), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true))
 				if len(sessions) > 0 {
-					numTextf(c, "(%d)", len(sessions)).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+					numTextf("(%d)", len(sessions)).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true))
 				}
 			})
-			ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+			ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 				if len(sessions) > 0 {
-					if kitButton(c, "assist-hist-clear", a.t("assistant.history_clear_all"), btnOpts{variant: btnGhost, size: btnSizeXs, disabled: a.assistBusy}) {
+					kitButton("assist-hist-clear", a.t("assistant.history_clear_all"), btnOpts{variant: btnGhost, size: btnSizeXs, disabled: a.assistBusy}).OnClick(func() {
 						a.clearAssistantSessions()
-					}
+						a.markDirty()
+					})
 				}
-				if kitIconButton(c, "assist-hist-close", icoClose, a.t("common.close"), btnOpts{variant: btnGhost, size: btnSizeXs}) {
+				kitIconButton("assist-hist-close", icoClose, a.t("common.close"), btnOpts{variant: btnGhost, size: btnSizeXs}).OnClick(func() {
 					a.assistHistoryOpen = false
-				}
+					a.markDirty()
+				})
 			})
 		})
 
 		if len(sessions) == 0 {
-			kitEmpty(c, icoClock, a.t("assistant.history_empty"), "", nil)
+			kitEmpty(icoClock, a.t("assistant.history_empty"), "", nil)
 			return
 		}
 
-		ui.Scroll(c.Key("assist-history-scroll")).TrackScroll(&a.assistHistoryScroll).Grow(1).FillWidth().Children(func() {
-			ui.Column(c).FillWidth().Padding(8).Gap(6).Children(func() {
+		ui.ScrollView().Key("assist-history-scroll").TrackScroll(a.assistHistoryScroll).Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(8), s.Gap(6)).Children(func() {
 				for _, sess := range sessions {
 					isCur := a.assistSessionID == sess.ID
-					card := ui.Row(c.Key("assist-hist-card-"+sess.ID)).FillWidth().Padding(8, 10).Gap(6).Radius(t.radius.md).
-						Border(hairline, t.border).AlignItems(ui.Center)
+					card := ui.Row().Key("assist-hist-card-"+sess.ID).Style(s.Width(s.Fill), s.Padding(8, 10), s.Gap(6), s.Radius(t.radius.md), s.BorderWidth(hairline), s.BorderColor(t.border), s.Align(s.Center))
 					if isCur {
-						card.Background(t.tint(1.75)).Border(hairline, t.primary)
+						card.Style(s.Background(t.tint(1.75)), s.BorderColor(t.primary))
 					} else {
-						card.Background(t.card)
+						card.Style(s.Background(t.card))
 					}
 					card.Children(func() {
-						bodyBtn := ui.ButtonBase(c.Key("assist-hist-load-" + sess.ID)).Label(sess.Title).
-							Grow(1).Shrink(1).MinWidth(0).AlignItems(ui.Start).Cursor(ui.CursorPointer)
+						bodyBtn := ui.ButtonBase().Key("assist-hist-load-"+sess.ID).Label(sess.Title).
+							Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Align(s.Start), s.Cursor(s.CursorPointer))
 						bodyBtn.Children(func() {
-							ui.Column(c).FillWidth().Gap(3).Children(func() {
-								ui.Text(c, nonEmptyStr(sess.Title, a.t("assistant.title"))).
-									FontSize(t.text.xs).FontWeight(500).TextColor(t.foreground).SingleLine().Shrink(1)
-								ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(6).Children(func() {
-									numText(c, a.tf("assistant.history_msg_count", "count", strconv.Itoa(len(sess.Messages)))).
-										FontSize(t.text.micro).TextColor(t.muted).SingleLine()
-									numText(c, time.UnixMilli(sess.UpdatedAt).Format("01-02 15:04")).
-										FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+							ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
+								ui.Text(nonEmptyStr(sess.Title, a.t("assistant.title"))).
+									Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(t.foreground), s.SingleLine(true), s.Shrink(1))
+								ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(6)).Children(func() {
+									numText(a.tf("assistant.history_msg_count", "count", strconv.Itoa(len(sess.Messages)))).
+										Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true))
+									numText(time.UnixMilli(sess.UpdatedAt).Format("01-02 15:04")).
+										Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true))
 								})
 							})
 						})
-						if bodyBtn.Clicked() {
+						bodyBtn.OnClick(func() {
 							a.loadAssistantSession(sess.ID)
-						}
-						if kitIconButton(c, "assist-hist-del-"+sess.ID, icoTrash, a.t("assistant.history_delete"), btnOpts{variant: btnGhost, size: btnSizeXs, disabled: a.assistBusy}) {
+							a.markContentDirty()
+						})
+						kitIconButton("assist-hist-del-"+sess.ID, icoTrash, a.t("assistant.history_delete"), btnOpts{variant: btnGhost, size: btnSizeXs, disabled: a.assistBusy}).OnClick(func() {
 							a.deleteAssistantSession(sess.ID)
-						}
+							a.markDirty()
+						})
 					})
 				}
 			})
@@ -512,21 +517,21 @@ func (a *App) renderAssistantHistoryPane(c *ui.Context) {
 	})
 }
 
-func (a *App) renderAssistantHeader(c *ui.Context) {
-	t := themeOf(c)
-	ui.Row(c).FillWidth().Padding(10, 16).Gap(12).Justify(ui.SpaceBetween).AlignItems(ui.Center).
-		BorderWidth(0, 0, hairline, 0).BorderColor(t.border).Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Grow(1).Shrink(1).Children(func() {
-			ui.Text(c, a.t("assistant.title")).FontSize(t.text.base).FontWeight(600).TextColor(t.foreground).SingleLine()
+func (a *App) renderAssistantHeader() {
+	t := themeOf()
+	ui.Row().Style(s.Width(s.Fill), s.Padding(10, 16), s.Gap(12), s.Justify(s.SpaceBetween), s.Align(s.Center), s.BorderColor(t.border), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
+		ui.Row().Style(s.Gap(10), s.Align(s.Center), s.Grow(1), s.Shrink(1)).Children(func() {
+			ui.Text(a.t("assistant.title")).Style(s.FontSize(t.text.base), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true))
 		})
 
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
+		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 			if a.isAIConfigured() {
-				drawPill(c, a.cfg.AI.Model, pillNeutral)
+				drawPill(a.cfg.AI.Model, pillNeutral)
 			} else if len(a.assistMessages) > 0 {
-				if kitButton(c, "assist-go-settings", a.t("settings.ai_go_configure"), btnOpts{variant: btnOutline, size: btnSizeSm, icon: icoSettings}) {
+				kitButton("assist-go-settings", a.t("settings.ai_go_configure"), btnOpts{variant: btnOutline, size: btnSizeSm, icon: icoSettings}).OnClick(func() {
 					a.navigateTab(tabSettings)
-				}
+					a.markDirty()
+				})
 			}
 			histLbl := a.t("assistant.history_btn")
 			if n := len(a.aiHistory.AssistantSessions); n > 0 {
@@ -536,36 +541,39 @@ func (a *App) renderAssistantHeader(c *ui.Context) {
 			if a.assistHistoryOpen {
 				histVar = btnSecondary
 			}
-			if kitButton(c, "assist-history-toggle", histLbl, btnOpts{variant: histVar, size: btnSizeSm, icon: icoClock}) {
+			kitButton("assist-history-toggle", histLbl, btnOpts{variant: histVar, size: btnSizeSm, icon: icoClock}).OnClick(func() {
 				a.assistHistoryOpen = !a.assistHistoryOpen
-			}
-			if kitButton(c, "assist-new-chat", a.t("assistant.new_chat"), btnOpts{
+				a.markDirty()
+			})
+			kitButton("assist-new-chat", a.t("assistant.new_chat"), btnOpts{
 				variant:  btnGhost,
 				size:     btnSizeSm,
 				icon:     icoPlus,
 				disabled: len(a.assistMessages) == 0 && strings.TrimSpace(a.assistDraft) == "",
-			}) {
+			}).OnClick(func() {
 				a.ClearAssistantChat()
-			}
+				a.markDirty()
+			})
 		})
 	})
 }
 
-func (a *App) renderAssistantEmptyState(c *ui.Context) {
-	t := themeOf(c)
-	ui.Column(c).FillWidth().Padding(32, 0, 12, 0).Gap(20).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).AlignItems(ui.Center).Gap(8).MaxWidth(520).Children(func() {
-			ui.Icon(c, icoAssistant).Size(24, 24).TextColor(t.muted)
-			ui.Text(c, a.t("assistant.empty_title")).FontSize(t.text.xl).FontWeight(600).TextColor(t.foreground).TextAlign(ui.Center)
-			ui.Text(c, a.t("assistant.empty_desc")).FontSize(t.text.sm).LineHeight(lineProse).TextColor(t.muted).TextAlign(ui.Center)
+func (a *App) renderAssistantEmptyState() {
+	t := themeOf()
+	ui.Column().Style(s.Width(s.Fill), s.Padding(32, 0, 12, 0), s.Gap(20), s.Align(s.Center)).Children(func() {
+		ui.Column().Style(s.Align(s.Center), s.Gap(8), s.MaxWidth(520)).Children(func() {
+			ui.Icon(icoAssistant).Style(s.Width(24), s.Height(24), s.TextColor(t.muted))
+			ui.Text(a.t("assistant.empty_title")).Style(s.FontSize(t.text.xl), s.FontWeight(600), s.TextColor(t.foreground), s.TextAlign(s.Center))
+			ui.Text(a.t("assistant.empty_desc")).Style(s.FontSize(t.text.sm), s.LineHeight(lineProse), s.TextColor(t.muted), s.TextAlign(s.Center))
 		})
 
 		if !a.isAIConfigured() {
-			kitBlock(c, ui.Row(c).FillWidth().MaxWidth(640).Padding(10, 14).Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(12), toneWarning).Children(func() {
-				ui.Text(c, a.t("assistant.ai_unconfigured")).FontSize(t.text.xs).Grow(1).Shrink(1)
-				if kitButton(c, "assist-empty-cfg-btn", a.t("settings.ai_go_configure"), btnOpts{variant: btnOutline, size: btnSizeXs, icon: icoSettings}) {
+			kitBlock(ui.Row().Style(s.Width(s.Fill), s.MaxWidth(640), s.Padding(10, 14), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(12)), toneWarning).Children(func() {
+				ui.Text(a.t("assistant.ai_unconfigured")).Style(s.FontSize(t.text.xs), s.Grow(1), s.Shrink(1))
+				kitButton("assist-empty-cfg-btn", a.t("settings.ai_go_configure"), btnOpts{variant: btnOutline, size: btnSizeXs, icon: icoSettings}).OnClick(func() {
 					a.navigateTab(tabSettings)
-				}
+					a.markDirty()
+				})
 			})
 		}
 
@@ -575,35 +583,36 @@ func (a *App) renderAssistantEmptyState(c *ui.Context) {
 			a.t("assistant.sample_2"),
 			a.t("assistant.sample_3"),
 		}
-		ui.Column(c).FillWidth().MaxWidth(640).Gap(8).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.MaxWidth(640), s.Gap(8)).Children(func() {
 			for i, q := range samples {
-				btn := kitLinkSurface(c, ui.ButtonBase(c.Key(fmt.Sprintf("assist-sample-%d", i))).Label(q).
-					FillWidth().Padding(10, 14).Radius(t.radius.lg).
-					Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(10))
+				btn := kitLinkSurface(ui.ButtonBase().Key(fmt.Sprintf("assist-sample-%d", i)).Label(q).
+					Style(s.Width(s.Fill), s.Padding(10, 14), s.Radius(t.radius.lg), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(10)))
 				btn.Children(func() {
-					ui.Text(c, q).FontSize(t.text.sm).TextColor(t.foreground).Grow(1).Shrink(1)
-					ui.Icon(c, icoArrowRight).Size(iconSm, iconSm).Shrink(0).TextColor(t.muted)
+					ui.Text(q).Style(s.FontSize(t.text.sm), s.TextColor(t.foreground), s.Grow(1), s.Shrink(1))
+					ui.Icon(icoArrowRight).Style(s.Width(iconSm), s.Height(iconSm), s.NoShrink(true), s.TextColor(t.muted))
 				})
-				if btn.Clicked() {
+				btn.OnClick(func() {
 					if a.isAIConfigured() {
 						a.SendAssistantPrompt(q)
 					} else {
 						a.assistDraft = q
 					}
-				}
+					a.markContentDirty()
+				})
 			}
 		})
 	})
 }
 
-func (a *App) renderAssistantMessage(c *ui.Context, idx int, msg *assistantMessageItem) {
-	t := themeOf(c)
+func (a *App) renderAssistantMessage(idx int, msg *assistantMessageItem) {
+	c := ui.Current()
+	t := themeOf()
 
 	// 用户提问：简洁靠右石板块，区分提问与长文回答
 	if msg.Role == "user" {
-		ui.Row(c.Key(fmt.Sprintf("assist-msg-%d", idx))).FillWidth().Justify(ui.End).Children(func() {
-			kitCard(c, ui.Column(c).MaxWidth(660).Padding(10, 14).Selectable(), toneCard).Children(func() {
-				ui.Text(c, msg.Content).FontSize(t.text.sm).LineHeight(lineProse).TextColor(t.foreground)
+		ui.Row().Key(fmt.Sprintf("assist-msg-%d", idx)).Style(s.Width(s.Fill), s.Justify(s.End)).Children(func() {
+			kitCard(ui.Column().Style(s.MaxWidth(660), s.Padding(10, 14)).Selectable(), toneCard).Children(func() {
+				ui.Text(msg.Content).Style(s.FontSize(t.text.sm), s.LineHeight(lineProse), s.TextColor(t.foreground))
 			})
 		})
 		return
@@ -611,18 +620,17 @@ func (a *App) renderAssistantMessage(c *ui.Context, idx int, msg *assistantMessa
 
 	// 智能助手回答：全宽文档流式阅读体验
 	copied := a.assistCopiedIdx == idx && time.Now().Before(a.assistCopiedUntil)
-	ui.Column(c.Key(fmt.Sprintf("assist-msg-%d", idx))).FillWidth().Gap(8).
-		Padding(0, 0, 12, 0).BorderWidth(0, 0, hairline, 0).BorderColor(t.border).Children(func() {
+	ui.Column().Key(fmt.Sprintf("assist-msg-%d", idx)).Style(s.Width(s.Fill), s.Gap(8), s.Padding(0, 0, 12, 0), s.BorderColor(t.border), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
 		// 顶行元信息与复制按钮
-		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, icoAssistant).Size(iconSm, iconSm).TextColor(t.primary)
-				ui.Text(c, a.t("assistant.role_assistant")).FontSize(t.text.xs).FontWeight(600).TextColor(t.foreground).SingleLine()
+		ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(8)).Children(func() {
+			ui.Row().Style(s.Gap(7), s.Align(s.Center)).Children(func() {
+				ui.Icon(icoAssistant).Style(s.Width(iconSm), s.Height(iconSm), s.TextColor(t.primary))
+				ui.Text(a.t("assistant.role_assistant")).Style(s.FontSize(t.text.xs), s.FontWeight(600), s.TextColor(t.foreground), s.SingleLine(true))
 				if msg.Model != "" && msg.Model != a.cfg.AI.Model {
-					ui.Text(c, msg.Model).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+					ui.Text(msg.Model).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true))
 				}
 				if msg.Streaming {
-					ui.Spinner(c).FontSize(spinnerSizeSm).TextColor(t.primary)
+					ui.Spinner().Style(s.FontSize(spinnerSizeSm), s.TextColor(t.primary))
 				}
 			})
 
@@ -631,17 +639,18 @@ func (a *App) renderAssistantMessage(c *ui.Context, idx int, msg *assistantMessa
 				if copied {
 					lbl = a.t("assistant.copied")
 				}
-				if kitButton(c, fmt.Sprintf("assist-copy-%d", idx), lbl, btnOpts{variant: btnGhost, size: btnSizeXs, icon: icoCopy}) {
+				kitButton(fmt.Sprintf("assist-copy-%d", idx), lbl, btnOpts{variant: btnGhost, size: btnSizeXs, icon: icoCopy}).OnClick(func() {
 					c.WriteClipboard(msg.Content)
 					a.assistCopiedIdx = idx
 					a.assistCopiedUntil = time.Now().Add(2 * time.Second)
-				}
+					a.markDirty()
+				})
 			}
 		})
 
 		// 工具调用轨迹折叠条（实时展示正在调用的数据工具，完成后收起可展开核验）
 		if len(msg.Traces) > 0 {
-			a.renderAssistantToolTraces(c, idx, msg)
+			a.renderAssistantToolTraces(idx, msg)
 		}
 
 		// 回复正文（结构化 Markdown 渲染，带块解析缓存避免每帧重复解析）
@@ -650,24 +659,24 @@ func (a *App) renderAssistantMessage(c *ui.Context, idx int, msg *assistantMessa
 				msg.parsedBlocks = parseMarkdownBlocks(msg.Content)
 				msg.parsedRaw = msg.Content
 			}
-			ui.Column(c).FillWidth().Selectable().Children(func() {
-				renderAssistantMarkdownBlocks(c, msg.Content, msg.parsedBlocks)
+			ui.Column().Style(s.Width(s.Fill)).Selectable().Children(func() {
+				renderAssistantMarkdownBlocks(msg.Content, msg.parsedBlocks)
 			})
 		} else if msg.Streaming && len(msg.Traces) == 0 {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(4, 0).Children(func() {
-				ui.Spinner(c).FontSize(iconSm).TextColor(t.primary)
-				ui.Text(c, a.t("assistant.thinking")).FontSize(t.text.xs).TextColor(t.muted)
+			ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Padding(4, 0)).Children(func() {
+				ui.Spinner().Style(s.FontSize(iconSm), s.TextColor(t.primary))
+				ui.Text(a.t("assistant.thinking")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted))
 			})
 		}
 
 		if msg.Error != "" {
-			kitAlert(c, toneDanger, msg.Error)
+			kitAlert(toneDanger, msg.Error)
 		}
 	})
 }
 
-func (a *App) renderAssistantToolTraces(c *ui.Context, msgIdx int, msg *assistantMessageItem) {
-	t := themeOf(c)
+func (a *App) renderAssistantToolTraces(msgIdx int, msg *assistantMessageItem) {
+	t := themeOf()
 	running := false
 	for _, tr := range msg.Traces {
 		if !tr.Done {
@@ -683,52 +692,48 @@ func (a *App) renderAssistantToolTraces(c *ui.Context, msgIdx int, msg *assistan
 		headerText = a.tf("assistant.tools_running", "count", strconv.Itoa(len(msg.Traces)))
 	}
 
-	kitCard(c, ui.Column(c).FillWidth().Clip(), toneCard).Children(func() {
-		trig := ui.ButtonBase(c.Key(fmt.Sprintf("assist-trace-trig-%d", msgIdx))).Label(headerText).
-			FillWidth().Padding(7, 10).Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).
-			Cursor(ui.CursorPointer).Transition(colorTransition(motionFast))
-		if trig.Hovered() {
-			trig.Background(t.tint(1))
-		}
+	kitCard(ui.Column().Style(s.Width(s.Fill), s.Overflow(s.Clip)), toneCard).Children(func() {
+		trig := ui.ButtonBase().Key(fmt.Sprintf("assist-trace-trig-%d", msgIdx)).Label(headerText).
+			Style(s.Width(s.Fill), s.Padding(7, 10), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(8), s.Cursor(s.CursorPointer), s.Hover(s.Background(t.tint(1))), colorTransition(motionFast))
 		trig.Children(func() {
-			ui.Row(c).Gap(7).AlignItems(ui.Center).Grow(1).Shrink(1).Children(func() {
+			ui.Row().Style(s.Gap(7), s.Align(s.Center), s.Grow(1), s.Shrink(1)).Children(func() {
 				if running {
-					ui.Spinner(c).FontSize(iconXs).TextColor(t.primary)
+					ui.Spinner().Style(s.FontSize(iconXs), s.TextColor(t.primary))
 				} else {
-					ui.Icon(c, icoWrench).Size(iconXs, iconXs).Shrink(0).TextColor(t.muted)
+					ui.Icon(icoWrench).Style(s.Width(iconXs), s.Height(iconXs), s.NoShrink(true), s.TextColor(t.muted))
 				}
-				numText(c, headerText).FontSize(t.text.xs).FontWeight(500).TextColor(t.subdued).SingleLine().Grow(1).Shrink(1)
+				numText(headerText).Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(t.subdued), s.SingleLine(true), s.Grow(1), s.Shrink(1))
 			})
 			chev := icoChevronRight
 			if expanded {
 				chev = icoChevronDown
 			}
-			ui.Icon(c, chev).Size(iconXs, iconXs).Shrink(0).TextColor(t.muted)
+			ui.Icon(chev).Style(s.Width(iconXs), s.Height(iconXs), s.NoShrink(true), s.TextColor(t.muted))
 		})
-		if trig.Clicked() {
+		trig.OnClick(func() {
 			msg.TracesOpen = !msg.TracesOpen
-		}
+		})
 
 		if expanded {
-			kitSeparator(c, false)
-			ui.Column(c).FillWidth().Padding(6, 10).Gap(6).Children(func() {
+			kitSeparator(false)
+			ui.Column().Style(s.Width(s.Fill), s.Padding(6, 10), s.Gap(6)).Children(func() {
 				for ti, tr := range msg.Traces {
-					ui.Row(c.Key(fmt.Sprintf("assist-tr-%d-%d", msgIdx, ti))).FillWidth().Gap(8).AlignItems(ui.Start).Children(func() {
-						ui.Box(c).Padding(2, 0, 0, 0).Shrink(0).Children(func() {
+					ui.Row().Key(fmt.Sprintf("assist-tr-%d-%d", msgIdx, ti)).Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Start)).Children(func() {
+						ui.Box().Style(s.Padding(2, 0, 0, 0), s.NoShrink(true)).Children(func() {
 							switch {
 							case !tr.Done:
-								ui.Spinner(c).FontSize(iconXs).TextColor(t.primary)
+								ui.Spinner().Style(s.FontSize(iconXs), s.TextColor(t.primary))
 							case tr.Failed:
-								ui.Icon(c, icoAlertCircle).Size(iconXs, iconXs).TextColor(t.dangerText)
+								ui.Icon(icoAlertCircle).Style(s.Width(iconXs), s.Height(iconXs), s.TextColor(t.dangerText))
 							default:
-								ui.Icon(c, icoCheck).Size(iconXs, iconXs).TextColor(t.successText)
+								ui.Icon(icoCheck).Style(s.Width(iconXs), s.Height(iconXs), s.TextColor(t.successText))
 							}
 						})
-						ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-							ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Baseline).Gap(8).Children(func() {
-								ui.Text(c, a.assistantToolDisplayName(tr.Name)).FontSize(t.text.xs).FontWeight(500).TextColor(t.foreground).SingleLine()
+						ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+							ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Baseline), s.Gap(8)).Children(func() {
+								ui.Text(a.assistantToolDisplayName(tr.Name)).Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(t.foreground), s.SingleLine(true))
 								if tr.Done {
-									numTextf(c, "%d ms", tr.DurationMs).FontSize(t.text.micro).TextColor(t.muted).SingleLine().Shrink(0)
+									numTextf("%d ms", tr.DurationMs).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true), s.NoShrink(true))
 								}
 							})
 							if tr.Summary != "" {
@@ -736,7 +741,7 @@ func (a *App) renderAssistantToolTraces(c *ui.Context, msgIdx int, msg *assistan
 								if tr.Failed {
 									col = t.dangerText
 								}
-								numText(c, tr.Summary).FontSize(t.text.micro).TextColor(col)
+								numText(tr.Summary).Style(s.FontSize(t.text.micro), s.TextColor(col))
 							}
 						})
 					})
@@ -746,10 +751,10 @@ func (a *App) renderAssistantToolTraces(c *ui.Context, msgIdx int, msg *assistan
 	})
 }
 
-func (a *App) renderAssistantComposer(c *ui.Context) {
-	t := themeOf(c)
-	ui.Column(c).FillWidth().MaxWidth(840).Gap(8).Children(func() {
-		kitTextArea(c, "assist-input-area", &a.assistDraft, kitTextAreaOpts{
+func (a *App) renderAssistantComposer() {
+	t := themeOf()
+	ui.Column().Style(s.Width(s.Fill), s.MaxWidth(840), s.Gap(8)).Children(func() {
+		kitTextArea("assist-input-area", &a.assistDraft, kitTextAreaOpts{
 			placeholder: a.t("assistant.input_placeholder"),
 			label:       a.t("assistant.input_label"),
 			disabled:    a.assistBusy,
@@ -769,26 +774,28 @@ func (a *App) renderAssistantComposer(c *ui.Context) {
 			},
 		})
 
-		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(10).Children(func() {
-			ui.Text(c, a.t("assistant.input_hint")).FontSize(t.text.micro).TextColor(t.muted).SingleLine()
+		ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(10)).Children(func() {
+			ui.Text(a.t("assistant.input_hint")).Style(s.FontSize(t.text.micro), s.TextColor(t.muted), s.SingleLine(true))
 
 			if a.assistBusy {
-				if kitButton(c, "assist-stop-btn", a.t("assistant.stop_btn"), btnOpts{
+				kitButton("assist-stop-btn", a.t("assistant.stop_btn"), btnOpts{
 					variant: btnDanger,
 					size:    btnSizeSm,
 					icon:    icoStop,
-				}) {
+				}).OnClick(func() {
 					a.StopAssistant()
-				}
+					a.markDirty()
+				})
 			} else {
-				if kitButton(c, "assist-send-btn", a.t("assistant.send_btn"), btnOpts{
+				kitButton("assist-send-btn", a.t("assistant.send_btn"), btnOpts{
 					variant:  btnDefault,
 					size:     btnSizeSm,
 					icon:     icoSend,
 					disabled: strings.TrimSpace(a.assistDraft) == "",
-				}) {
+				}).OnClick(func() {
 					a.SendAssistantPrompt(a.assistDraft)
-				}
+					a.markDirty()
+				})
 			}
 		})
 	})

@@ -47,6 +47,14 @@ func RenderActionSheetXLSX(doc *ActionSheetDocument) ([]byte, error) {
 	if len(sheets) == 0 {
 		return nil, errors.New(i18n.T(doc.Lang, "actions_export.err_no_data"))
 	}
+	return renderXLSXWorkbook(sheets)
+}
+
+// renderXLSXWorkbook 将一个或多个结构化工作表打包为标准 OOXML Excel (.xlsx) 字节流。
+func renderXLSXWorkbook(sheets []xlsxSheetData) ([]byte, error) {
+	if len(sheets) == 0 {
+		return nil, errors.New("xlsx workbook has no sheets")
+	}
 
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
@@ -323,15 +331,22 @@ func sanitizeExcelSheetName(raw string, used map[string]bool) string {
 	return cand
 }
 
+const excelMaxCellChars = 32767
+
 func sanitizeXMLText(s string) string {
 	if s == "" {
 		return ""
 	}
 	var b strings.Builder
 	b.Grow(len(s))
+	count := 0
 	for _, r := range s {
 		if r == '\t' || r == '\n' || r == '\r' || (r >= 0x20 && r != 0xFFFE && r != 0xFFFF) {
+			if count >= excelMaxCellChars {
+				break
+			}
 			b.WriteRune(r)
+			count++
 		}
 	}
 	return b.String()
@@ -520,5 +535,6 @@ func estimateXLSXRowHeight(row []xlsxCell, cols []xlsxColumnSpec) float64 {
 			maxLines = lines
 		}
 	}
-	return max(22.0, float64(maxLines)*16.0+8.0)
+	// Excel OOXML 规范单行高度上限为 409 pt，避免超长文本触发打开修复提示
+	return min(409.0, max(22.0, float64(maxLines)*16.0+8.0))
 }

@@ -9,7 +9,7 @@
 | `mygo.json` | MyGo 应用构建清单，定义软件名称、标识符、版本号、应用图标 (`resources/icon.png`) 及 Windows 安装包配置。 |
 | `package.json` | 零依赖 npm 快捷脚本入口，提供跨平台一键本地调试 (`npm run dev`)、Windows 构建 (`npm run build`)、静态检查与自动化测试 (`npm test`)。 |
 | `resources/icon.png` / `resources/embed.go` | 1024×1024 透明背景应用图标与 `//go:embed` 资源包；构建时由 MyGo 自动生成 Windows `.exe` 内嵌图标及 NSIS 安装包图标，同时供运行时窗口、任务栏与界面品牌徽标复用。 |
-| `internal/config/config.go` | 管理应用持久化配置（`config.json`），支持界面语言（`language`）、主题、音乐播放器音量（`music_volume`）、3D 角色试穿预设（`character_preset`）、AI 服务配置（`ai`）与国服/国际服路径只读校验及版本号读取。 |
+| `internal/config/config.go` | 管理应用持久化配置（`config.json`），支持界面语言（`language`）、主题、导出后自动定位开关（`revealAfterExport`，默认开启）、音乐播放器音量（`music_volume`）、3D 角色试穿预设（`character_preset`）、AI 服务配置（`ai`）与国服/国际服路径只读校验及版本号读取。 |
 | `internal/config/ai_history.go` | 管理并原子持久化 AI 相关状态于 `ai_history.json`：按语言方向记忆术语翻译的多候选选中/取消选择偏好、保存术语翻译历史记录（上限 100 条）与智能助手多轮对话会话历史（上限 60 条）。 |
 | `internal/config/records.go` / `playlists.go` | 管理持久化最近浏览记录（物品/任务/理符/副本/坐骑/宠物/幻卡/音乐，上限 500 条）、收藏名单（物品/任务/理符/成就/副本/坐骑/宠物/幻卡/音乐，区分 `bgm` 与 `orchestrion`）、自定义音乐播放列表（上限 5 个、支持列表与曲目排序及播放模式记忆）及各页面上次浏览状态 (`LastVisited`)，序列化存储于应用数据目录 `history.json`。 |
 | `internal/i18n/` | 内嵌中文/日语/英语 JSON 词条表与 `{key}` 占位符格式化，提供跨平台非阻塞系统语言自动探测、MyGo BCP 47 映射及副语言展示规则。 |
@@ -52,11 +52,12 @@
 | `internal/gamedata/service.go` | 核心查询业务层：跨模块名称包含检索与多模块均衡排序 (`SearchGlobal`)、分页定位、中/日/英三语联合搜索与筛选、装备/HQ/自动攻击/药效计算、递归配方树、3D→2D 地图坐标换算、任务/理符、成就、副本、坐骑、宠物、九宫幻卡与音乐试听查询。 |
 | `internal/snapshot/` | 分块固实 zstd `.xivsnap` 原始数据快照归档读写器（内嵌全量 EXD 表、配套 `EXDSchema`、BGM 音频指纹、图标指纹与变动旧图标缩略图）、维护者本地去重图标缓存、只读客户端快照打包器及直连 GitHub（走系统代理）的目录拉取与 SHA256 校验下载客户端。 |
 | `cmd/pack-snapshot/main.go` | 维护者专用只读快照打包命令行工具，读取本地 `.env` 客户端目录生成国服或国际服（日英双语合一）`.xivsnap` 快照与 `SHA256SUMS` / 目录条目清单。 |
+| `cmd/pack-installer/` | 纯 Go Windows NSIS 安装包构建工具，自动读取 `mygo.json` 与图标生成多尺寸 `.ico` 及支持 11 种系统语言的 Unicode NSIS 脚本（优先覆盖旧安装路径，全新安装默认 `D:\Program Files\FFXIV Explorer`，无可用 D 盘回退 `C:\Program Files\FFXIV Explorer`）。 |
 | `internal/backup/backup.go` / `icon_diff.go` / `text_diff.go` / `latest_additions.go` | 管理 GitHub 快照目录（`InfSein/xiv-data-snapshots`）与本地下载缓存（`snapshots/`，不再在本地自建备份），按需复用 `gamedata` 解析引擎动态读取历史 `.xivsnap` 与当前本地客户端计算实体、音乐、独立图标分区及独立全量文本分区（基于词元级 Myers 多段差异算法）的本地化字段级 Diff，并自动识别本地「上一版本」基线以快速计算各模块最新版本新增条目集合。 |
 | `internal/exporter/schema.go` | 复用 `sqpack` 的 EXDSchema YAML 对齐能力，并从 `exd/root.exl` 读取 7,900+ 全量表清单。 |
 | `internal/exporter/exporter.go` | 生成带 UTF-8 BOM 的 RFC 4180 / SaintCoinach 三行表头 CSV，支持本地目录清理重解包与 Zip 打包导出（含实时进度与中断）。 |
 | `internal/exporter/icon_exporter.go` | 按 SaintCoinach 路径分布（`ui/icon/000000/[chs/hq/]000000[_hr1].png`）提供多线程无损 PNG 解码到本地目录与流式 Zip 压缩包导出器。 |
-| `internal/exporter/diff_exporter.go` | 版本对比全量差异导出引擎：支持图标高清优先批量导出（`图标ID.png`、可选变更旧图）、物品及其他实体图标按 `编号_名称.png` 批量导出、BGM 批量导出（`.ogg`/`.scd`）及 CSV/JSON/Markdown 变更报告导出。 |
+| `internal/exporter/diff_exporter.go` / `diff_xlsx.go` / `diff_nga.go` | 版本对比全量差异导出引擎：支持图标高清优先批量导出（`图标ID.png`、可选变更旧图）、物品及其他实体图标按 `编号_名称.png` 批量导出、BGM 批量导出（`.ogg`/`.scd`），以及自适应列宽且本地化可读的 Excel (`.xlsx`)、CSV/JSON/Markdown 与 NGA 论坛 BBSCODE (`.txt`) 变更报告导出。 |
 | `internal/exporter/action_exporter.go` / `action_xlsx.go` / `action_image.go` | 职业技能表导出引擎：支持纯 Go 多工作表 Excel（`.xlsx`）生成、高清完整与单张 ≤ 4 MB 均衡切分详细长图导出，以及仅含图标与名称的四列紧凑精简网格图导出。 |
 | `internal/updater/updater.go` | 基于 GitHub Release（含限流重定向回退与 `SHA256SUMS.txt` 校验）的应用内置自更新客户端，支持静默后台下载、可回滚原子文件替换与旧版备份清理。 |
 | `internal/uiapp/fonts.go` | 使用 `//go:embed` 内嵌 Google Sans (`Regular`/`Medium`/`Bold`) 与 FF14 游戏特殊字符图标字体（`FFXIV_Lodestone_SSF.ttf`，用于 HQ 与金币等游戏内字形），并在应用初始化时通过 `ui.RegisterFont` 注册。 |
@@ -64,8 +65,9 @@
 | `internal/uiapp/icons.go` | 游戏图标与地图贴图的后台异步解码及 MyGo GPU `*ui.Bitmap` 有界缓存。 |
 | `internal/uiapp/context_menu.go` | 统一列表项右键上下文菜单与多站点外部链接生成器（支持物品、任务、理符、成就、副本、坐骑、宠物、九宫幻卡、技能与特性、音乐与图标的名称/多语言/ID/检索宏复制、收藏切换，以及按类型与当前语言自动适配的灰机维基、花环数据库、Teamcraft、Gamer Escape、Universalis、FFXIV Collect、BestCraft、饥饿的猫与鱼糕外链直达）。 |
 | `internal/uiapp/model_viewer.go` | 交互式 3D 模型预览组件与放大弹窗：通过独立后台渲染工作协程与 `ui.Bitmap.Update` 零拷贝刷新，支持拖拽旋转、平移、滚轮/双指缩放、双击复位、影棚明暗切换、双通道染色试色，点击「配置角色」直接复用放大预览弹窗进行角色外观配置与游戏 `.dat` 预设导入，内嵌复用于物品、坐骑与宠物详情页。 |
-| `internal/uiapp/app.go` | 客户端顶层状态机，协调首次启动系统语言探测、语言切换与数据源热重载、`modeSetup` 引导、异步加载 (`modeLoading`)、主题持久化、GitHub Release 启动静默/主动更新流程与主工作台 (`modeReady`)。 |
-| `internal/uiapp/view_setup.go` | 单画布聚焦式首次引导选目录页（含欢迎页三语实时切换、区服模式切换、拖拽路径识别与纠错）、三阶段实时加载进度页及居中「设置」中心（含语言切换、主题、路径配置与导出入口）。 |
+| `internal/uiapp/reactive.go` | MyGo 1.0 保留式响应式状态桥接层：维护分层刷新信号（模式/页签/主题/顶栏/侧栏/主内容/页内搜索/全局搜索/弹窗/轻量定时）、持久化受控字段信号表、输入框焦点引用、滚动状态初始化及无头测试同步入口 (`SyncUI`)。 |
+| `internal/uiapp/app.go` / `reveal_windows.go` / `reveal_other.go` | 客户端顶层状态机与跨平台文件定位层：协调首次启动系统语言探测、语言切换与数据源热重载、`modeSetup` 引导、异步加载 (`modeLoading`)、主题持久化、GitHub Release 启动静默/主动更新流程、主工作台 (`modeReady`)，以及基于 Windows 原生 `SHOpenFolderAndSelectItems` + `IShellWindows`（非 Windows 复用 Finder / FileManager1）的文件定位与已有目录窗口前置复用能力。 |
+| `internal/uiapp/view_setup.go` | 单画布聚焦式首次引导选目录页（含欢迎页三语实时切换、区服模式切换、拖拽路径识别与纠错）、三阶段实时加载进度页及居中「设置」中心（含语言切换、主题、路径配置、CSV 导出入口与「导出后自动打开资源管理器」开关）。 |
 | `internal/uiapp/view_workbench.go` | 双层顶栏（第一行融合可拖拽标题栏含品牌菜单、折叠侧栏与全局跨模块名称检索浮层；第二行靠右全局控制栏含悬停展开详情面板的条件迷你音乐播放器并接入列表播放切歌与模式切换、浅色/深色主题一键切换、「文A」精简语言切换与项目 GitHub 入口）、左侧导航（【数据】物品/任务/理符/成就/副本/坐骑/宠物/幻卡、【资源】音乐/图标、【历史】最近/收藏、【工具】版本对比/文本检索/列表播放、更新日志、【设置】及左下角更新就绪重启提醒）及带页内搜索栏的物品双浮起面板。 |
 | `internal/uiapp/view_changelog.go` | 结构化多语言更新日志页面，按版本卡、发布状态徽章、变更分类标签、标题/正文分层与行内代码高亮展示 `CHANGELOG.md` 及 `docs/CHANGELOG.{en,ja}.md`，支持版本筛选、分类过滤、页内搜索与版本折叠。 |
 | `internal/uiapp/view_detail.go` | 物品阅读器风格悬浮详情面板（支持收藏切换、按当前语言规则展示副语言名称、使用解锁坐骑/宠物/幻卡直跳、收藏品交易与老主顾交纳明细、任务/理符关联、成就奖励、商店、配方树、采集倒计时与雇员探险）。 |
@@ -136,15 +138,16 @@
   └──► view_modals.go       (原生贴图地图预览 + CSV 导出弹窗)
                     │
                     ▼
-[main.go + schemas_embed.go + mygo.json] ──► 单文件 Windows 客户端 & NSIS 安装包
+[main.go + schemas_embed.go + mygo.json] ──► 单文件 Windows 客户端 ──► [cmd/pack-installer] ──► 多语言 NSIS 安装包
 ```
 
 ---
 
 ## 3. 关键设计决定与原因
 
-1. **采用 `egoist/mygo` 纯 Go 原生 UI + 纯 Go 后端引擎**：
-   - 完全摆脱 Node.js / Bun 运行时与 WebView2 依赖（Windows 构建传入 `GOFLAGS=-tags=mygo_nowebview`），最终单文件客户端仅约 **12 MB**、NSIS 安装包仅约 **4 MB**，启动瞬时响应且低内存占用，同时支持在 Ubuntu CI 节点直接无 cgo 交叉编译 `windows/amd64` 与 `windows/arm64`。
+1. **采用 `egoist/mygo` (v1.0 保留式响应式引擎) 纯 Go 原生 UI + 纯 Go 后端引擎**：
+   - 完全摆脱 Node.js / Bun 运行时与 WebView2 依赖（Windows 构建传入 `GOFLAGS=-tags=mygo_nowebview`），最终单文件客户端体积小、启动瞬时响应且低内存占用，同时支持在 Ubuntu CI 节点直接无 cgo 交叉编译 `windows/amd64` 与 `windows/arm64`。
+   - UI 层基于 MyGo 1.0 保留式组件树与 `internal/uiapp/reactive.go` 分层信号驱动：侧边栏、顶栏全局搜索框与各页内搜索框保持持久挂载，检索输入仅通过 `searchRev`/`globalSearchRev` 局部刷新结果区与计数/重置控件，彻底避免输入法组合与焦点中断；列表、模态层、主题切换与轻量 150ms 定时器均按最小粒度响应，无每帧全树重建开销。
 2. **初次启动引导 + 灵活单服/双服兼容**：
    - 将原先强依赖 `.env` 且必须同时具备双服的设计升级为图形化配置管理：首次启动自动进入路径引导页，只要求用户提供国服或国际服至少其一即可完整使用，并支持随时在「设置」中调整路径并热重载数据；单国服/单国际服模式下自动降级多语言展示与 CSV 可选导出语言。
 3. **严格只读访问与内嵌资源**：
@@ -173,3 +176,5 @@
 10. **纯 Go 零 cgo 3D 模型解析、角色试穿与双后端 PBR 渲染管线**：
     - 保持项目零 cgo / 无 WebView2 依赖与严格只读客户端的原则：`internal/sqpack` 直接解包 SqPack Type 3 模型块、`.mdl`（含 `UV1` 与 `BINORMAL0`）/ `.mtrl`（含 `ShaderKeys` 与 `ShaderCRC32` 材质常量）/ `.stm`/`.imc`/`.pbd`/`.eqdp`/`.eqp`/`.cmp`/`.sgb` 与 Havok Binary Tagfile v3（`.sklb` 骨架与 `.pap` `idle` 站姿动画第 0 帧 `POLAR32` 旋转解码）二进制资源；`internal/model3d` 仅在用户查看具体条目时按需装配网格并缓存贴图，处理自然站姿蒙皮、眼睑遮蔽、双遍头发排序、面妆/唇彩/异色瞳等角色材质细节，且因 3D 模型资产体积庞大，明确不纳入 `.xivsnap` 版本快照与版本对比。
     - `internal/render3d` 在 Windows 上通过 `golang.org/x/sys/windows` COM vtable 直接驱动 Direct3D 11（HLSL 5.0 编译着色器、`R16G16B16A16_FLOAT` 线性 HDR 8x MSAA 缓冲、1024×1024 3×3 PCF 实时投影贴图、乘算混合、动态由远及近半透明三角面排序、16x 各向异性过滤、完整 GPU Mipmap 链与按视口实际尺寸 2x 超采样渲染），区分皮肤/虹膜/头发/旧版着色模型并应用相机联动三点柔光箱布光、Karis Split-Sum EnvBRDF、Khronos PBR Neutral 色调映射与 IEC sRGB 输出，在非 Windows 或无 GPU 硬件环境无缝回退至多核并行 CPU 软光栅渲染器；UI 层通过单渲染工作协程合并拖拽事件并以 `ui.Bitmap.Update` 原地复用纹理，保证视口交互顺滑不阻塞主线程。
+11. **独立多语言 Windows NSIS 安装程序（`cmd/pack-installer`）**：
+    - `mygo` 默认生成的 NSIS 脚本仅在配置 MyGo i18n 代码生成时嵌入多语言、写死 `RequestExecutionLevel user` 与 `%LOCALAPPDATA%\Programs` 路径且部分弹窗提示硬编码英文。现改为 `mygo build -skip-installer` 编译二进制后交由 `cmd/pack-installer` 生成完整 Unicode NSIS 脚本：内置 11 种界面语言自动跟随系统 UI 语言（精确区分简繁中文与葡语地区变体，未命中回退英语），启用管理员权限以兼容 `C:\Program Files\` 写入，按“命令行 `/D=` > `HKLM`/`HKCU` 历史安装路径原地覆盖 > 本地固定磁盘 `D:\Program Files\FFXIV Explorer` > `C:\Program Files\FFXIV Explorer`”决定安装目录，并自动清理旧版 per-user 重复卸载项与快捷方式、以非提权桌面用户权限启动完成页应用。

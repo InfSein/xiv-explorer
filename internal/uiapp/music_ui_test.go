@@ -236,7 +236,7 @@ func TestMusicSidebarNavigationGlobalSearchAndDiff(t *testing.T) {
 	if !foundDiffBGMChip {
 		t.Fatalf("未在版本对比筛选栏找到「音乐」筛选按钮")
 	}
-	tt.ClickAt(diffBGMChip.X+diffBGMChip.W/2, diffBGMChip.Y+diffBGMChip.H/2)
+	tt.ClickAt(ui.Point{X: diffBGMChip.X + diffBGMChip.W/2, Y: diffBGMChip.Y + diffBGMChip.H/2})
 	if app.diffEntity != "bgm" || app.diffRes == nil || app.diffRes.TotalFiltered != 2 {
 		t.Fatalf("版本对比按音乐筛选应有 2 条变更，实际 entity=%q res=%+v", app.diffEntity, app.diffRes)
 	}
@@ -279,7 +279,7 @@ func TestMusicSidebarNavigationGlobalSearchAndDiff(t *testing.T) {
 	if !foundRecMusicFilter {
 		t.Fatalf("最近页面缺少「音乐」筛选按钮")
 	}
-	tt.ClickAt(recMusicFilter.X+recMusicFilter.W/2, recMusicFilter.Y+recMusicFilter.H/2)
+	tt.ClickAt(ui.Point{X: recMusicFilter.X + recMusicFilter.W/2, Y: recMusicFilter.Y + recMusicFilter.H/2})
 	if app.recentFilter != "music" || !tt.HasText("序曲 - 发现") || !tt.HasText("BGM_System_Title") {
 		t.Fatalf("最近页面音乐筛选异常: filter=%q texts=%v", app.recentFilter, tt.Texts())
 	}

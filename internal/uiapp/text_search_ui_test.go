@@ -393,6 +393,7 @@ func TestDeferredTextSearchIndexLoadingPromptUI(t *testing.T) {
 	app.textSearchIdxBusy = false
 	app.textSearchProgLatest.Store(nil)
 	app.textSearchIdxErr = app.tf("text_search.indexing_failed", "err", "disk busy")
+	app.SyncUI()
 	tt.Frame()
 	if !tt.HasText(app.t("text_search.retry")) {
 		t.Fatalf("文本索引构建失败时应显示重试按钮，实际文本: %v", tt.Texts())
