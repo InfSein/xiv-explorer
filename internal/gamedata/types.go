@@ -590,6 +590,34 @@ type EquipmentStatBonus struct {
 	ValueHQ int
 }
 
+// EquipmentMeldCap 描述单个属性在当前装备上的镶嵌上限与剩余可镶嵌值。
+type EquipmentMeldCap struct {
+	ParamID  int
+	Name     string
+	BaseNQ   int
+	BaseHQ   int
+	Cap      int
+	Meldable int
+}
+
+// EquipmentSpecialBonusEntry 表示套装效果或区域专属效果的单条属性加成。
+type EquipmentSpecialBonusEntry struct {
+	ParamID    int
+	Name       string
+	Value      int
+	IsPercent  bool
+	PieceCount int // 仅套装效果（类型 2 / 6）使用，表示“装备数 N 件以上”
+}
+
+// EquipmentSpecialBonus 描述装备的套装效果或特殊探索区域（优雷卡/博兹雅/新月岛等）专属效果。
+type EquipmentSpecialBonus struct {
+	BonusType       int // 2/4/6/7/8/9/10/11
+	Title           string
+	SeriesName      string
+	RequirementText string
+	Entries         []EquipmentSpecialBonusEntry
+}
+
 // EquipmentStats 武器/防具/饰品基础性能与副属性。
 type EquipmentStats struct {
 	WeaponKind                 string // physical|magical|shield|none
@@ -611,29 +639,40 @@ type EquipmentStats struct {
 	MateriaSlotCount           int
 	IsAdvancedMeldingPermitted bool
 	Bonuses                    []EquipmentStatBonus
+	MeldCaps                   []EquipmentMeldCap
+	SpecialBonus               *EquipmentSpecialBonus
+	ItemSeriesName             string
 }
 
-// EquipmentAttributes 装备附加特性（魔晶石精制、投影、分解、染色、部队徽记、投影台、收藏柜）。
+// EquipmentAttributes 装备附加特性（魔晶石精制、投影、分解、染色、部队徽记、投影台、收藏柜与装备限制）。
 type EquipmentAttributes struct {
 	CanExtractMateria        bool
 	IsProjectable            bool
 	CanDesynth               bool
 	DesynthClassJobName      string
+	DesynthSkillLevel        int
 	DyeCount                 int
 	IsCrestWorthy            bool
 	CanStoreInGlamourDresser bool
 	CanStoreInArmoire        bool
+	CabinetCategoryName      string
+	CabinetSubCategoryName   string
+	RepairLevel              int
+	MeldLevel                int
+	EquipRestrictionText     string
 }
 
 // ConsumableParamBonus 食品或爆发药单条属性加成。
 type ConsumableParamBonus struct {
-	ParamID    int
-	Name       string
-	IsRelative bool
-	ValueNQ    int
-	MaxNQ      int
-	ValueHQ    int
-	MaxHQ      int
+	ParamID     int
+	Name        string
+	IsRelative  bool
+	ValueNQ     int
+	MaxNQ       int
+	ThresholdNQ int // 达到 NQ 上限所需自身面板属性值
+	ValueHQ     int
+	MaxHQ       int
+	ThresholdHQ int // 达到 HQ 上限所需自身面板属性值
 }
 
 // ConsumableEffect 食品与药水使用效果明细。
@@ -872,6 +911,138 @@ type RetainerVentureSource struct {
 	Tiers                []RetainerVentureTier
 }
 
+// ItemLinkRef 表示详情页内可点击跳转的轻量关联物品引用。
+type ItemLinkRef struct {
+	ItemID    int
+	NameCn    string
+	IconID    int
+	ItemLevel int
+	DyeCount  int
+}
+
+// SameModelItemEntry 表示与当前装备同模型的单件关联物品及其染色与来源摘要。
+type SameModelItemEntry struct {
+	ItemID        int
+	NameCn        string
+	NameEn        string
+	NameJa        string
+	IconID        int
+	ItemLevel     int
+	EquipLevel    int
+	Rarity        int
+	DyeCount      int
+	ClassJobLabel string
+	SourceSummary string
+}
+
+// SameModelGroup 按匹配粒度归类与当前装备同模型的全部物品。
+type SameModelGroup struct {
+	ExactSame []SameModelItemEntry // 模型完全相同物品（主模型及材质变体、副模型均完全一致）
+	SubSame   []SameModelItemEntry // 副模型相同物品（仅武器/工具/盾：主模型完全相同，副模型同型但配件/配色不同）
+	BaseSame  []SameModelItemEntry // 主模型相同物品（主模型形状相同，但材质变体/配件/配色不同）
+}
+
+// OutfitSetRef 描述一件装备所属的套装幻影化组合及其全部成员。
+type OutfitSetRef struct {
+	SetItemID int
+	SetName   string
+	SetIconID int
+	Pieces    []ItemLinkRef
+}
+
+// MateriaEffectInfo 描述魔晶石（ItemUICategory=58）的属性加成与可镶嵌装备品级门槛。
+type MateriaEffectInfo struct {
+	ParamID           int
+	ParamName         string
+	Value             int
+	RequiredItemLevel int
+}
+
+// CompanyCraftPartStats 描述飞空艇/潜水艇配件的装备条件与航行性能参数。
+type CompanyCraftPartStats struct {
+	Kind            string // "airship" | "submarine"
+	Rank            int
+	Components      int
+	Surveillance    int
+	Retrieval       int
+	Speed           int
+	Range           int
+	Favor           int
+	RepairMaterials int
+}
+
+// CompanyCraftMaterial 表示部队合建所需的单种素材总计数量。
+type CompanyCraftMaterial struct {
+	ItemID int
+	NameCn string
+	IconID int
+	Amount int
+}
+
+// CompanyCraftRecipeDetail 描述部队工房合建成品的分类、所需图纸与汇总素材。
+type CompanyCraftRecipeDetail struct {
+	SequenceID   int
+	CategoryName string
+	DraftName    string
+	TotalParts   int
+	Materials    []CompanyCraftMaterial
+}
+
+// UsedInCompanyCraftItem 表示本物品作为素材参与的部队合建成品及所需总量。
+type UsedInCompanyCraftItem struct {
+	SequenceID   int
+	ResultItemID int
+	ResultNameCn string
+	ResultIconID int
+	CategoryName string
+	Amount       int
+}
+
+// CompanyCraftDraftUnlock 表示本物品用于绘制的部队合建设计图及解锁的成品列表。
+type CompanyCraftDraftUnlock struct {
+	DraftID      int
+	DraftName    string
+	CategoryName string
+	Materials    []CompanyCraftMaterial
+	UnlockItems  []ItemLinkRef
+}
+
+// ShopExchangeUse 表示本物品在特殊商店中作为兑换货币/素材可换取的目标物品。
+type ShopExchangeUse struct {
+	ShopID        int
+	ShopName      string
+	ReceiveItemID int
+	ReceiveNameCn string
+	ReceiveIconID int
+	ReceiveAmount int
+	ReceiveHQ     bool
+	Costs         []ShopCostItem
+	NPCs          []ShopVendorNpc
+}
+
+// OrnamentDetailInfo 描述时尚配饰道具解锁的时尚配饰信息。
+type OrnamentDetailInfo struct {
+	ID          int
+	Name        string
+	IconID      int
+	Description string
+}
+
+// FacewearVariantInfo 表示面部配饰（眼镜）套件中的单个配色款式。
+type FacewearVariantInfo struct {
+	ID          int
+	Name        string
+	IconID      int
+	Description string
+}
+
+// FacewearDetailInfo 描述面部配饰道具解锁的全套款式列表。
+type FacewearDetailInfo struct {
+	StyleID   int
+	StyleName string
+	Variants  []FacewearVariantInfo
+}
+
 // ItemDetail 单个道具的完整解析详情。
 type ItemDetail struct {
 	ItemSummary
@@ -884,11 +1055,15 @@ type ItemDetail struct {
 	IsCollectable                bool
 	DyeCount                     int
 	CanDesynth                   bool
+	DesynthClassJobName          string
 	CanAetherialReduce           bool
 	IsGlamourous                 bool
 	PriceLow                     int
+	PriceLowHQ                   int
 	IsSellable                   bool
 	IsEquipment                  bool
+	ExpertDeliverySeals          int
+	TripleTriadSellMGP           int
 	ClassJobCategoryName         string
 	EquipSlotName                string
 	RepairClassJobName           string
@@ -896,11 +1071,17 @@ type ItemDetail struct {
 	EquipmentStats               *EquipmentStats
 	EquipmentAttributes          *EquipmentAttributes
 	ConsumableEffect             *ConsumableEffect
+	MateriaEffect                *MateriaEffectInfo
+	WorkshopPartStats            *CompanyCraftPartStats
 	Recipes                      []RecipeDetail
 	RecipeTrees                  []RecipeTreeNode
 	UsedInRecipes                []UsedInRecipeItem
+	CompanyCraftRecipes          []CompanyCraftRecipeDetail
+	UsedInCompanyCrafts          []UsedInCompanyCraftItem
+	UsedInCompanyDrafts          []CompanyCraftDraftUnlock
 	Gathering                    GatheringMethodDetail
 	Shops                        []ShopPurchaseSource
+	UsedInShops                  []ShopExchangeUse
 	RetainerVentures             []RetainerVentureSource
 	CollectableTurnIns           []CollectableTurnInSource
 	CollectableRewards           []CollectableRewardSource
@@ -908,6 +1089,12 @@ type ItemDetail struct {
 	TurnInForLeves               []ItemLeveSource
 	RewardedFromLeves            []ItemLeveSource
 	RewardedFromAchievements     []AchievementEntry
+	OutfitPieces                 []ItemLinkRef
+	BelongsToOutfits             []OutfitSetRef
+	SameModels                   *SameModelGroup
+	PaintingImageID              int
+	OrnamentInfo                 *OrnamentDetailInfo
+	FacewearInfo                 *FacewearDetailInfo
 	UnlocksMountID               int
 	UnlocksMountName             string
 	UnlocksMountIconID           int

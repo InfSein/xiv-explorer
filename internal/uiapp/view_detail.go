@@ -88,7 +88,16 @@ func (a *App) renderItemDetailWithOpts(opts itemDetailPaneOpts) {
 				}
 			})
 
-			ui.Row().Style(style.Gap(6), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+			ui.Row().Style(style.Gap(8), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+				orderBtn := kitButton(opts.keyPrefix+"-order-btn", a.t("detail.custom_order_btn"), btnOpts{
+					variant: btnOutline,
+					size:    btnSizeSm,
+					icon:    icoSortOrder,
+				})
+				orderBtn.OnClick(func() {
+					a.openItemOrderModal(item)
+				})
+				ui.Box().Style(style.Width(hairline), style.Height(16), style.Background(t.border), style.NoShrink(true))
 				fav := a.isFavorite(config.RecordKindItem, item.ID)
 				kitFavoriteToggleButton(opts.keyPrefix+"-fav-btn", a.t("favorites.add_btn"), a.t("favorites.added_btn"), fav).OnClick(func() {
 					a.toggleFavorite(config.RecordKindItem, item.ID)
@@ -105,8 +114,12 @@ func (a *App) renderItemDetailWithOpts(opts itemDetailPaneOpts) {
 				contentCol.Children(func() {
 					hasRecipes := len(item.Recipes) > 0
 					hasUsedIn := len(item.UsedInRecipes) > 0
+					hasFCCraft := len(item.CompanyCraftRecipes) > 0
+					hasUsedFC := len(item.UsedInCompanyCrafts) > 0
+					hasUsedFCDraft := len(item.UsedInCompanyDrafts) > 0
 					hasGather := len(item.Gathering.Nodes) > 0 || len(item.Gathering.FishingSpots) > 0 || len(item.Gathering.Spearfishing) > 0
 					hasShops := len(item.Shops) > 0
+					hasUsedShops := len(item.UsedInShops) > 0
 					hasRetainer := len(item.RetainerVentures) > 0
 					hasColTurnIn := len(item.CollectableTurnIns) > 0
 					hasColReward := len(item.CollectableRewards) > 0
@@ -114,71 +127,18 @@ func (a *App) renderItemDetailWithOpts(opts itemDetailPaneOpts) {
 					hasLeveTurnIn := len(item.TurnInForLeves) > 0
 					hasLeveReward := len(item.RewardedFromLeves) > 0
 					hasAch := len(item.RewardedFromAchievements) > 0
+					hasSameModels := item.SameModels != nil && (len(item.SameModels.ExactSame) > 0 || len(item.SameModels.SubSame) > 0 || len(item.SameModels.BaseSame) > 0)
 
 					a.renderDetailHero(opts.keyPrefix, item, isHQ, hasAch)
 
-					if item.EquipmentStats != nil {
-						a.renderEquipmentStatsSection(opts.keyPrefix, contentW, item.EquipmentStats, isHQ)
-					}
-
-					if item.EquipmentAttributes != nil {
-						a.renderEquipmentAttrsSection(item.EquipmentAttributes)
-					}
-
-					if item.ConsumableEffect != nil {
-						a.renderConsumableSection(opts.keyPrefix, contentW, item, isHQ)
-					}
-
-					if item.UnlocksMountID > 0 || item.UnlocksCompanionID > 0 || item.UnlocksTripleTriadCardID > 0 || item.UnlocksOrchestrionID > 0 {
-						a.renderItemUnlocksSection(opts.keyPrefix, item)
-					}
-
-					if hasColTurnIn {
-						a.renderCollectableTurnInsSection(opts.keyPrefix, item.ID, item.NameCn, item.CollectableTurnIns, onJumpItem)
-					}
-
-					if hasColReward {
-						a.renderCollectableRewardsSection(opts.keyPrefix, item.ID, contentW, item.NameCn, item.CollectableRewards, onJumpItem)
-					}
-
-					if hasAch {
-						a.renderRewardAchievementsSection(opts.keyPrefix, item.ID, item.RewardedFromAchievements)
-					}
-
-					if hasQuestSrc {
-						a.renderQuestSourcesSection(opts.keyPrefix, item.ID, contentW, item.RewardedFromQuests, onJumpQuest)
-					}
-
-					if hasLeveTurnIn {
-						a.renderLeveSourcesSection(opts.keyPrefix+"-leve-turnin", "leve-turnins", item.ID, contentW, a.t("detail.leve_turnins"), item.TurnInForLeves, true, onJumpLeve)
-					}
-
-					if hasLeveReward {
-						a.renderLeveSourcesSection(opts.keyPrefix+"-leve-reward", "leve-rewards", item.ID, contentW, a.t("detail.leve_rewards"), item.RewardedFromLeves, false, onJumpLeve)
-					}
-
-					if hasShops {
-						a.renderShopsSection(opts.keyPrefix, item.ID, item.NameCn, item.Shops, onJumpItem)
-					}
-
-					if hasRecipes {
-						a.renderRecipesSection(opts.keyPrefix, item, activeRecipeIdx, onJumpItem)
-					}
-
-					if hasGather {
-						a.renderGatheringSections(opts.keyPrefix, item.ID, item.NameCn, item.Gathering)
-					}
-
-					if hasRetainer {
-						a.renderRetainerSection(opts.keyPrefix, item.ID, item.RetainerVentures)
-					}
-
-					if hasUsedIn {
-						a.renderUsedInRecipesSection(opts.keyPrefix, item.ID, contentW, item.UsedInRecipes, onJumpItem)
-					}
-
-					if !hasShops && !hasRecipes && !hasUsedIn && !hasGather && !hasRetainer && !hasAch &&
-						!hasColTurnIn && !hasColReward && !hasQuestSrc && !hasLeveTurnIn && !hasLeveReward {
+					needNoSource := !hasShops && !hasRecipes && !hasFCCraft && !hasUsedIn && !hasUsedFC && !hasUsedFCDraft && !hasUsedShops && !hasGather && !hasRetainer && !hasAch &&
+						!hasColTurnIn && !hasColReward && !hasQuestSrc && !hasLeveTurnIn && !hasLeveReward && len(item.OutfitPieces) == 0
+					noSourceRendered := false
+					renderNoSource := func() {
+						if !needNoSource || noSourceRendered {
+							return
+						}
+						noSourceRendered = true
 						ui.Row().Style(style.Width(style.Fill), style.Padding(16, 0, 0, 0), style.Gap(8), style.Align(style.Center), style.BorderColor(t.border), style.BorderWidth(hairline, 0, 0, 0)).Children(func() {
 							ui.Icon(icoInfo).Style(style.Width(iconSm), style.Height(iconSm), style.NoShrink(true), style.TextColor(t.muted))
 							ui.Text(a.t("detail.no_source")).
@@ -186,9 +146,136 @@ func (a *App) renderItemDetailWithOpts(opts itemDetailPaneOpts) {
 						})
 					}
 
-					if item.ModelSpec != nil {
-						a.renderModelPreviewSection(opts.keyPrefix+"-m3d", fmt.Sprintf("item:%d", item.ID), item.NameCn, item.ModelSpec)
+					order := a.itemDetailSectionOrder()
+					for idx, secID := range order {
+						switch secID {
+						case itemSecEquipStats:
+							if item.EquipmentStats != nil {
+								a.renderEquipmentStatsSection(opts.keyPrefix, item.ID, contentW, item.EquipmentStats, item.CanBeHQ, isHQ)
+							}
+						case itemSecEquipAttrs:
+							if item.EquipmentAttributes != nil {
+								a.renderEquipmentAttrsSection(item.EquipmentAttributes)
+							}
+						case itemSecConsumable:
+							if item.ConsumableEffect != nil {
+								a.renderConsumableSection(opts.keyPrefix, contentW, item, isHQ)
+							}
+						case itemSecMateria:
+							if item.MateriaEffect != nil {
+								a.renderMateriaSection(item.MateriaEffect)
+							}
+						case itemSecWorkshopPart:
+							if item.WorkshopPartStats != nil {
+								a.renderWorkshopPartSection(item.WorkshopPartStats)
+							}
+						case itemSecPainting:
+							if item.PaintingImageID > 0 {
+								a.renderPaintingSection(item.PaintingImageID)
+							}
+						case itemSecOrnament:
+							if item.OrnamentInfo != nil {
+								a.renderOrnamentSection(item.OrnamentInfo)
+							}
+						case itemSecFacewear:
+							if item.FacewearInfo != nil {
+								a.renderFacewearSection(opts.keyPrefix, contentW, item.FacewearInfo)
+							}
+						case itemSecOutfitPieces:
+							if len(item.OutfitPieces) > 0 {
+								a.renderOutfitPiecesSection(opts.keyPrefix, contentW, item.OutfitPieces, onJumpItem)
+							}
+						case itemSecUnlocks:
+							if item.UnlocksMountID > 0 || item.UnlocksCompanionID > 0 || item.UnlocksTripleTriadCardID > 0 || item.UnlocksOrchestrionID > 0 {
+								a.renderItemUnlocksSection(opts.keyPrefix, item)
+							}
+						case itemSecCollectableTurnIns:
+							if hasColTurnIn {
+								a.renderCollectableTurnInsSection(opts.keyPrefix, item.ID, item.NameCn, item.CollectableTurnIns, onJumpItem)
+							}
+						case itemSecCollectableRewards:
+							if hasColReward {
+								a.renderCollectableRewardsSection(opts.keyPrefix, item.ID, contentW, item.NameCn, item.CollectableRewards, onJumpItem)
+							}
+						case itemSecAchievements:
+							if hasAch {
+								a.renderRewardAchievementsSection(opts.keyPrefix, item.ID, item.RewardedFromAchievements)
+							}
+						case itemSecQuests:
+							if hasQuestSrc {
+								a.renderQuestSourcesSection(opts.keyPrefix, item.ID, contentW, item.RewardedFromQuests, onJumpQuest)
+							}
+						case itemSecLeveTurnIns:
+							if hasLeveTurnIn {
+								a.renderLeveSourcesSection(opts.keyPrefix+"-leve-turnin", "leve-turnins", item.ID, contentW, a.t("detail.leve_turnins"), item.TurnInForLeves, true, onJumpLeve)
+							}
+						case itemSecLeveRewards:
+							if hasLeveReward {
+								a.renderLeveSourcesSection(opts.keyPrefix+"-leve-reward", "leve-rewards", item.ID, contentW, a.t("detail.leve_rewards"), item.RewardedFromLeves, false, onJumpLeve)
+							}
+						case itemSecShops:
+							if hasShops {
+								a.renderShopsSection(opts.keyPrefix, item.ID, item.NameCn, item.Shops, onJumpItem)
+							}
+						case itemSecRecipes:
+							if hasRecipes {
+								a.renderRecipesSection(opts.keyPrefix, item, activeRecipeIdx, onJumpItem)
+							}
+						case itemSecFCCraft:
+							if hasFCCraft {
+								a.renderCompanyCraftRecipesSection(opts.keyPrefix, contentW, item.CompanyCraftRecipes, onJumpItem)
+							}
+						case itemSecGathering:
+							if hasGather {
+								a.renderGatheringSections(opts.keyPrefix, item.ID, item.NameCn, item.Gathering)
+							}
+						case itemSecRetainer:
+							if hasRetainer {
+								a.renderRetainerSection(opts.keyPrefix, item.ID, item.RetainerVentures)
+							}
+						case itemSecUsedInRecipes:
+							if hasUsedIn {
+								a.renderUsedInRecipesSection(opts.keyPrefix, item.ID, contentW, item.UsedInRecipes, onJumpItem)
+							}
+						case itemSecUsedInFCCraft:
+							if hasUsedFC {
+								a.renderUsedInCompanyCraftsSection(opts.keyPrefix, item.ID, contentW, item.UsedInCompanyCrafts, onJumpItem)
+							}
+						case itemSecUsedInFCDraft:
+							if hasUsedFCDraft {
+								a.renderUsedInCompanyDraftsSection(opts.keyPrefix, item.ID, item.UsedInCompanyDrafts, onJumpItem)
+							}
+						case itemSecUsedInShops:
+							if hasUsedShops {
+								a.renderUsedInShopsSection(opts.keyPrefix, item.ID, item.NameCn, item.UsedInShops, onJumpItem)
+							}
+						case itemSecBelongsOutfits:
+							if len(item.BelongsToOutfits) > 0 {
+								a.renderBelongsToOutfitsSection(opts.keyPrefix, item.ID, contentW, item.BelongsToOutfits, onJumpItem)
+							}
+						case itemSecSameModels:
+							if hasSameModels {
+								a.renderSameModelsSection(opts.keyPrefix, item, onJumpItem)
+							}
+						case itemSecModelPreview:
+							if item.ModelSpec != nil {
+								// 当 3D 预览位于最后（其后无其他可见模块）时，先输出无来源提示以保持 3D 预览处于底部
+								hasLaterVisible := false
+								for _, nextID := range order[idx+1:] {
+									if def, ok := itemDetailSectionDefByID[nextID]; ok && def.present != nil && def.present(item) {
+										hasLaterVisible = true
+										break
+									}
+								}
+								if !hasLaterVisible {
+									renderNoSource()
+								}
+								a.renderModelPreviewSection(opts.keyPrefix+"-m3d", fmt.Sprintf("item:%d", item.ID), item.NameCn, item.ModelSpec)
+							}
+						}
 					}
+
+					renderNoSource()
 				})
 			})
 		})
@@ -199,7 +286,7 @@ func (a *App) renderItemUnlocksSection(keyPrefix string, item *gamedata.ItemDeta
 	t := themeOf()
 	drawDetailSection(a.t("detail.unlocks_section"), "", nil, func() {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(6)).Children(func() {
-			renderUnlockRow := func(key, badge, name string, id, iconID int, fallback *ui.SVG, onClick func()) {
+			renderUnlockRow := func(key, badge, name string, id, iconID int, fallback *ui.SVG, kind config.RecordKind, onClick func()) {
 				btn := kitLinkSurface(ui.ButtonBase().Key(key).Label(name).
 					Style(style.Width(style.Fill), style.Padding(8, 12), style.Radius(t.radius.md), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Gap(10)))
 				btn.Children(func() {
@@ -223,6 +310,9 @@ func (a *App) renderItemUnlocksSection(keyPrefix string, item *gamedata.ItemDeta
 						a.markDirty()
 					}
 				})
+				if kind != "" && id > 0 {
+					a.attachRecordContextMenu(btn, kind, id)
+				}
 			}
 
 			if item.UnlocksMountID > 0 && item.UnlocksMountName != "" {
@@ -233,6 +323,7 @@ func (a *App) renderItemUnlocksSection(keyPrefix string, item *gamedata.ItemDeta
 					item.UnlocksMountID,
 					item.UnlocksMountIconID,
 					icoMount,
+					config.RecordKindMount,
 					func() { a.inspectMountFromOtherTab(item.UnlocksMountID) },
 				)
 			}
@@ -244,6 +335,7 @@ func (a *App) renderItemUnlocksSection(keyPrefix string, item *gamedata.ItemDeta
 					item.UnlocksCompanionID,
 					item.UnlocksCompanionIconID,
 					icoCompanion,
+					config.RecordKindCompanion,
 					func() { a.inspectCompanionFromOtherTab(item.UnlocksCompanionID) },
 				)
 			}
@@ -255,6 +347,7 @@ func (a *App) renderItemUnlocksSection(keyPrefix string, item *gamedata.ItemDeta
 					item.UnlocksTripleTriadCardID,
 					item.UnlocksTripleTriadCardIconID,
 					icoTripleTriad,
+					config.RecordKindTripleTriadCard,
 					func() { a.inspectTripleTriadFromOtherTab(item.UnlocksTripleTriadCardID) },
 				)
 			}
@@ -266,6 +359,7 @@ func (a *App) renderItemUnlocksSection(keyPrefix string, item *gamedata.ItemDeta
 					item.UnlocksOrchestrionID,
 					0,
 					icoMusic,
+					config.RecordKindOrchestrion,
 					func() { a.inspectMusicFromOtherTab(gamedata.MusicKindOrchestrion, item.UnlocksOrchestrionID) },
 				)
 			}
@@ -513,6 +607,12 @@ func (a *App) renderDetailHero(keyPrefix string, item *gamedata.ItemDetail, isHQ
 				if item.ClassJobCategoryName != "" {
 					metaParts = append(metaParts, item.ClassJobCategoryName)
 				}
+				if item.EquipmentAttributes != nil && item.EquipmentAttributes.EquipRestrictionText != "" {
+					metaParts = append(metaParts, item.EquipmentAttributes.EquipRestrictionText)
+				}
+				if item.EquipmentStats != nil && item.EquipmentStats.ItemSeriesName != "" {
+					metaParts = append(metaParts, item.EquipmentStats.ItemSeriesName)
+				}
 
 				// 仅将需要留意的限制/稀有标记作为克制小徽章，常规可交易/可市场静默内联
 				type flagTag struct {
@@ -528,6 +628,9 @@ func (a *App) renderDetailHero(keyPrefix string, item *gamedata.ItemDetail, isHQ
 				}
 				if !item.IsSellable {
 					specialFlags = append(specialFlags, flagTag{a.t("detail.unsellable"), pillNegative})
+				}
+				if item.IsIndisposable {
+					specialFlags = append(specialFlags, flagTag{a.t("detail.indisposable"), pillNegative})
 				}
 				if item.IsUnique {
 					specialFlags = append(specialFlags, flagTag{a.t("detail.unique"), pillWarning})
@@ -574,13 +677,16 @@ func (a *App) renderDetailHero(keyPrefix string, item *gamedata.ItemDetail, isHQ
 			})
 		}
 
-		// 三栏核心参数概览条（单层轻底色 + 1px 竖线分隔）
+		// 核心参数概览条（单层轻底色 + 1px 竖线分隔）
 		showRepair := item.IsEquipment && item.RepairClassJobName != ""
 		thirdLabel := a.t("detail.obtain_methods")
 		thirdValue := ""
 		if showRepair {
 			thirdLabel = a.t("detail.repair_job")
 			thirdValue = item.RepairClassJobName
+			if item.EquipmentAttributes != nil && item.EquipmentAttributes.RepairLevel > 0 {
+				thirdValue += fmt.Sprintf(" Lv.%d+", item.EquipmentAttributes.RepairLevel)
+			}
 			if item.RepairItemName != "" {
 				thirdValue += formatParenMeta(a.Language(), item.RepairItemName)
 			}
@@ -594,6 +700,9 @@ func (a *App) renderDetailHero(keyPrefix string, item *gamedata.ItemDetail, isHQ
 			}
 			if item.IsCraftable {
 				srcParts = append(srcParts, a.t("detail.src_craft"))
+			}
+			if len(item.CompanyCraftRecipes) > 0 {
+				srcParts = append(srcParts, a.t("detail.src_fc_craft"))
 			}
 			if item.IsGatherable {
 				srcParts = append(srcParts, a.t("detail.src_gather"))
@@ -625,14 +734,45 @@ func (a *App) renderDetailHero(keyPrefix string, item *gamedata.ItemDetail, isHQ
 
 		sellStr := a.t("detail.unsellable")
 		if item.IsSellable {
-			sellStr = a.tf("common.gil_amount", "amount", formatInt(item.PriceLow))
+			sellPrice := item.PriceLow
+			if isHQ && item.PriceLowHQ > 0 {
+				sellPrice = item.PriceLowHQ
+			}
+			sellStr = a.tf("common.gil_amount", "amount", formatInt(sellPrice))
 		}
 
 		kitBlock(ui.Row().Style(style.Width(style.Fill), style.Overflow(style.Clip)), toneCard).Children(func() {
 			drawMetricSplitCell(a.t("detail.stack_size"), a.tf("common.count_pieces", "count", formatInt(item.StackSize)), false)
 			drawMetricSplitCell(a.t("detail.sell_price"), sellStr, true)
 			drawMetricSplitCell(thirdLabel, thirdValue, true)
+			if item.ExpertDeliverySeals > 0 {
+				drawMetricSplitCell(a.t("detail.expert_delivery"), a.tf("detail.gc_seals_amount", "amount", formatInt(item.ExpertDeliverySeals)), true)
+			} else if item.TripleTriadSellMGP > 0 {
+				drawMetricSplitCell(a.t("detail.tt_sell_mgp"), a.tf("detail.mgp_amount", "amount", formatInt(item.TripleTriadSellMGP)), true)
+			}
 		})
+
+		// 非装备物品（如鱼类、家具）若支持分解或染色，补充一行轻量特性条
+		if !item.IsEquipment && (item.CanDesynth || item.DyeCount > 0) {
+			ui.Row().Style(style.Width(style.Fill), style.Gap(14), style.Wrap(true), style.Align(style.Center)).Children(func() {
+				if item.CanDesynth {
+					desTxt := a.tf("detail.desynth_skill", "lv", strconv.Itoa(item.ItemLevel))
+					if item.DesynthClassJobName != "" {
+						desTxt = a.tf("detail.desynth_job_skill", "job", item.DesynthClassJobName, "lv", strconv.Itoa(item.ItemLevel))
+					}
+					ui.Row().Style(style.Gap(5), style.Align(style.Center)).Children(func() {
+						ui.Icon(icoCheck).Style(style.Width(iconXs), style.Height(iconXs), style.NoShrink(true), style.TextColor(t.successText))
+						numText(desTxt).Style(style.FontSize(t.text.xs), style.FontWeight(500), style.TextColor(t.foreground))
+					})
+				}
+				if item.DyeCount > 0 {
+					ui.Row().Style(style.Gap(5), style.Align(style.Center)).Children(func() {
+						ui.Icon(icoCheck).Style(style.Width(iconXs), style.Height(iconXs), style.NoShrink(true), style.TextColor(t.successText))
+						ui.Text(a.formatDyeLabel(item.DyeCount)).Style(style.FontSize(t.text.xs), style.FontWeight(500), style.TextColor(t.foreground))
+					})
+				}
+			})
+		}
 	})
 }
 
@@ -648,7 +788,7 @@ func drawMetricSplitCell(label, value string, leftBorder bool) {
 	})
 }
 
-func (a *App) renderEquipmentStatsSection(keyPrefix string, contentW float32, st *gamedata.EquipmentStats, isHQ bool) {
+func (a *App) renderEquipmentStatsSection(keyPrefix string, itemID int, contentW float32, st *gamedata.EquipmentStats, canBeHQ bool, isHQ bool) {
 	t := themeOf()
 	meta := ""
 	if st.MateriaSlotCount > 0 {
@@ -734,6 +874,10 @@ func (a *App) renderEquipmentStatsSection(keyPrefix string, contentW float32, st
 				})
 			}
 
+			if st.SpecialBonus != nil {
+				a.renderEquipmentSpecialBonusBlock(st.SpecialBonus)
+			}
+
 			if len(st.Bonuses) > 0 {
 				renderAlignedCardGrid(keyPrefix+"-equip-bonuses-grid", contentW, len(st.Bonuses), 176, 8, 3, func(idx int) {
 					b := st.Bonuses[idx]
@@ -747,23 +891,40 @@ func (a *App) renderEquipmentStatsSection(keyPrefix string, contentW float32, st
 					})
 				})
 			}
+
+			if len(st.MeldCaps) > 0 {
+				a.renderEquipmentMeldCapsTable(keyPrefix, itemID, canBeHQ, st.MeldCaps)
+			}
 		})
 	})
 }
 
 func (a *App) renderEquipmentAttrsSection(attr *gamedata.EquipmentAttributes) {
 	t := themeOf()
-	drawDetailSection(a.t("detail.equip_attrs"), "", nil, func() {
+	meta := ""
+	if attr.MeldLevel > 0 {
+		meta = a.tf("detail.meld_level_meta", "lv", strconv.Itoa(attr.MeldLevel))
+	}
+	drawDetailSection(a.t("detail.equip_attrs"), meta, nil, func() {
 		desynthTxt := a.t("detail.desynth_no")
 		if attr.CanDesynth {
-			desynthTxt = a.t("detail.desynth_yes")
-			if attr.DesynthClassJobName != "" {
+			if attr.DesynthClassJobName != "" && attr.DesynthSkillLevel > 0 {
+				desynthTxt = a.tf("detail.desynth_job_skill", "job", attr.DesynthClassJobName, "lv", strconv.Itoa(attr.DesynthSkillLevel))
+			} else if attr.DesynthClassJobName != "" {
 				desynthTxt = a.tf("detail.desynth_job", "job", attr.DesynthClassJobName)
+			} else {
+				desynthTxt = a.t("detail.desynth_yes")
 			}
 		}
-		dyeTxt := a.t("detail.dye_no")
-		if attr.DyeCount > 0 {
-			dyeTxt = a.tf("detail.dye_yes", "count", fmt.Sprintf("%d", attr.DyeCount))
+		dyeTxt := a.formatDyeLabel(attr.DyeCount)
+		armoireTxt := a.t("detail.armoire_no")
+		if attr.CanStoreInArmoire {
+			armoireTxt = a.t("detail.armoire_yes")
+			if attr.CabinetCategoryName != "" && attr.CabinetSubCategoryName != "" {
+				armoireTxt = a.tf("detail.armoire_cat_sub", "cat", attr.CabinetCategoryName, "sub", attr.CabinetSubCategoryName)
+			} else if attr.CabinetCategoryName != "" {
+				armoireTxt = a.tf("detail.armoire_cat", "cat", attr.CabinetCategoryName)
+			}
 		}
 		entries := []struct {
 			text string
@@ -775,7 +936,7 @@ func (a *App) renderEquipmentAttrsSection(attr *gamedata.EquipmentAttributes) {
 			{dyeTxt, attr.DyeCount > 0},
 			{boolText(attr.IsCrestWorthy, a.t("detail.crest_yes"), a.t("detail.crest_no")), attr.IsCrestWorthy},
 			{boolText(attr.CanStoreInGlamourDresser, a.t("detail.dresser_yes"), a.t("detail.dresser_no")), attr.CanStoreInGlamourDresser},
-			{boolText(attr.CanStoreInArmoire, a.t("detail.armoire_yes"), a.t("detail.armoire_no")), attr.CanStoreInArmoire},
+			{armoireTxt, attr.CanStoreInArmoire},
 		}
 
 		// 以清爽无框内联清单呈现布尔特性，避免 7 个套娃卡片 + 7 个胶囊的视觉轰炸
@@ -826,9 +987,9 @@ func (a *App) renderConsumableSection(keyPrefix string, contentW float32, item *
 	drawDetailSection(sectionTitle, meta, trailing, func() {
 		renderAlignedCardGrid(keyPrefix+"-consumable-grid", contentW, len(ce.Params), 200, 8, 3, func(idx int) {
 			p := ce.Params[idx]
-			val, mx := p.ValueNQ, p.MaxNQ
+			val, mx, thresh := p.ValueNQ, p.MaxNQ, p.ThresholdNQ
 			if isHQ {
-				val, mx = p.ValueHQ, p.MaxHQ
+				val, mx, thresh = p.ValueHQ, p.MaxHQ, p.ThresholdHQ
 			}
 			mainStr := fmt.Sprintf("+%d", val)
 			if p.IsRelative {
@@ -839,6 +1000,9 @@ func (a *App) renderConsumableSection(keyPrefix string, contentW float32, item *
 					ui.Text(p.Name).Style(style.FontSize(t.text.sm), style.FontWeight(600), style.TextColor(t.foreground), style.SingleLine(true), style.Grow(1), style.Shrink(1))
 					numText(mainStr).Style(style.FontSize(t.text.xs), style.FontWeight(600), style.TextColor(t.infoText), style.SingleLine(true), style.NoShrink(true))
 				})
+				if p.IsRelative && thresh > 0 {
+					numText(a.tf("detail.consumable_threshold", "val", formatInt(thresh))).Style(style.FontSize(t.text.micro), style.TextColor(t.muted), style.SingleLine(true))
+				}
 			})
 		})
 	})
@@ -852,7 +1016,8 @@ func (a *App) renderRewardAchievementsSection(keyPrefix string, itemID int, achs
 				if i > 0 {
 					kitSeparator(false)
 				}
-				ui.Row().Style(style.Width(style.Fill), style.Padding(9, 2), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Gap(10)).Children(func() {
+				achRow := ui.Row().Style(style.Width(style.Fill), style.Padding(9, 2), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Gap(10))
+				achRow.Children(func() {
 					ui.Row().Style(style.Gap(10), style.Align(style.Center), style.Grow(1), style.Shrink(1), style.MinWidth(0)).Children(func() {
 						a.drawGameIcon(ach.IconID, false, 30, t.radius.md)
 						ui.Column().Style(style.Gap(2), style.Grow(1), style.Shrink(1), style.MinWidth(0)).Children(func() {
@@ -865,6 +1030,7 @@ func (a *App) renderRewardAchievementsSection(keyPrefix string, itemID int, achs
 					})
 					ui.Textf("%s · %s", ach.KindName, ach.CategoryName).Style(style.FontSize(t.text.xs), style.TextColor(t.muted), style.NoShrink(true), style.SingleLine(true))
 				})
+				a.attachAchievementContextMenu(achRow, ach, true)
 			}
 		})
 	})
@@ -935,9 +1101,11 @@ func (a *App) renderShopsSection(keyPrefix string, itemID int, itemName string, 
 										numTextf("×%s", formatInt(cost.Amount)).Style(style.FontSize(t.text.xs), style.FontWeight(600), style.TextColor(t.infoText), style.SingleLine(true))
 									})
 								})
+								costID := cost.ItemID
 								btn.OnClick(func() {
-									onJumpItem(cost.ItemID)
+									onJumpItem(costID)
 								})
+								a.attachRecordContextMenu(btn, config.RecordKindItem, costID)
 							}
 						})
 					})
@@ -1115,9 +1283,11 @@ func (a *App) renderCollectableTurnInsSection(keyPrefix string, itemID int, item
 												numTextf("×%d", tier.RewardAmount).Style(style.FontSize(t.text.sm), style.FontWeight(600), style.TextColor(t.infoText), style.SingleLine(true))
 											})
 										})
+										rewItemID := tier.RewardItemID
 										btn.OnClick(func() {
-											onJumpItem(tier.RewardItemID)
+											onJumpItem(rewItemID)
 										})
+										a.attachRecordContextMenu(btn, config.RecordKindItem, rewItemID)
 									}
 
 									var extras []string
@@ -1178,9 +1348,11 @@ func (a *App) renderCollectableRewardsSection(keyPrefix string, itemID int, cont
 				}
 				numText(amtStr).Style(style.FontSize(t.text.xs), style.FontWeight(600), style.TextColor(t.infoText), style.SingleLine(true), style.NoShrink(true))
 			})
+			turnInID := rew.TurnInItemID
 			btn.OnClick(func() {
-				onJumpItem(rew.TurnInItemID)
+				onJumpItem(turnInID)
 			})
+			a.attachRecordContextMenu(btn, config.RecordKindItem, turnInID)
 		})
 	})
 }
@@ -1206,9 +1378,11 @@ func (a *App) renderQuestSourcesSection(keyPrefix string, itemID int, contentW f
 				})
 				numTextf("×%d", qs.Count).Style(style.FontSize(t.text.xs), style.FontWeight(600), style.TextColor(t.infoText), style.SingleLine(true), style.NoShrink(true))
 			})
+			questID := qs.QuestID
 			btn.OnClick(func() {
-				onJumpQuest(qs.QuestID)
+				onJumpQuest(questID)
 			})
+			a.attachRecordContextMenu(btn, config.RecordKindQuest, questID)
 		})
 	})
 }
@@ -1232,9 +1406,11 @@ func (a *App) renderLeveSourcesSection(keyPrefix, secKey string, itemID int, con
 				}
 				numText(right).Style(style.FontSize(t.text.xs), style.FontWeight(600), style.TextColor(t.infoText), style.SingleLine(true), style.NoShrink(true))
 			})
+			leveID := ls.LeveID
 			btn.OnClick(func() {
-				onJumpLeve(ls.LeveID)
+				onJumpLeve(leveID)
 			})
+			a.attachRecordContextMenu(btn, config.RecordKindLeve, leveID)
 		})
 	})
 }
@@ -1416,9 +1592,11 @@ func (a *App) renderRecipeTreeNode(node gamedata.RecipeTreeNode, parentCrafts in
 			})
 			numTextf("×%d", totalNeeded).Style(style.FontSize(t.text.xs), style.FontWeight(600), style.TextColor(t.infoText), style.SingleLine(true), style.NoShrink(true))
 		})
+		nodeItemID := node.ItemID
 		row.OnClick(func() {
-			onJumpItem(node.ItemID)
+			onJumpItem(nodeItemID)
 		})
+		a.attachRecordContextMenu(row, config.RecordKindItem, nodeItemID)
 
 		if len(node.Children) > 0 || (a.showRecipeCrystals && len(node.Crystals) > 0) {
 			ui.Column().Style(style.Width(style.Fill), style.Margin(0, 0, 0, 14), style.Padding(0, 0, 0, 10), style.Gap(3), style.BorderColor(t.border), style.BorderWidth(0, 0, 0, hairline)).Children(func() {
@@ -1450,9 +1628,11 @@ func (a *App) renderCrystalRow(cry gamedata.RecipeCrystalNode, crafts int, key s
 		})
 		numTextf("×%d", cry.Amount*crafts).Style(style.FontSize(t.text.xs), style.FontWeight(600), style.TextColor(t.muted), style.SingleLine(true))
 	})
+	cryItemID := cry.ItemID
 	row.OnClick(func() {
-		onJumpItem(cry.ItemID)
+		onJumpItem(cryItemID)
 	})
+	a.attachRecordContextMenu(row, config.RecordKindItem, cryItemID)
 }
 
 func (a *App) renderGatheringSections(keyPrefix string, itemID int, itemName string, g gamedata.GatheringMethodDetail) {
@@ -1735,9 +1915,11 @@ func (a *App) renderUsedInRecipesSection(keyPrefix string, itemID int, contentW 
 				})
 				numTextf("×%d", u.AmountRequired).Style(style.FontSize(t.text.xs), style.FontWeight(600), style.TextColor(t.infoText), style.SingleLine(true), style.NoShrink(true))
 			})
+			resItemID := u.ResultItemID
 			btn.OnClick(func() {
-				onJumpItem(u.ResultItemID)
+				onJumpItem(resItemID)
 			})
+			a.attachRecordContextMenu(btn, config.RecordKindItem, resItemID)
 		})
 	})
 }

@@ -47,18 +47,19 @@ type AIConfig struct {
 
 // AppConfig 存储客户端持久化用户配置（保存在应用数据目录的 config.json）。
 type AppConfig struct {
-	CNPath                string                 `json:"cnPath"`
-	GlobalPath            string                 `json:"globalPath"`
-	ExportOutputDir       string                 `json:"exportOutputDir"`
-	IconExportOutputDir   string                 `json:"iconExportOutputDir,omitempty"`
-	DiffExportOutputDir   string                 `json:"diffExportOutputDir,omitempty"`
-	ActionExportOutputDir string                 `json:"actionExportOutputDir,omitempty"`
-	Theme                 string                 `json:"theme,omitempty"`             // "system" | "light" | "dark"，空值默认跟随系统
-	Language              string                 `json:"language,omitempty"`          // "zh" | "ja" | "en"，空值表示自动跟随系统语言
-	RevealAfterExport     *bool                  `json:"revealAfterExport,omitempty"` // 导出完成后是否自动打开资源管理器并定位文件，未设置时默认开启
-	MusicVolume           *int                   `json:"music_volume,omitempty"`
-	CharacterPreset       *CharacterPresetConfig `json:"characterPreset,omitempty"`
-	AI                    AIConfig               `json:"ai,omitempty"`
+	CNPath                 string                 `json:"cnPath"`
+	GlobalPath             string                 `json:"globalPath"`
+	ExportOutputDir        string                 `json:"exportOutputDir"`
+	IconExportOutputDir    string                 `json:"iconExportOutputDir,omitempty"`
+	DiffExportOutputDir    string                 `json:"diffExportOutputDir,omitempty"`
+	ActionExportOutputDir  string                 `json:"actionExportOutputDir,omitempty"`
+	Theme                  string                 `json:"theme,omitempty"`             // "system" | "light" | "dark"，空值默认跟随系统
+	Language               string                 `json:"language,omitempty"`          // "zh" | "ja" | "en"，空值表示自动跟随系统语言
+	RevealAfterExport      *bool                  `json:"revealAfterExport,omitempty"` // 导出完成后是否自动打开资源管理器并定位文件，未设置时默认开启
+	MusicVolume            *int                   `json:"music_volume,omitempty"`
+	CharacterPreset        *CharacterPresetConfig `json:"characterPreset,omitempty"`
+	AI                     AIConfig               `json:"ai,omitempty"`
+	ItemDetailSectionOrder []string               `json:"itemDetailSectionOrder,omitempty"`
 }
 
 // ShouldRevealAfterExport 返回导出完成后是否自动在资源管理器中定位目标文件或目录（未配置时默认开启）。

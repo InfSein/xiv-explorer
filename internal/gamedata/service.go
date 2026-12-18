@@ -592,10 +592,10 @@ func (s *Service) GetItemDetail(itemID int) *ItemDetail {
 	}
 
 	repairCJName := s.store.ClassJobs[repairCJID].name
-	equipStats := s.extractEquipmentStats(row)
+	equipStats := s.extractEquipmentStats(row, summary.ItemLevel, equipSlotID, summary.CanBeHQ)
 	var equipAttrs *EquipmentAttributes
 	if isEquipment {
-		a := s.extractEquipmentAttributes(itemID, row, repairCJName)
+		a := s.extractEquipmentAttributes(itemID, row, repairCJName, summary.ItemLevel, summary.EquipLevel)
 		equipAttrs = &a
 	}
 	consumable := s.extractConsumableEffect(row)
@@ -613,6 +613,7 @@ func (s *Service) GetItemDetail(itemID int) *ItemDetail {
 		Spearfishing: s.buildSpearfishing(itemID),
 	}
 	shops := s.buildShopSources(itemID)
+	usedInShops := s.buildUsedInShops(itemID)
 	retainers := s.buildRetainerVentures(itemID, summary.NameCn)
 	rewardAchs := s.store.AchievementsByRewardItem[itemID]
 	colTurnIns := s.store.CollectableTurnInsByItem[itemID]
@@ -629,7 +630,25 @@ func (s *Service) GetItemDetail(itemID int) *ItemDetail {
 
 	isIndisposable := row.BoolAt(23)
 	priceLow := row.IntAt(26)
+	priceLowHQ := 0
+	if priceLow > 0 && summary.CanBeHQ {
+		priceLowHQ = int(math.Ceil(float64(priceLow) * 1.1))
+	}
 	isSellable := !isIndisposable && priceLow > 0
+
+	// 稀有品筹备军票：武器/工具/防具/饰品且品质为绿/蓝/粉且有出售价
+	expertSeals := 0
+	catInfo := s.store.Categories[summary.CategoryID]
+	if priceLow > 0 && catInfo.orderMajor >= 1 && catInfo.orderMajor <= 4 &&
+		(summary.Rarity == 2 || summary.Rarity == 3 || summary.Rarity == 7) {
+		expertSeals = s.store.ItemExtra.gcExpertSealsByIlvl[summary.ItemLevel]
+	}
+
+	canDesynth := row.IntAt(36) > 0
+	desynthJobName := ""
+	if canDesynth {
+		desynthJobName = repairCJName
+	}
 
 	repairItemName := ""
 	if isEquipment && repairResourceItemID > 0 {
@@ -641,59 +660,89 @@ func (s *Service) GetItemDetail(itemID int) *ItemDetail {
 	}
 	unlocksOrchID, unlocksOrchName := s.resolveItemOrchestrionUnlock(itemID)
 
+	ttCardID := s.store.TripleTriadCardByItem[itemID]
+	ttCard := s.store.TripleTriadCardByID[ttCardID]
+	ttCardIcon := ttCard.IconID
+	if ttCard.PortraitIconID > 0 {
+		ttCardIcon = ttCard.PortraitIconID
+	}
+
+	// 套装幻影化双向关联
+	outfitPieces, belongsToOutfits := s.buildItemOutfitLinks(itemID)
+
+	// 魔晶石效果
+	var materiaEffect *MateriaEffectInfo
+	if m, ok := s.store.ItemExtra.materiaByItem[itemID]; ok {
+		cp := m
+		materiaEffect = &cp
+	}
+
+	// 飞空艇 / 潜水艇配件性能、挂画大图、时尚配饰、面部配饰
+	workshopPartStats, paintingImageID, ornamentInfo, facewearInfo := s.resolveItemExtraVisuals(row)
+
 	return &ItemDetail{
-		ItemSummary:                summary,
-		DescriptionCn:              row.StringAt(8),
-		DescriptionEn:              enRow.StringAt(8),
-		DescriptionJa:              jaRow.StringAt(8),
-		StackSize:                  row.IntAt(20),
-		IsUnique:                   row.BoolAt(21),
-		IsIndisposable:             isIndisposable,
-		IsCollectable:              row.BoolAt(37) || row.BoolAt(38),
-		DyeCount:                   row.IntAt(28),
-		CanDesynth:                 row.IntAt(36) > 0,
-		CanAetherialReduce:         row.IntAt(39) > 0,
-		IsGlamourous:               row.BoolAt(90),
-		PriceLow:                   priceLow,
-		IsSellable:                 isSellable,
-		IsEquipment:                isEquipment,
-		ClassJobCategoryName:       s.store.ClassJobCategories[cjCatID],
-		EquipSlotName:              s.store.EquipSlots[equipSlotID],
-		RepairClassJobName:         repClass,
-		RepairItemName:             repairItemName,
-		EquipmentStats:             equipStats,
-		EquipmentAttributes:        equipAttrs,
-		ConsumableEffect:           consumable,
-		Recipes:                    recipes,
-		RecipeTrees:                recipeTrees,
-		UsedInRecipes:              usedIn,
-		Gathering:                  gathering,
-		Shops:                      shops,
-		RetainerVentures:           retainers,
-		CollectableTurnIns:         colTurnIns,
-		CollectableRewards:         colRewards,
-		RewardedFromQuests:         rewardQuests,
-		TurnInForLeves:             turnInLeves,
-		RewardedFromLeves:          rewardLeves,
-		RewardedFromAchievements:   rewardAchs,
-		UnlocksMountID:             s.store.MountByItemID[itemID],
-		UnlocksMountName:           s.store.MountByID[s.store.MountByItemID[itemID]].NameCn,
-		UnlocksMountIconID:         s.store.MountByID[s.store.MountByItemID[itemID]].IconID,
-		UnlocksCompanionID:         s.store.CompanionByItemID[itemID],
-		UnlocksCompanionName:       s.store.CompanionByID[s.store.CompanionByItemID[itemID]].NameCn,
-		UnlocksCompanionIconID:     s.store.CompanionByID[s.store.CompanionByItemID[itemID]].IconID,
-		UnlocksTripleTriadCardID:   s.store.TripleTriadCardByItem[itemID],
-		UnlocksTripleTriadCardName: s.store.TripleTriadCardByID[s.store.TripleTriadCardByItem[itemID]].NameCn,
-		UnlocksTripleTriadCardIconID: func() int {
-			card := s.store.TripleTriadCardByID[s.store.TripleTriadCardByItem[itemID]]
-			if card.PortraitIconID > 0 {
-				return card.PortraitIconID
-			}
-			return card.IconID
-		}(),
-		UnlocksOrchestrionID:   unlocksOrchID,
-		UnlocksOrchestrionName: unlocksOrchName,
-		ModelSpec:              s.GetItemModelSpec(itemID),
+		ItemSummary:                  summary,
+		DescriptionCn:                row.StringAt(8),
+		DescriptionEn:                enRow.StringAt(8),
+		DescriptionJa:                jaRow.StringAt(8),
+		StackSize:                    row.IntAt(20),
+		IsUnique:                     row.BoolAt(21),
+		IsIndisposable:               isIndisposable,
+		IsCollectable:                row.BoolAt(37) || row.BoolAt(38),
+		DyeCount:                     row.IntAt(28),
+		CanDesynth:                   canDesynth,
+		DesynthClassJobName:          desynthJobName,
+		CanAetherialReduce:           row.IntAt(39) > 0,
+		IsGlamourous:                 row.BoolAt(90),
+		PriceLow:                     priceLow,
+		PriceLowHQ:                   priceLowHQ,
+		IsSellable:                   isSellable,
+		IsEquipment:                  isEquipment,
+		ExpertDeliverySeals:          expertSeals,
+		TripleTriadSellMGP:           ttCard.SaleValue,
+		ClassJobCategoryName:         s.store.ClassJobCategories[cjCatID],
+		EquipSlotName:                s.store.EquipSlots[equipSlotID],
+		RepairClassJobName:           repClass,
+		RepairItemName:               repairItemName,
+		EquipmentStats:               equipStats,
+		EquipmentAttributes:          equipAttrs,
+		ConsumableEffect:             consumable,
+		MateriaEffect:                materiaEffect,
+		WorkshopPartStats:            workshopPartStats,
+		Recipes:                      recipes,
+		RecipeTrees:                  recipeTrees,
+		UsedInRecipes:                usedIn,
+		CompanyCraftRecipes:          s.store.ItemExtra.companyCraftByResult[itemID],
+		UsedInCompanyCrafts:          s.store.ItemExtra.usedInCompanyCraftByItem[itemID],
+		UsedInCompanyDrafts:          s.store.ItemExtra.usedInCompanyDraftByItem[itemID],
+		Gathering:                    gathering,
+		Shops:                        shops,
+		UsedInShops:                  usedInShops,
+		RetainerVentures:             retainers,
+		CollectableTurnIns:           colTurnIns,
+		CollectableRewards:           colRewards,
+		RewardedFromQuests:           rewardQuests,
+		TurnInForLeves:               turnInLeves,
+		RewardedFromLeves:            rewardLeves,
+		RewardedFromAchievements:     rewardAchs,
+		OutfitPieces:                 outfitPieces,
+		BelongsToOutfits:             belongsToOutfits,
+		SameModels:                   s.lookupSameModels(itemID),
+		PaintingImageID:              paintingImageID,
+		OrnamentInfo:                 ornamentInfo,
+		FacewearInfo:                 facewearInfo,
+		UnlocksMountID:               s.store.MountByItemID[itemID],
+		UnlocksMountName:             s.store.MountByID[s.store.MountByItemID[itemID]].NameCn,
+		UnlocksMountIconID:           s.store.MountByID[s.store.MountByItemID[itemID]].IconID,
+		UnlocksCompanionID:           s.store.CompanionByItemID[itemID],
+		UnlocksCompanionName:         s.store.CompanionByID[s.store.CompanionByItemID[itemID]].NameCn,
+		UnlocksCompanionIconID:       s.store.CompanionByID[s.store.CompanionByItemID[itemID]].IconID,
+		UnlocksTripleTriadCardID:     ttCardID,
+		UnlocksTripleTriadCardName:   ttCard.NameCn,
+		UnlocksTripleTriadCardIconID: ttCardIcon,
+		UnlocksOrchestrionID:         unlocksOrchID,
+		UnlocksOrchestrionName:       unlocksOrchName,
+		ModelSpec:                    s.GetItemModelSpec(itemID),
 	}
 }
 
@@ -740,26 +789,53 @@ func (s *Service) resolveItemOrchestrionUnlock(itemID int) (int, string) {
 	return orchID, name
 }
 
-func (s *Service) extractEquipmentAttributes(itemID int, row sqpack.Row, repairCJName string) EquipmentAttributes {
+func (s *Service) extractEquipmentAttributes(itemID int, row sqpack.Row, repairCJName string, itemLevel, equipLevel int) EquipmentAttributes {
 	canDesynth := row.IntAt(36) > 0
 	desynthJob := ""
+	desynthSkill := 0
 	if canDesynth {
 		desynthJob = repairCJName
+		desynthSkill = itemLevel
 	}
 	_, inArmoire := s.store.CabinetItemIDs[itemID]
+	cabInfo := s.store.ItemExtra.cabinetInfoByItem[itemID]
+	if cabInfo.categoryName != "" || cabInfo.subCategoryName != "" {
+		inArmoire = true
+	}
+	repairLv := 0
+	if repairCJName != "" {
+		repairLv = equipLevel - 10
+		if repairLv < 1 {
+			repairLv = 1
+		}
+	}
+	meldLv := 0
+	if row.IntAt(86) > 0 && equipLevel > 0 {
+		meldLv = equipLevel
+	}
+	restrictID := row.IntAt(42)
+	if s.store.ItemModelCols.EquipRestriction >= 0 {
+		restrictID = row.IntAt(s.store.ItemModelCols.EquipRestriction)
+	}
 	return EquipmentAttributes{
 		CanExtractMateria:        row.IntAt(85) > 0,
 		IsProjectable:            row.BoolAt(90),
 		CanDesynth:               canDesynth,
 		DesynthClassJobName:      desynthJob,
+		DesynthSkillLevel:        desynthSkill,
 		DyeCount:                 row.IntAt(28),
 		IsCrestWorthy:            row.BoolAt(29),
 		CanStoreInGlamourDresser: row.BoolAt(90),
 		CanStoreInArmoire:        inArmoire,
+		CabinetCategoryName:      cabInfo.categoryName,
+		CabinetSubCategoryName:   cabInfo.subCategoryName,
+		RepairLevel:              repairLv,
+		MeldLevel:                meldLv,
+		EquipRestrictionText:     s.store.ItemExtra.equipRestrictions[restrictID],
 	}
 }
 
-func (s *Service) extractEquipmentStats(row sqpack.Row) *EquipmentStats {
+func (s *Service) extractEquipmentStats(row sqpack.Row, itemLevel, equipSlotID int, canBeHQ bool) *EquipmentStats {
 	filterGroup := row.IntAt(13)
 	rawDamagePhys := row.IntAt(51)
 	rawDamageMag := row.IntAt(52)
@@ -891,8 +967,15 @@ func (s *Service) extractEquipmentStats(row sqpack.Row) *EquipmentStats {
 		rawDamagePhysHQ = rawDamagePhys + hqExtra(12)
 	}
 
+	specialBonus, seriesName := s.extractEquipmentSpecialBonus(row)
+	var meldCaps []EquipmentMeldCap
+	if materiaSlots > 0 {
+		meldCaps = s.computeEquipmentMeldCaps(itemLevel, equipSlotID, row.IntAt(46), canBeHQ, bonuses)
+	}
+
 	if damagePhys == 0 && damageMag == 0 && blockRate == 0 && block == 0 &&
-		defensePhys == 0 && defenseMag == 0 && len(bonuses) == 0 && materiaSlots == 0 {
+		defensePhys == 0 && defenseMag == 0 && len(bonuses) == 0 && materiaSlots == 0 &&
+		specialBonus == nil && seriesName == "" {
 		return nil
 	}
 
@@ -921,6 +1004,9 @@ func (s *Service) extractEquipmentStats(row sqpack.Row) *EquipmentStats {
 		MateriaSlotCount:           materiaSlots,
 		IsAdvancedMeldingPermitted: advancedMelding,
 		Bonuses:                    bonuses,
+		MeldCaps:                   meldCaps,
+		SpecialBonus:               specialBonus,
+		ItemSeriesName:             seriesName,
 	}
 }
 
@@ -964,14 +1050,28 @@ func (s *Service) extractConsumableEffect(row sqpack.Row) *ConsumableEffect {
 		if name == "" {
 			name = i18n.Tf(s.appLang(), "gamedata.param_fallback", "id", strconv.Itoa(pid))
 		}
+		isRel := foodRow.BoolAt(base + 1)
+		valNQ := foodRow.IntAt(base + 2)
+		maxNQ := foodRow.IntAt(base + 3)
+		valHQ := foodRow.IntAt(base + 4)
+		maxHQ := foodRow.IntAt(base + 5)
+		threshNQ, threshHQ := 0, 0
+		if isRel && valNQ > 0 && maxNQ > 0 {
+			threshNQ = (maxNQ * 100) / valNQ
+		}
+		if isRel && valHQ > 0 && maxHQ > 0 {
+			threshHQ = (maxHQ * 100) / valHQ
+		}
 		params = append(params, ConsumableParamBonus{
-			ParamID:    pid,
-			Name:       name,
-			IsRelative: foodRow.BoolAt(base + 1),
-			ValueNQ:    foodRow.IntAt(base + 2),
-			MaxNQ:      foodRow.IntAt(base + 3),
-			ValueHQ:    foodRow.IntAt(base + 4),
-			MaxHQ:      foodRow.IntAt(base + 5),
+			ParamID:     pid,
+			Name:        name,
+			IsRelative:  isRel,
+			ValueNQ:     valNQ,
+			MaxNQ:       maxNQ,
+			ThresholdNQ: threshNQ,
+			ValueHQ:     valHQ,
+			MaxHQ:       maxHQ,
+			ThresholdHQ: threshHQ,
 		})
 	}
 	if len(params) == 0 && expBonus == 0 {

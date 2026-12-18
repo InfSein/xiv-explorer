@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-19
+
+### Added
+- **Shared Model Lookup**: Weapons, tools, armor, and accessories now feature a "Shared Models" section grouping exact model matches, sub-model variant matches, and base model matches, complete with dyeability badges, source summaries, and one-click navigation.
+- **Meld Caps & Special Bonuses**: Meldable gear now shows an NQ/HQ stat comparison with meld caps and remaining meldable values, alongside set bonuses and Eureka, Bozja, and Occult Crescent special effects.
+- **Outfit Glamour & Expanded Uses**: View pieces inside outfit sets and check which outfit glamour set a piece belongs to; added "Used for Shop Exchanges" for currencies and tokens, Company Workshop recipes and draft uses, airship/submersible part stats, and materia bonuses.
+- **Cosmetic & Painting Previews**: Added high-resolution previews for housing paintings, fashion accessory details, and facewear style variants.
+- **Drag-to-Reorder Layout & Context Menus**: Added a "Reorder" button in the top-right bar of item details to drag and arrange section order with automatic saving; items, quests, leves, achievements, and unlock entries inside item details now support right-click context menus.
+
+### Changed
+- **Richer Item Details**: Food and medicine now display the stat threshold needed to reach the cap; item details now also show single/dual dye slots, recommended desynthesis skill, exact armoire category, repair and melding levels, race/gender restrictions, indisposable flags, HQ vendor prices, Grand Company expert delivery seals, and Triple Triad card MGP trade-in values. Meld cap tables collapse by default, and special/zone bonuses appear between base stats and substats.
+
 ## [3.1.2] - 2026-12-18
 
 ### Fixed

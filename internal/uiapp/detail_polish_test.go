@@ -837,3 +837,191 @@ func TestTranslatorChoiceMemoryAndHistoryAndAssistantHistory(t *testing.T) {
 		t.Fatalf("清空对话历史异常或 ai_history.json 未写入")
 	}
 }
+
+func TestItemDetailSameModelAndEnhancementsUI(t *testing.T) {
+	dataDir := t.TempDir()
+	app := newZHApp(t, dataDir)
+	defer app.Close()
+	app.mode = modeReady
+	app.tab = tabWorkbench
+	app.selectedItemID = 1001
+	app.selectedDetail = &gamedata.ItemDetail{
+		ItemSummary: gamedata.ItemSummary{
+			ID:           1001,
+			NameCn:       "测试主装备",
+			NameEn:       "Test Main Gear",
+			NameJa:       "テスト主装備",
+			CategoryName: "双剑",
+			ItemLevel:    720,
+			EquipLevel:   100,
+			CanBeHQ:      true,
+		},
+		StackSize:           1,
+		PriceLow:            1500,
+		PriceLowHQ:          1650,
+		IsSellable:          true,
+		IsIndisposable:      true,
+		IsEquipment:         true,
+		DyeCount:            2,
+		ExpertDeliverySeals: 2059,
+		EquipmentStats: &gamedata.EquipmentStats{
+			WeaponKind:                 "physical",
+			DamagePhys:                 130,
+			DamagePhysHQ:               144,
+			MateriaSlotCount:           2,
+			IsAdvancedMeldingPermitted: true,
+			ItemSeriesName:             "测试套装",
+			Bonuses: []gamedata.EquipmentStatBonus{
+				{ParamID: 2, Name: "灵巧", ValueNQ: 400, ValueHQ: 444},
+				{ParamID: 27, Name: "暴击", ValueNQ: 200, ValueHQ: 222},
+			},
+			MeldCaps: []gamedata.EquipmentMeldCap{
+				{ParamID: 27, Name: "暴击", BaseNQ: 200, BaseHQ: 222, Cap: 350, Meldable: 128},
+			},
+			SpecialBonus: &gamedata.EquipmentSpecialBonus{
+				BonusType:       2,
+				Title:           "套装效果",
+				SeriesName:      "测试套装",
+				RequirementText: "",
+				Entries: []gamedata.EquipmentSpecialBonusEntry{
+					{ParamID: 2, Name: "灵巧", Value: 15, PieceCount: 2},
+				},
+			},
+		},
+		EquipmentAttributes: &gamedata.EquipmentAttributes{
+			CanExtractMateria:        true,
+			IsProjectable:            true,
+			CanDesynth:               true,
+			DesynthClassJobName:      "锻铁匠",
+			DesynthSkillLevel:        720,
+			DyeCount:                 2,
+			CanStoreInGlamourDresser: true,
+			CanStoreInArmoire:        true,
+			CabinetCategoryName:      "职业专用装备",
+			CabinetSubCategoryName:   "忍者装备",
+			RepairLevel:              90,
+			MeldLevel:                100,
+			EquipRestrictionText:     "仅限男性",
+		},
+		SameModels: &gamedata.SameModelGroup{
+			ExactSame: []gamedata.SameModelItemEntry{
+				{ItemID: 2001, NameCn: "完全同模双剑", ItemLevel: 1, EquipLevel: 1, DyeCount: 2, SourceSummary: "特殊兑换"},
+			},
+			SubSame: []gamedata.SameModelItemEntry{
+				{ItemID: 2002, NameCn: "副模异色双剑", ItemLevel: 700, EquipLevel: 100, DyeCount: 1, SourceSummary: "配方制作"},
+			},
+			BaseSame: []gamedata.SameModelItemEntry{
+				{ItemID: 2003, NameCn: "主模异色双剑", ItemLevel: 710, EquipLevel: 100, DyeCount: 0, SourceSummary: "任务奖励"},
+			},
+		},
+		BelongsToOutfits: []gamedata.OutfitSetRef{
+			{
+				SetItemID: 45094,
+				SetName:   "梦幻套装",
+				Pieces: []gamedata.ItemLinkRef{
+					{ItemID: 1001, NameCn: "测试主装备"},
+					{ItemID: 2965, NameCn: "梦幻衣"},
+				},
+			},
+		},
+	}
+
+	for _, sz := range [][2]float32{{1366, 768}, {1024, 640}} {
+		tt := ui.NewTester(app.View, sz[0], sz[1])
+		tt.Frame()
+		for _, want := range []string{
+			app.t("detail.custom_order_btn"),
+			app.t("detail.same_model_title"),
+			app.t("detail.same_model_exact"),
+			app.t("detail.same_model_sub"),
+			app.t("detail.same_model_base"),
+			"完全同模双剑",
+			"主模异色双剑",
+			app.t("detail.meld_caps_title"),
+			app.t("detail.belongs_outfit_title"),
+		} {
+			if !tt.HasText(want) {
+				t.Fatalf("视口 %.0fx%.0f 详情页未渲染预期文本 %q", sz[0], sz[1], want)
+			}
+		}
+
+		// 1. 验证探索区/套装专属效果位于基本属性下方、副属性上方
+		dmgRect, okDmg := tt.Find(app.t("detail.phys_dmg"))
+		spRect, okSp := tt.Find("套装效果 · 测试套装")
+		subRect, okSub := tt.Find("暴击")
+		if !okDmg || !okSp || !okSub {
+			t.Fatalf("未找到装备基本性能/特殊效果/副属性定位: dmg=%v sp=%v sub=%v", okDmg, okSp, okSub)
+		}
+		if !(dmgRect.Y < spRect.Y && spRect.Y < subRect.Y) {
+			t.Fatalf("特殊效果应位于基本性能下方、副属性上方: dmgY=%.1f spY=%.1f subY=%.1f", dmgRect.Y, spRect.Y, subRect.Y)
+		}
+
+		// 2. 验证「属性对比与魔晶石镶嵌上限」默认折叠，点击展开后显示表头
+		if tt.HasText(app.t("detail.meld_col_avail")) {
+			t.Fatalf("魔晶石镶嵌上限模块应默认折叠，不应直接展示「可镶嵌值」列头")
+		}
+	}
+
+	// 3. 验证展开魔晶石镶嵌上限以及自定义排序弹窗（置顶同模型装备 + 持久化 + 恢复默认）
+	tt := ui.NewTester(app.View, 1366, 768)
+	if err := tt.Click(app.t("detail.meld_caps_title")); err != nil {
+		t.Fatalf("点击展开魔晶石镶嵌上限失败: %v", err)
+	}
+	if !tt.HasText(app.t("detail.meld_col_avail")) || !tt.HasText("+128") {
+		t.Fatalf("展开魔晶石镶嵌上限后未显示可镶嵌值明细")
+	}
+
+	if err := tt.Click(app.t("detail.custom_order_btn")); err != nil {
+		t.Fatalf("点击自定义排序按钮失败: %v", err)
+	}
+	if !app.itemOrderModalOpen || !tt.HasText(app.t("detail.order_modal_title")) {
+		t.Fatalf("自定义排序弹窗未正常打开")
+	}
+
+	// 真实模拟鼠标拖拽：将第 2 项（「装备特性」）向上拖到第 1 项（「装备属性」）位置
+	modalTitleRect, okM := tt.Find(app.t("detail.order_modal_title"))
+	if !okM {
+		t.Fatalf("未定位到排序弹窗标题")
+	}
+	// 查找弹窗内的「装备属性」与「装备特性」行坐标（弹窗居中在屏幕中部，筛选 X 落在弹窗区域内）
+	dragFromRect, okFrom := tt.Find(app.t("detail.order_sec.equip_attrs"))
+	dragToRect, okTo := tt.Find(app.t("detail.order_sec.equip_stats"))
+	// 若页面背景也存在同名标题，则按弹窗坐标精确计算第 1/2 行中心点进行拖拽
+	fromPt := ui.Point{X: modalTitleRect.X + 120, Y: modalTitleRect.Y + 62 + itemOrderRowStep + itemOrderRowH/2}
+	toPt := ui.Point{X: modalTitleRect.X + 120, Y: modalTitleRect.Y + 62 + itemOrderRowH/2}
+	if okFrom && okTo && dragFromRect.X >= modalTitleRect.X-20 && dragToRect.X >= modalTitleRect.X-20 && dragFromRect.Y > dragToRect.Y {
+		fromPt = ui.Point{X: dragFromRect.X + 20, Y: dragFromRect.Y + dragFromRect.H/2}
+		toPt = ui.Point{X: dragToRect.X + 20, Y: dragToRect.Y + dragToRect.H/2}
+	}
+	tt.Drag(fromPt, toPt)
+	tt.Frame()
+
+	orderAfterDrag := app.itemDetailSectionOrder()
+	if orderAfterDrag[0] != itemSecEquipAttrs || orderAfterDrag[1] != itemSecEquipStats {
+		t.Fatalf("拖拽排序后前两项应互换为 [equip_attrs, equip_stats]，实际: %v", orderAfterDrag[:4])
+	}
+
+	// 验证将同模型装备拖到顶部并持久化
+	sameIdx := slices.Index(orderAfterDrag, itemSecSameModels)
+	if !app.reorderItemDetailSection(sameIdx, 0) {
+		t.Fatalf("重排同模型装备到顶部失败")
+	}
+	app.closeItemOrderModal()
+	tt.Frame()
+
+	sameRect, okSame := tt.Find(app.t("detail.same_model_title"))
+	eqRect, okEq := tt.Find(app.t("detail.equip_stats"))
+	if !okSame || !okEq || sameRect.Y >= eqRect.Y {
+		t.Fatalf("将同模型装备移至顶部后，同模型装备应排在装备属性上方: sameY=%.1f eqY=%.1f", sameRect.Y, eqRect.Y)
+	}
+	savedCfg, err := config.LoadAppConfig(dataDir)
+	if err != nil || len(savedCfg.ItemDetailSectionOrder) == 0 || savedCfg.ItemDetailSectionOrder[0] != itemSecSameModels {
+		t.Fatalf("自定义排序未正确持久化到 config.json: err=%v order=%v", err, savedCfg.ItemDetailSectionOrder)
+	}
+
+	app.resetItemDetailSectionOrder()
+	tt.Frame()
+	if !app.isDefaultItemDetailSectionOrder() {
+		t.Fatalf("恢复默认顺序失败")
+	}
+}

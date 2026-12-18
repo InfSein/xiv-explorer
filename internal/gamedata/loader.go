@@ -60,8 +60,9 @@ func HasItemEquipmentStats(row sqpack.Row) bool {
 }
 
 type categoryDict struct {
-	name   string
-	iconID int
+	name       string
+	iconID     int
+	orderMajor int
 }
 
 type classJobDict struct {
@@ -158,11 +159,12 @@ type Store struct {
 	SpearfishingByItem             map[int][]spearfishingLink
 
 	// NPC 商店与坐标反向索引
-	ShopsByItem      map[int][]RawShopEntry
-	NpcNames         map[int]RawNpcName
-	NpcLocations     map[int]RawNpcLocation
-	LevelLocations   map[int]RawNpcLocation
-	TotalActiveShops int
+	ShopsByItem       map[int][]RawShopEntry
+	UsedInShopsByItem map[int][]RawShopExchangeUse
+	NpcNames          map[int]RawNpcName
+	NpcLocations      map[int]RawNpcLocation
+	LevelLocations    map[int]RawNpcLocation
+	TotalActiveShops  int
 
 	// 雇员探险反向索引
 	RetainerVenturesByItem map[int][]RawRetainerVenture
@@ -236,6 +238,9 @@ type Store struct {
 	HousingYardByItem      map[int]int
 	Stains                 []StainInfo
 	Races                  []RaceOption
+
+	// 物品扩展解析索引（同模型装备、镶嵌上限、套装/特效、收藏柜分类、部队合建/配件、挂画、配饰等）
+	ItemExtra itemExtraIndices
 
 	// 音乐（游戏 BGM 与管弦乐琴）索引
 	Music              []MusicEntry
@@ -357,6 +362,20 @@ type rawLangNoneSheets struct {
 	pvpActionSort                *sqpack.SchemaSubrowSheet
 	pvpBaseParamValues           *sqpack.SchemaSheet
 	aozActions                   *sqpack.SchemaSheet
+	cabinetSchema                *sqpack.SchemaSheet
+	cabinetCategories            *sqpack.SchemaSheet
+	itemLevelSheet               *sqpack.SchemaSheet
+	equipRaceCategories          *sqpack.SchemaSheet
+	gcSupplyDutyRewards          *sqpack.SchemaSheet
+	mirageStoreSetItems          *sqpack.SchemaSheet
+	materias                     *sqpack.SchemaSheet
+	airshipParts                 *sqpack.SchemaSheet
+	submarineParts               *sqpack.SchemaSheet
+	companyCraftSequences        *sqpack.SchemaSheet
+	companyCraftParts            *sqpack.SchemaSheet
+	companyCraftProcesses        *sqpack.SchemaSheet
+	companyCraftSupplyItems      *sqpack.SchemaSheet
+	pictures                     *sqpack.SchemaSheet
 }
 
 type rawPrimaryLangSheets struct {
@@ -485,6 +504,17 @@ type rawPrimaryLangSheets struct {
 	stains                     *sqpack.SchemaSheet
 	races                      *sqpack.SchemaSheet
 	tribes                     *sqpack.SchemaSheet
+	baseParamMeld              *sqpack.SchemaSheet
+	cabinetSubCategories       *sqpack.SchemaSheet
+	itemSeries                 *sqpack.SchemaSheet
+	itemSpecialBonuses         *sqpack.SchemaSheet
+	companyCraftDrafts         *sqpack.SchemaSheet
+	companyCraftTypes          *sqpack.SchemaSheet
+	companyCraftDraftCats      *sqpack.SchemaSheet
+	ornaments                  *sqpack.SchemaSheet
+	ornamentTransients         *sqpack.SchemaSheet
+	glassesStyles              *sqpack.SchemaSheet
+	glassesSheet               *sqpack.SchemaSheet
 }
 
 // StoreLoadOptions 控制 GameDataStore 的加载选项，支持多语言切换时复用只读档案句柄与语言无关表。
@@ -912,6 +942,18 @@ func loadGameDataStoreCore(in coreStoreLoadInput) (*Store, error) {
 		traitTransients, aozTransients                              *sqpack.SchemaSheet
 		craftActionsPrimary, craftActionsCn                         *sqpack.SchemaSheet
 		craftActionsEn, craftActionsJa                              *sqpack.SchemaSheet
+		// 物品扩展解析表
+		cabinetSchema, cabinetCategories, cabinetSubCategories      *sqpack.SchemaSheet
+		itemLevelSheet, baseParamMeldSheet                          *sqpack.SchemaSheet
+		itemSeriesSheet, itemSpecialBonusSheet                      *sqpack.SchemaSheet
+		equipRaceCategories, gcSupplyDutyRewards                    *sqpack.SchemaSheet
+		mirageStoreSetItems, materias                               *sqpack.SchemaSheet
+		airshipParts, submarineParts                                *sqpack.SchemaSheet
+		companyCraftSequences, companyCraftParts                    *sqpack.SchemaSheet
+		companyCraftProcesses, companyCraftSupplyItems              *sqpack.SchemaSheet
+		companyCraftDrafts, companyCraftTypes, companyCraftDraftCat *sqpack.SchemaSheet
+		pictures, ornaments, ornamentTransients                     *sqpack.SchemaSheet
+		glassesStyles, glassesSheet                                 *sqpack.SchemaSheet
 	)
 
 	var (
@@ -1095,6 +1137,20 @@ func loadGameDataStoreCore(in coreStoreLoadInput) (*Store, error) {
 		pvpActionSort = bn.pvpActionSort
 		pvpBaseParamValues = bn.pvpBaseParamValues
 		aozActions = bn.aozActions
+		cabinetSchema = bn.cabinetSchema
+		cabinetCategories = bn.cabinetCategories
+		itemLevelSheet = bn.itemLevelSheet
+		equipRaceCategories = bn.equipRaceCategories
+		gcSupplyDutyRewards = bn.gcSupplyDutyRewards
+		mirageStoreSetItems = bn.mirageStoreSetItems
+		materias = bn.materias
+		airshipParts = bn.airshipParts
+		submarineParts = bn.submarineParts
+		companyCraftSequences = bn.companyCraftSequences
+		companyCraftParts = bn.companyCraftParts
+		companyCraftProcesses = bn.companyCraftProcesses
+		companyCraftSupplyItems = bn.companyCraftSupplyItems
+		pictures = bn.pictures
 	} else {
 		loadSheet(primaryEXD, "EquipSlotCategory", sqpack.LangNone, nil, &rawEquipSlots)
 		loadSheet(primaryEXD, "ItemRepairResource", sqpack.LangNone, colsCol0, &rawRepairResources)
@@ -1177,6 +1233,20 @@ func loadGameDataStoreCore(in coreStoreLoadInput) (*Store, error) {
 			loadSchemaSubOptional(primaryEXD, "PvPActionSort", sqpack.LangNone, &pvpActionSort)
 			loadSchemaOptional(primaryEXD, "PvPBaseParamValue", sqpack.LangNone, []string{"Unknown2"}, &pvpBaseParamValues)
 			loadSchemaOptional(primaryEXD, "AozAction", sqpack.LangNone, aozActionNeededFields, &aozActions)
+			loadSchemaOptional(primaryEXD, "Cabinet", sqpack.LangNone, []string{"Item", "Category", "SubCategory"}, &cabinetSchema)
+			loadSchemaOptional(primaryEXD, "CabinetCategory", sqpack.LangNone, []string{"Category"}, &cabinetCategories)
+			loadSchemaOptional(primaryEXD, "ItemLevel", sqpack.LangNone, nil, &itemLevelSheet)
+			loadSchemaOptional(primaryEXD, "EquipRaceCategory", sqpack.LangNone, nil, &equipRaceCategories)
+			loadSchemaOptional(primaryEXD, "GCSupplyDutyReward", sqpack.LangNone, []string{"SealsExpertDelivery"}, &gcSupplyDutyRewards)
+			loadSchemaOptional(primaryEXD, "MirageStoreSetItem", sqpack.LangNone, nil, &mirageStoreSetItems)
+			loadSchemaOptional(primaryEXD, "Materia", sqpack.LangNone, nil, &materias)
+			loadSchemaOptional(primaryEXD, "AirshipExplorationPart", sqpack.LangNone, nil, &airshipParts)
+			loadSchemaOptional(primaryEXD, "SubmarinePart", sqpack.LangNone, nil, &submarineParts)
+			loadSchemaOptional(primaryEXD, "CompanyCraftSequence", sqpack.LangNone, nil, &companyCraftSequences)
+			loadSchemaOptional(primaryEXD, "CompanyCraftPart", sqpack.LangNone, nil, &companyCraftParts)
+			loadSchemaOptional(primaryEXD, "CompanyCraftProcess", sqpack.LangNone, nil, &companyCraftProcesses)
+			loadSchemaOptional(primaryEXD, "CompanyCraftSupplyItem", sqpack.LangNone, []string{"Item"}, &companyCraftSupplyItems)
+			loadSchemaOptional(primaryEXD, "Picture", sqpack.LangNone, []string{"Image"}, &pictures)
 			tasks = append(tasks, func() {
 				itemModelCols = resolveItemModelCols(primaryEXD, schemasFS)
 			})
@@ -1311,6 +1381,17 @@ func loadGameDataStoreCore(in coreStoreLoadInput) (*Store, error) {
 		craftActionsEn = bp.craftActionsEn
 		craftActionsJa = bp.craftActionsJa
 		aozTransients = bp.aozTransients
+		baseParamMeldSheet = bp.baseParamMeld
+		cabinetSubCategories = bp.cabinetSubCategories
+		itemSeriesSheet = bp.itemSeries
+		itemSpecialBonusSheet = bp.itemSpecialBonuses
+		companyCraftDrafts = bp.companyCraftDrafts
+		companyCraftTypes = bp.companyCraftTypes
+		companyCraftDraftCat = bp.companyCraftDraftCats
+		ornaments = bp.ornaments
+		ornamentTransients = bp.ornamentTransients
+		glassesStyles = bp.glassesStyles
+		glassesSheet = bp.glassesSheet
 	} else {
 		loadSheet(primaryEXD, "Item", primaryLang, nil, &itemsPrimary)
 		if cnEXD != nil && primaryLang != sqpack.LangChineseSimplified {
@@ -1328,7 +1409,7 @@ func loadGameDataStoreCore(in coreStoreLoadInput) (*Store, error) {
 			itemsJa = make(map[int]sqpack.Row)
 		}
 
-		loadSheet(primaryEXD, "ItemUICategory", primaryLang, colsCol01, &rawCategories)
+		loadSheet(primaryEXD, "ItemUICategory", primaryLang, []int{0, 1, 3}, &rawCategories)
 		loadSheet(primaryEXD, "ClassJob", primaryLang, colsCol01, &rawClassJobs)
 		loadSheet(primaryEXD, "ClassJobCategory", primaryLang, colsCol0, &rawClassJobCategories)
 		loadSheet(primaryEXD, "BaseParam", primaryLang, colsCol12, &rawBaseParams)
@@ -1482,6 +1563,17 @@ func loadGameDataStoreCore(in coreStoreLoadInput) (*Store, error) {
 			loadSchemaOptional(primaryEXD, "Stain", primaryLang, []string{"Name", "Color", "Shade", "SubOrder", "IsMetallic"}, &stainsSheet)
 			loadSchemaOptional(primaryEXD, "Race", primaryLang, []string{"Masculine", "Feminine"}, &racesSheet)
 			loadSchemaOptional(primaryEXD, "Tribe", primaryLang, []string{"Masculine", "Feminine"}, &tribesSheet)
+			loadSchemaOptional(primaryEXD, "BaseParam", primaryLang, nil, &baseParamMeldSheet)
+			loadSchemaOptional(primaryEXD, "CabinetSubCategory", primaryLang, []string{"Name"}, &cabinetSubCategories)
+			loadSchemaOptional(primaryEXD, "ItemSeries", primaryLang, []string{"Name"}, &itemSeriesSheet)
+			loadSchemaOptional(primaryEXD, "ItemSpecialBonus", primaryLang, []string{"Name", "RequirementText"}, &itemSpecialBonusSheet)
+			loadSchemaOptional(primaryEXD, "CompanyCraftDraft", primaryLang, nil, &companyCraftDrafts)
+			loadSchemaOptional(primaryEXD, "CompanyCraftType", primaryLang, []string{"Name"}, &companyCraftTypes)
+			loadSchemaOptional(primaryEXD, "CompanyCraftDraftCategory", primaryLang, []string{"Name"}, &companyCraftDraftCat)
+			loadSchemaOptional(primaryEXD, "Ornament", primaryLang, []string{"Singular", "Icon"}, &ornaments)
+			loadSchemaOptional(primaryEXD, "OrnamentTransient", primaryLang, []string{"Text"}, &ornamentTransients)
+			loadSchemaOptional(primaryEXD, "GlassesStyle", primaryLang, nil, &glassesStyles)
+			loadSchemaOptional(primaryEXD, "Glasses", primaryLang, []string{"Name", "Description", "Icon", "Style"}, &glassesSheet)
 		}
 	}
 
@@ -1661,7 +1753,7 @@ func loadGameDataStoreCore(in coreStoreLoadInput) (*Store, error) {
 	categories := make(map[int]categoryDict, len(rawCategories))
 	for id, row := range rawCategories {
 		if name := row.StringAt(0); name != "" {
-			categories[id] = categoryDict{name: name, iconID: row.IntAt(1)}
+			categories[id] = categoryDict{name: name, iconID: row.IntAt(1), orderMajor: row.IntAt(3)}
 		}
 	}
 
@@ -2706,6 +2798,37 @@ func loadGameDataStoreCore(in coreStoreLoadInput) (*Store, error) {
 	}()
 	phase4WG.Wait()
 
+	// 构建物品扩展解析索引（同模装备、魔晶石镶嵌上限、套装幻影化、收藏柜分类、部队合建/配件、挂画、配饰等）
+	outfitPiecesBySet, outfitSetsByPiece := buildOutfitIndices(mirageStoreSetItems)
+	fcByResult, usedInFC, usedInDraft := buildCompanyCraftIndices(
+		companyCraftSequences, companyCraftParts, companyCraftProcesses,
+		companyCraftSupplyItems, companyCraftDrafts, companyCraftTypes, companyCraftDraftCat,
+		itemSummaryByID,
+	)
+	facewearByGlasses, facewearByStyle := buildFacewearMaps(glassesStyles, glassesSheet)
+	itemExtra := itemExtraIndices{
+		sameModels:               buildSameModelIndex(itemsPrimary, itemSummaryByID, categories, itemModelCols),
+		cabinetInfoByItem:        buildCabinetDetailMap(cabinetSchema, cabinetCategories, cabinetSubCategories, addons),
+		itemSeriesNames:          buildItemSeriesMap(itemSeriesSheet),
+		itemSpecialBonuses:       buildItemSpecialBonusMap(itemSpecialBonusSheet),
+		baseParamMeld:            buildBaseParamMeldMap(baseParamMeldSheet),
+		itemLevelSheet:           itemLevelSheet,
+		equipRestrictions:        buildEquipRestrictionMap(equipRaceCategories, racesSheet, appLang),
+		gcExpertSealsByIlvl:      buildGCSupplySealsMap(gcSupplyDutyRewards),
+		outfitPiecesBySet:        outfitPiecesBySet,
+		outfitSetsByPiece:        outfitSetsByPiece,
+		materiaByItem:            buildMateriaEffectMap(materias, baseParams, itemsPrimary, appLang),
+		airshipPartByRow:         buildWorkshopPartStatsMap(airshipParts, "airship"),
+		submarinePartByRow:       buildWorkshopPartStatsMap(submarineParts, "submarine"),
+		companyCraftByResult:     fcByResult,
+		usedInCompanyCraftByItem: usedInFC,
+		usedInCompanyDraftByItem: usedInDraft,
+		pictureImageByRow:        buildPictureMap(pictures),
+		ornamentByID:             buildOrnamentMap(ornaments, ornamentTransients),
+		facewearByGlassesID:      facewearByGlasses,
+		facewearByStyleID:        facewearByStyle,
+	}
+
 	var iconIdx iconIndices
 	iconsReady := true
 	if !in.skipIcons {
@@ -2855,6 +2978,20 @@ func loadGameDataStoreCore(in coreStoreLoadInput) (*Store, error) {
 			pvpActionSort:                pvpActionSort,
 			pvpBaseParamValues:           pvpBaseParamValues,
 			aozActions:                   aozActions,
+			cabinetSchema:                cabinetSchema,
+			cabinetCategories:            cabinetCategories,
+			itemLevelSheet:               itemLevelSheet,
+			equipRaceCategories:          equipRaceCategories,
+			gcSupplyDutyRewards:          gcSupplyDutyRewards,
+			mirageStoreSetItems:          mirageStoreSetItems,
+			materias:                     materias,
+			airshipParts:                 airshipParts,
+			submarineParts:               submarineParts,
+			companyCraftSequences:        companyCraftSequences,
+			companyCraftParts:            companyCraftParts,
+			companyCraftProcesses:        companyCraftProcesses,
+			companyCraftSupplyItems:      companyCraftSupplyItems,
+			pictures:                     pictures,
 		}
 	}
 
@@ -2988,6 +3125,17 @@ func loadGameDataStoreCore(in coreStoreLoadInput) (*Store, error) {
 			stains:                     stainsSheet,
 			races:                      racesSheet,
 			tribes:                     tribesSheet,
+			baseParamMeld:              baseParamMeldSheet,
+			cabinetSubCategories:       cabinetSubCategories,
+			itemSeries:                 itemSeriesSheet,
+			itemSpecialBonuses:         itemSpecialBonusSheet,
+			companyCraftDrafts:         companyCraftDrafts,
+			companyCraftTypes:          companyCraftTypes,
+			companyCraftDraftCats:      companyCraftDraftCat,
+			ornaments:                  ornaments,
+			ornamentTransients:         ornamentTransients,
+			glassesStyles:              glassesStyles,
+			glassesSheet:               glassesSheet,
 		}
 	}
 
@@ -3048,6 +3196,7 @@ func loadGameDataStoreCore(in coreStoreLoadInput) (*Store, error) {
 		FishParametersByItem:           fishParamsByItem,
 		SpearfishingByItem:             spearfishingByItem,
 		ShopsByItem:                    shopIdx.ShopsByItem,
+		UsedInShopsByItem:              shopIdx.UsedInShopsByItem,
 		NpcNames:                       shopIdx.NpcNames,
 		NpcLocations:                   shopIdx.NpcLocations,
 		LevelLocations:                 shopIdx.LevelLocations,
@@ -3103,6 +3252,7 @@ func loadGameDataStoreCore(in coreStoreLoadInput) (*Store, error) {
 		HousingYardByItem:              buildHousingModelKeyMap(housingYardObjects),
 		Stains:                         buildStainList(stainsSheet),
 		Races:                          buildRaceOptions(racesSheet, tribesSheet),
+		ItemExtra:                      itemExtra,
 		TripleTriadCardByItem:          tripleTriadIdx.cardByItem,
 		TripleTriadCardTypes:           tripleTriadIdx.typeList,
 		JobSkillGroups:                 actionIdx.jobs,

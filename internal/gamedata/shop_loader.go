@@ -43,9 +43,21 @@ type RawNpcName struct {
 	Title string
 }
 
+// RawShopExchangeUse 保存特殊商店中本物品作为兑换消耗可换取的成品原始记录。
+type RawShopExchangeUse struct {
+	ShopID        int
+	ShopName      string
+	ReceiveItemID int
+	ReceiveAmount int
+	ReceiveHQ     bool
+	Costs         []RawShopCost
+	NpcIDs        []int
+}
+
 // ShopIndices 汇总全量商店、收藏品商店关联、NPC 名称与坐标反向索引。
 type ShopIndices struct {
 	ShopsByItem            map[int][]RawShopEntry
+	UsedInShopsByItem      map[int][]RawShopExchangeUse
 	CollectablesShopToNPCs map[int][]int
 	NpcNames               map[int]RawNpcName
 	NpcLocations           map[int]RawNpcLocation
@@ -279,6 +291,7 @@ func buildShopIndices(in shopLoaderInput) ShopIndices {
 	}
 
 	shopsByItem := make(map[int][]RawShopEntry)
+	usedInShopsByItem := make(map[int][]RawShopExchangeUse)
 	activeShopIDs := make(map[int]struct{})
 	addEntry := func(itemID int, entry RawShopEntry) {
 		shopsByItem[itemID] = append(shopsByItem[itemID], entry)
@@ -397,6 +410,23 @@ func buildShopIndices(in shopLoaderInput) ShopIndices {
 					Costs:         costs,
 					NpcIDs:        npcIDs,
 				})
+				// 同步记录该兑换槽位中各消耗品对应的“用于商店兑换”反向索引
+				seenCost := make(map[int]bool, len(costs))
+				for _, c := range costs {
+					if c.ItemID <= 1 || seenCost[c.ItemID] {
+						continue
+					}
+					seenCost[c.ItemID] = true
+					usedInShopsByItem[c.ItemID] = append(usedInShopsByItem[c.ItemID], RawShopExchangeUse{
+						ShopID:        shopID,
+						ShopName:      shopName,
+						ReceiveItemID: recvItemID,
+						ReceiveAmount: recvAmount,
+						ReceiveHQ:     recvHQ,
+						Costs:         costs,
+						NpcIDs:        npcIDs,
+					})
+				}
 			}
 		}
 	}
@@ -473,6 +503,7 @@ func buildShopIndices(in shopLoaderInput) ShopIndices {
 
 	return ShopIndices{
 		ShopsByItem:            shopsByItem,
+		UsedInShopsByItem:      usedInShopsByItem,
 		CollectablesShopToNPCs: collectablesShopToNPCs,
 		NpcNames:               npcNames,
 		NpcLocations:           npcLocations,

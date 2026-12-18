@@ -217,24 +217,28 @@ type App struct {
 	dismissUpdateBanner bool
 
 	// 道具工作台状态
-	itemQuery          gamedata.ItemSearchQuery
-	itemMinIlvlStr     string
-	itemMaxIlvlStr     string
-	itemPageStr        string
-	itemRes            gamedata.ItemSearchResponse
-	itemAdvFilter      bool // 是否展开高级筛选抽屉（分类 / 品级 / 仅可交易）
-	selectedItemID     int
-	selectedDetail     *gamedata.ItemDetail
-	showHQ             bool
-	showRecipeCrystals bool
-	itemFoldInitID     map[string]int
-	itemFoldOpen       map[string]bool
-	activeRecipeIdx    int
-	copiedKey          string
-	copiedUntil        time.Time
-	detailScroll       *ui.ScrollState
-	itemListScroll     *ui.ScrollState
-	scrollItemListToID int
+	itemQuery            gamedata.ItemSearchQuery
+	itemMinIlvlStr       string
+	itemMaxIlvlStr       string
+	itemPageStr          string
+	itemRes              gamedata.ItemSearchResponse
+	itemAdvFilter        bool // 是否展开高级筛选抽屉（分类 / 品级 / 仅可交易）
+	selectedItemID       int
+	selectedDetail       *gamedata.ItemDetail
+	showHQ               bool
+	showRecipeCrystals   bool
+	itemFoldInitID       map[string]int
+	itemFoldOpen         map[string]bool
+	itemListLimit        map[string]int
+	itemOrderModalOpen   bool
+	itemOrderContextItem *gamedata.ItemDetail
+	itemOrderScroll      *ui.ScrollState
+	activeRecipeIdx      int
+	copiedKey            string
+	copiedUntil          time.Time
+	detailScroll         *ui.ScrollState
+	itemListScroll       *ui.ScrollState
+	scrollItemListToID   int
 
 	// 任务视图状态
 	questQuery             gamedata.QuestSearchQuery
@@ -1612,7 +1616,7 @@ func (a *App) panelRadius() float32 {
 
 // windowBackground 返回根窗口画布色（启用 Mica/Vibrancy 时保持通透，否则回退中性底色）。
 func (a *App) windowBackground(t uiTokens) style.Color {
-	if a.vibrancy && !a.mapOpen && !a.exportOpen && !a.iconExportOpen && !a.iconLightboxOpen && !a.updateModalOpen && !a.snapMgrOpen && !a.diffExportOpen && !a.actionExportOpen {
+	if a.vibrancy && !a.mapOpen && !a.exportOpen && !a.iconExportOpen && !a.iconLightboxOpen && !a.updateModalOpen && !a.snapMgrOpen && !a.diffExportOpen && !a.actionExportOpen && !a.itemOrderModalOpen {
 		if t.dark {
 			return style.Transparent
 		}
@@ -1829,6 +1833,7 @@ func (a *App) View() {
 			a.renderDiffExportModal()
 			a.renderActionExportModal()
 			a.renderUpdateModal()
+			a.renderItemDetailOrderModal()
 		})
 	})
 }

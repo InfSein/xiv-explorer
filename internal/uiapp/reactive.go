@@ -286,6 +286,7 @@ func (a *App) runOnUI(ctx context.Context, fn func()) bool {
 func (a *App) initScrolls() {
 	a.globalSearchScroll = ui.NewScrollState()
 	a.detailScroll = ui.NewScrollState()
+	a.itemOrderScroll = ui.NewScrollState()
 	a.itemListScroll = ui.NewScrollState()
 	a.questListScroll = ui.NewScrollState()
 	a.questDetailScroll = ui.NewScrollState()

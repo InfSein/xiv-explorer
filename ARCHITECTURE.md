@@ -9,7 +9,7 @@
 | `mygo.json` | MyGo 应用构建清单，定义软件名称、标识符、版本号、应用图标 (`resources/icon.png`) 及 Windows 安装包配置。 |
 | `package.json` | 零依赖 npm 快捷脚本入口，提供跨平台一键本地调试 (`npm run dev`)、Windows 构建 (`npm run build`)、静态检查与自动化测试 (`npm test`)。 |
 | `resources/icon.png` / `resources/embed.go` | 1024×1024 透明背景应用图标与 `//go:embed` 资源包；构建时由 MyGo 自动生成 Windows `.exe` 内嵌图标及 NSIS 安装包图标，同时供运行时窗口、任务栏与界面品牌徽标复用。 |
-| `internal/config/config.go` | 管理应用持久化配置（`config.json`），支持界面语言（`language`）、主题、导出后自动定位开关（`revealAfterExport`，默认开启）、音乐播放器音量（`music_volume`）、3D 角色试穿预设（`character_preset`）、AI 服务配置（`ai`）与国服/国际服路径只读校验及版本号读取。 |
+| `internal/config/config.go` | 管理应用持久化配置（`config.json`），支持界面语言（`language`）、主题、导出后自动定位开关（`revealAfterExport`，默认开启）、音乐播放器音量（`music_volume`）、3D 角色试穿预设（`character_preset`）、AI 服务配置（`ai`）、物品详情模块自定义排序（`itemDetailSectionOrder`）与国服/国际服路径只读校验及版本号读取。 |
 | `internal/config/ai_history.go` | 管理并原子持久化 AI 相关状态于 `ai_history.json`：按语言方向记忆术语翻译的多候选选中/取消选择偏好、保存术语翻译历史记录（上限 100 条）与智能助手多轮对话会话历史（上限 60 条）。 |
 | `internal/config/records.go` / `playlists.go` | 管理持久化最近浏览记录（物品/任务/理符/副本/坐骑/宠物/幻卡/音乐，上限 500 条）、收藏名单（物品/任务/理符/成就/副本/坐骑/宠物/幻卡/音乐，区分 `bgm` 与 `orchestrion`）、自定义音乐播放列表（上限 5 个、支持列表与曲目排序及播放模式记忆）及各页面上次浏览状态 (`LastVisited`)，序列化存储于应用数据目录 `history.json`。 |
 | `internal/i18n/` | 内嵌中文/日语/英语 JSON 词条表与 `{key}` 占位符格式化，提供跨平台非阻塞系统语言自动探测、MyGo BCP 47 映射及副语言展示规则。 |
@@ -43,6 +43,7 @@
 | `internal/gamedata/music_loader.go` | 解析 `BGM`、`BGMSituation`、`BGMSwitch`、`BGMSystemDefine`、`WeddingBGM` 与 `Orchestrion*` 乐谱，联动区域、副本、坐骑、FATE/GATE、理符与乐谱物品，并提供并发 BGM 摘要计算。 |
 | `internal/gamedata/icon_loader.go` | 构建并合并国服/国际服有效图标总索引与每 1000 编号分组摘要（自动隐藏空分组并跳过空编号），关联物品/任务/成就/理符/副本/坐骑/宠物/幻卡反向引用。 |
 | `internal/gamedata/model_info.go` | 解析 `ModelChara`、`HousingFurniture`、`HousingYardObject`、`Stain`、`Race`、`Tribe` 等表，为装备、武器、家具、庭具、坐骑与宠物生成 `ModelPreviewSpec` 模型规格及染色/种族元数据（不计入版本对比）。 |
+| `internal/gamedata/item_extra_loader.go` | 预建装备同模型检索索引（区分模型完全相同、副模型相同与主模型相同），并解析魔晶石镶嵌上限、套装/区域专属效果、套装幻影化双向关联、收藏柜分类、性别/种族装备限制、魔晶石属性、飞空艇/潜水艇配件性能、部队合建与图纸用途、特殊商店兑换用途、稀有品军票、家具挂画、时尚配饰与面部配饰。 |
 | `internal/model3d/` | 纯 Go 3D 场景与角色试穿装配引擎（`types.go`、`loader.go`、`assembly.go`、`chara_dat.go`）：负责装备/武器/家具/庭具/坐骑/宠物网格与贴图加载、有界贴图缓存、种族模型回退与 `.pbd` 骨骼变形及 `.sklb`/`.pap` 原生站姿蒙皮、`.eqp` 装备遮挡裁剪、面部特征 `atr_fv_*` 过滤、眼睑遮蔽与双遍透明头发分拆、面妆贴花/唇彩/异色瞳/丝袜刺青通道处理、1/2 通道染色应用，以及游戏原生外观预设文件（`FFXIV_CHARA_*.dat`）只读导入解析。 |
 | `internal/render3d/` | 纯 Go 零 cgo 双后端 PBR 3D 离屏渲染引擎（`camera.go`、`pbr_shader.hlsl`、`d3d11_windows.go`、`d3d11_other.go`、`software.go`）：Windows 默认经 Direct3D 11（HLSL 5.0 着色器、`R16G16B16A16_FLOAT` 线性 HDR 8x MSAA + 1024×1024 3×3 PCF 实时投影贴图、乘算混合与动态由远及近半透明三角面排序、16x 各向异性过滤、完整 GPU Mipmap 与显存缓存）硬件加速，其余平台自动回退多核并行 CPU 软光栅，实现皮肤/虹膜/头发各向异性/半透明渲染、Karis Split-Sum EnvBRDF、Khronos PBR Neutral 色调映射与 IEC sRGB 编码。 |
 | `internal/gamedata/text_search.go` | 面向全量 EXD 文本的纯内存高性能检索引擎：采用无指针连续字节 Arena、独立 SoA 64 位字符位图、BMP 直寻址高频裁剪倒排索引、多核并行匹配与 64 位整数打包排序及翻页缓存，支持顺序模糊检索（如 `AD` 匹配 `ABCD`）与英文双引号连贯精确检索（如 `"AB"`）、范围/数据表筛选及实体详情反查。 |
@@ -70,7 +71,7 @@
 | `internal/uiapp/view_setup.go` | 单画布聚焦式首次引导选目录页（含欢迎页三语实时切换、区服模式切换、拖拽路径识别与纠错）、三阶段实时加载进度页及居中「设置」中心（含语言切换、主题、路径配置、CSV 导出入口与「导出后自动打开资源管理器」开关）。 |
 | `internal/uiapp/view_workbench.go` | 双层顶栏（第一行融合可拖拽标题栏含品牌菜单、折叠侧栏与全局跨模块名称检索浮层；第二行靠右全局控制栏含悬停展开详情面板的条件迷你音乐播放器并接入列表播放切歌与模式切换、浅色/深色主题一键切换、「文A」精简语言切换与项目 GitHub 入口）、左侧导航（【数据】物品/任务/理符/成就/副本/坐骑/宠物/幻卡、【资源】音乐/图标、【历史】最近/收藏、【工具】版本对比/文本检索/列表播放、更新日志、【设置】及左下角更新就绪重启提醒）及带页内搜索栏的物品双浮起面板。 |
 | `internal/uiapp/view_changelog.go` | 结构化多语言更新日志页面，按版本卡、发布状态徽章、变更分类标签、标题/正文分层与行内代码高亮展示 `CHANGELOG.md` 及 `docs/CHANGELOG.{en,ja}.md`，支持版本筛选、分类过滤、页内搜索与版本折叠。 |
-| `internal/uiapp/view_detail.go` | 物品阅读器风格悬浮详情面板（支持收藏切换、按当前语言规则展示副语言名称、使用解锁坐骑/宠物/幻卡直跳、收藏品交易与老主顾交纳明细、任务/理符关联、成就奖励、商店、配方树、采集倒计时与雇员探险）。 |
+| `internal/uiapp/view_detail.go` / `view_detail_extra.go` / `view_detail_order.go` | 物品阅读器风格悬浮详情面板（支持自定义模块排序与持久化、收藏切换、内嵌实体右键菜单、副语言名称、NQ/HQ 收购价与默认折叠的魔晶石镶嵌上限对比、套装/探索区特效、料理上限所需、收藏柜分类与装备限制、套装幻影化双向关联、同模型装备分级展示、魔晶石/飞空艇与潜水艇配件/部队合建、用于商店兑换、家具挂画/时尚配饰/面部配饰、坐骑/宠物/幻卡/乐谱直跳、收藏品交易、任务/理符/成就、商店、配方树、采集倒计时与雇员探险）。 |
 | `internal/uiapp/view_quests.go` | 任务检索与阅读工作台（含内置页内搜索栏、收藏切换、按规则展示副语言名称、横幅插图、前置跳转、关联过场动画与 BGM 直跳及默认折叠防剧透的概要与对话文本）。 |
 | `internal/uiapp/view_leves.go` | 理符检索与阅读工作台（含内置页内搜索栏、收藏切换、按规则展示副语言名称、四分栏筛选、发行点与目标地图坐标及奖励道具池）。 |
 | `internal/uiapp/view_achievements.go` | 悬浮面板成就与称号检索视图（含内置页内搜索栏、表格行内星标收藏切换、按规则展示成就与称号副语言名称、分类联动筛选与奖励道具跳转）。 |

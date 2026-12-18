@@ -901,7 +901,7 @@ func (s *Service) SearchItemsAdvanced(q ItemAdvancedQuery) ItemAdvancedResponse 
 				cons = s.extractConsumableEffect(row)
 			}
 			if it.HasEquipmentStats {
-				equip = s.extractEquipmentStats(row)
+				equip = s.extractEquipmentStats(row, it.ItemLevel, row.IntAt(17), it.CanBeHQ)
 			}
 		}
 		if filter == "food" && cons == nil {
