@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [3.1.2] - 2026-12-18
+
+### Fixed
+- **Windows 10 Startup & Window Compatibility**: Fixed issues where launching on some Windows 10 systems showed no response, a blank initial frame, or white window borders; Windows 10 now automatically uses a solid opaque window background.
+
+### Changed
+- **Startup Error Dialog & Unified Logs**: Unexpected startup failures now display a clear error dialog with the log file location, and startup/crash logs are unified under the `logs` folder inside the app data directory for easier troubleshooting.
+
 ## [3.1.1] - 2026-12-08
 
 ### Added

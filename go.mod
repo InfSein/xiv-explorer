@@ -3,10 +3,10 @@ module github.com/InfSein/xiv-explorer
 go 1.27.4
 
 require (
-	github.com/egoist/mygo v1.0.0-beta.6
+	github.com/egoist/mygo v1.0.0-beta.14
 	github.com/jfreymuth/oggvorbis v1.0.6
 	github.com/klauspost/compress v1.18.6
-	golang.org/x/sys v0.48.0
+	golang.org/x/sys v0.50.0
 	gopkg.in/yaml.v3 v3.0.1
 )
 

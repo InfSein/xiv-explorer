@@ -2,9 +2,12 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"image/png"
+	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/InfSein/xiv-explorer/internal/changelog"
@@ -200,5 +203,106 @@ func TestEmbeddedAppIconPNGValidAndTransparentCorners(t *testing.T) {
 	_, _, _, centerA := img.At(512, 512).RGBA()
 	if centerA == 0 {
 		t.Fatalf("应用图标中心区域不应透明")
+	}
+}
+
+func TestSupportsWindowsMica(t *testing.T) {
+	cases := []struct {
+		name  string
+		major uint32
+		build uint32
+		want  bool
+	}{
+		{name: "win10 22H2 19045", major: 10, build: 19045, want: false},
+		{name: "win11 21H2 22000", major: 10, build: 22000, want: false},
+		{name: "win11 22H2 22621", major: 10, build: 22621, want: true},
+		{name: "win11 24H2 26100", major: 10, build: 26100, want: true},
+		{name: "future windows major", major: 11, build: 1000, want: true},
+		{name: "unknown version", major: 0, build: 0, want: false},
+	}
+	for _, tc := range cases {
+		if got := supportsWindowsMica(tc.major, tc.build); got != tc.want {
+			t.Errorf("%s: supportsWindowsMica(%d, %d) = %v, want %v", tc.name, tc.major, tc.build, got, tc.want)
+		}
+	}
+}
+
+func TestWindowOptionsForPlatform(t *testing.T) {
+	win10 := windowOptionsForPlatform("windows", 10, 19045)
+	if win10.Vibrancy != mygo.VibrancyNone {
+		t.Fatalf("Windows 10 不应启用 Mica 材质，实际 = %q", win10.Vibrancy)
+	}
+	if win10.TitleBarHeight != 40 {
+		t.Fatalf("Windows 10 TitleBarHeight = %d, want 40", win10.TitleBarHeight)
+	}
+
+	win11 := windowOptionsForPlatform("windows", 10, 22621)
+	if win11.Vibrancy != mygo.VibrancyMica {
+		t.Fatalf("Windows 11 22H2 应启用 Mica 材质，实际 = %q", win11.Vibrancy)
+	}
+	if win11.TitleBarHeight != 40 {
+		t.Fatalf("Windows 11 TitleBarHeight = %d, want 40", win11.TitleBarHeight)
+	}
+
+	mac := windowOptionsForPlatform("darwin", 0, 0)
+	if mac.Vibrancy != mygo.VibrancySidebar || !mac.Transparent {
+		t.Fatalf("macOS 窗口材质配置异常: vibrancy=%q transparent=%v", mac.Vibrancy, mac.Transparent)
+	}
+}
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) {
+	return 0, errors.New("invalid handle")
+}
+
+func TestBestEffortMultiWriterIgnoresSecondaryError(t *testing.T) {
+	var primary bytes.Buffer
+	w := bestEffortMultiWriter{primary: &primary, secondary: failingWriter{}}
+	n, err := w.Write([]byte("hello startup"))
+	if err != nil {
+		t.Fatalf("主日志写入不应受次级目标错误影响: %v", err)
+	}
+	if n != len("hello startup") || primary.String() != "hello startup" {
+		t.Fatalf("主日志内容异常: n=%d got=%q", n, primary.String())
+	}
+}
+
+func TestSetupStartupLoggingOverridesPathAndWritesFile(t *testing.T) {
+	dataDir := t.TempDir()
+	mygo.App.SetPath(mygo.PathLogs, "")
+	t.Cleanup(func() {
+		mygo.App.SetPath(mygo.PathLogs, "")
+	})
+
+	logDir, startupLogPath, cleanup := setupStartupLogging(dataDir)
+	defer cleanup()
+
+	wantDir := filepath.Join(dataDir, "logs")
+	if logDir != wantDir {
+		t.Fatalf("logDir = %q, want %q", logDir, wantDir)
+	}
+	if startupLogPath != filepath.Join(wantDir, startupLogFileName) {
+		t.Fatalf("startupLogPath = %q, want %q", startupLogPath, filepath.Join(wantDir, startupLogFileName))
+	}
+	gotMyGoLogs, err := mygo.App.Path(mygo.PathLogs)
+	if err != nil || gotMyGoLogs != wantDir {
+		t.Fatalf("mygo.PathLogs = %q (err=%v), want %q", gotMyGoLogs, err, wantDir)
+	}
+
+	log.Printf("startup logging smoke test")
+	raw, err := os.ReadFile(startupLogPath)
+	if err != nil {
+		t.Fatalf("读取 startup.log 失败: %v", err)
+	}
+	if !strings.Contains(string(raw), "startup logging smoke test") {
+		t.Fatalf("startup.log 缺少写入内容: %q", string(raw))
+	}
+}
+
+func TestFormatStartupErrorMessage(t *testing.T) {
+	msg := formatStartupErrorMessage("init failed", `C:\Users\demo\AppData\Roaming\xiv-explorer\logs`, `C:\Users\demo\AppData\Roaming\xiv-explorer\logs\startup.log`)
+	if !strings.Contains(msg, "init failed") || !strings.Contains(msg, "startup.log") {
+		t.Fatalf("错误提示内容不完整: %q", msg)
 	}
 }

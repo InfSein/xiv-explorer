@@ -27,7 +27,7 @@ func getChangelogFS() fs.FS {
 }
 
 // appVersion 默认版本号，正式构建时也可通过 -ldflags "-X main.appVersion=x.y.z" 覆盖。
-var appVersion = "3.1.1"
+var appVersion = "3.1.2"
 
 const (
 	// userDataDirName 是应用持久化用户数据（配置、版本快照、窗口状态等）的目录名。
@@ -130,6 +130,11 @@ func copyMissingFile(srcPath, dstPath string) error {
 }
 
 func windowOptions(goos string) mygo.WindowOptions {
+	major, build := windowsOSVersion()
+	return windowOptionsForPlatform(goos, major, build)
+}
+
+func windowOptionsForPlatform(goos string, winMajor, winBuild uint32) mygo.WindowOptions {
 	opts := mygo.WindowOptions{
 		Title:         "FFXIV Explorer",
 		Width:         1502,
@@ -147,8 +152,10 @@ func windowOptions(goos string) mygo.WindowOptions {
 		opts.Transparent = true
 		opts.TrafficLightPosition = &mygo.Point{X: 16, Y: 15}
 	case "windows":
-		// Windows 11 启用 Mica 材质与 40px 融合标题栏（参考 Godwit 客户端窗口规格）
-		opts.Vibrancy = mygo.VibrancyMica
+		// 仅 Windows 11 22H2 (Build 22621+) 启用 Mica 材质；Windows 10 回退为纯色实体背景
+		if supportsWindowsMica(winMajor, winBuild) {
+			opts.Vibrancy = mygo.VibrancyMica
+		}
 		opts.TitleBarHeight = 40
 	}
 	return opts
@@ -156,16 +163,21 @@ func windowOptions(goos string) mygo.WindowOptions {
 
 func main() {
 	dataDir := resolveUserDataDir()
+	logDir, startupLogPath, closeLog := setupStartupLogging(dataDir)
+	defer closeLog()
 
 	ver := mygo.App.Version()
 	if ver == "" {
 		ver = appVersion
 	}
+	defer recoverStartupPanic(ver, logDir, startupLogPath)
 
 	app := uiapp.NewApp(ver, dataDir, getSchemasFS())
 	app.SetChangelogFS(getChangelogFS())
 
 	mygo.App.WhenReady(func() {
+		defer recoverStartupPanic(ver, logDir, startupLogPath)
+
 		// 注册受支持语言并在窗口创建前同步原生控件语言与外观主题
 		mygo.App.SetLanguages("zh-Hans", "ja", "en")
 		mygo.App.SetLocale(app.BCP47Locale())
@@ -187,6 +199,7 @@ func main() {
 	})
 
 	if err := mygo.App.Run(); err != nil {
-		log.Fatal(err)
+		reportFatalStartup(ver, logDir, startupLogPath, err.Error(), nil)
+		os.Exit(1)
 	}
 }
