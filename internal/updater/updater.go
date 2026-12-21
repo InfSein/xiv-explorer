@@ -18,6 +18,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -123,6 +124,12 @@ type Client struct {
 	apiBaseURL     string
 	webBaseURL     string
 	checksumsName  string
+
+	// 缓存目录可写性探测结果，避免 UI 每次渲染帧重复创建/删除临时目录
+	probeMu     sync.Mutex
+	probeAt     time.Time
+	probeOK     bool
+	probeReason SelfUpdateDisableReason
 }
 
 // NewClient 根据配置构造 GitHub Release 更新客户端。
@@ -211,13 +218,30 @@ func (c *Client) CanSelfUpdate() (bool, SelfUpdateDisableReason) {
 	if strings.TrimSpace(c.exePath) == "" {
 		return false, DisableReasonPath
 	}
+	c.probeMu.Lock()
+	if !c.probeAt.IsZero() && time.Since(c.probeAt) < 30*time.Second {
+		ok, reason := c.probeOK, c.probeReason
+		c.probeMu.Unlock()
+		return ok, reason
+	}
+	c.probeMu.Unlock()
+
 	dir := filepath.Dir(c.exePath)
 	probe, err := os.MkdirTemp(dir, ".xiv-update-probe-")
+	ok := true
+	reason := DisableReasonNone
 	if err != nil {
-		return false, DisableReasonPermission
+		ok = false
+		reason = DisableReasonPermission
+	} else {
+		_ = os.RemoveAll(probe)
 	}
-	_ = os.RemoveAll(probe)
-	return true, DisableReasonNone
+	c.probeMu.Lock()
+	c.probeAt = time.Now()
+	c.probeOK = ok
+	c.probeReason = reason
+	c.probeMu.Unlock()
+	return ok, reason
 }
 
 // Check 查询 GitHub Release 最新正式版本并与当前版本比对。

@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/InfSein/xiv-explorer/internal/config"
 	"github.com/InfSein/xiv-explorer/internal/exporter"
 	"github.com/InfSein/xiv-explorer/internal/updater"
 	"github.com/egoist/mygo"
@@ -286,7 +285,7 @@ func (a *App) selectedExportLangCodes() []string {
 
 func (a *App) persistExportDir(dir string) {
 	a.cfg.ExportOutputDir = strings.TrimSpace(dir)
-	_ = config.SaveAppConfig(a.dataDir, a.cfg)
+	a.saveConfigAsync()
 }
 
 func (a *App) startLocalUnpackFlow(langs []string) {
@@ -325,12 +324,16 @@ func (a *App) startSaveZipFlow(langs []string) {
 	a.exportError = ""
 	defaultName := fmt.Sprintf("ffxiv-csv-all-%s.zip", time.Now().Format("20060102-150405"))
 	langsCopy := append([]string(nil), langs...)
+	// 在 UI 线程提前捕获窗口与文案，避免后台协程并发访问 a.win / a.lang 引发数据竞争
+	parentWin := a.win
+	dialogTitle := a.t("export.zip_dialog_title")
+	filterName := a.t("export.zip_filter_name")
 	go func() {
 		savePath, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
-			Parent:      a.win,
-			Title:       a.t("export.zip_dialog_title"),
+			Parent:      parentWin,
+			Title:       dialogTitle,
 			DefaultPath: defaultName,
-			Filters:     []mygo.FileFilter{{Name: a.t("export.zip_filter_name"), Extensions: []string{"zip"}}},
+			Filters:     []mygo.FileFilter{{Name: filterName, Extensions: []string{"zip"}}},
 		})
 		if err != nil || strings.TrimSpace(savePath) == "" {
 			return

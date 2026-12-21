@@ -551,67 +551,49 @@ func (s *Service) MatchGlossaryTerms(ctx context.Context, rawText, srcLang, dstL
 			prio     int
 			cat      string
 		}
+		// 优先使用按首双字 bigram 预构建的倒排索引，将扫描复杂度从 O(100~200万全表) 降为 O(原文长度)
+		bgIdx := srcIdx.ensureGlossaryBigramIndex()
 		var rawHits []idxHit
-		for i := range srcIdx.records {
-			if (i&8191) == 0 && ctx.Err() != nil {
+		for bg := range bigrams {
+			if ctx.Err() != nil {
 				break
 			}
-			// O(1) 64 位位图剪枝：若术语中包含原文完全不存在的字符位，立即跳过
-			if (srcIdx.charMasks[i] & ^srcMask) != 0 {
-				continue
+			for _, recIdx := range bgIdx[bg] {
+				i := int(recIdx)
+				if (srcIdx.charMasks[i] & ^srcMask) != 0 {
+					continue
+				}
+				rec := srcIdx.records[i]
+				sh := &srcIdx.sheets[rec.sheetIdx]
+				var foldBytes []byte
+				if (rec.flags & textFlagFoldSameAsText) != 0 {
+					foldBytes = srcIdx.textBlob[rec.textOff : rec.textOff+rec.textLen]
+				} else {
+					foldBytes = srcIdx.foldBlob[rec.foldOff : rec.foldOff+rec.foldLen]
+				}
+				origText := strings.TrimSpace(string(srcIdx.textBlob[rec.textOff : rec.textOff+rec.textLen]))
+				foldedText := string(foldBytes)
+				if !isAcceptableGlossarySource(origText, foldedText, srcCode) {
+					continue
+				}
+				latinBoundary := srcCode == "en" || isLatinOnlyFolded(foldedText)
+				spans := findTermSpans(foldedSrc, foldedText, latinBoundary)
+				if len(spans) == 0 {
+					continue
+				}
+				cat, prio := glossarySheetCategoryAndPriority(sh.lowerName)
+				rawHits = append(rawHits, idxHit{
+					sheetIdx: rec.sheetIdx,
+					colIdx:   rec.colIdx,
+					rowID:    rec.rowID,
+					subRowID: rec.subRowID,
+					source:   origText,
+					folded:   foldedText,
+					spans:    spans,
+					prio:     prio,
+					cat:      cat,
+				})
 			}
-			rec := srcIdx.records[i]
-			if (rec.flags&textFlagInternalKey) != 0 || (rec.flags&textFlagLocalized) == 0 {
-				continue
-			}
-			if rec.runeCount < 2 || rec.runeCount > 40 {
-				continue
-			}
-			sh := &srcIdx.sheets[rec.sheetIdx]
-			// 仅从 Core 表与精选 UI/系统表抽取术语（跳过长对话剧情表 Story，避免整句台词污染术语表）
-			if sh.scope != TextScopeCore && !isGlossaryExtraSheet(sh.lowerName) {
-				continue
-			}
-			var foldBytes []byte
-			if (rec.flags & textFlagFoldSameAsText) != 0 {
-				foldBytes = srcIdx.textBlob[rec.textOff : rec.textOff+rec.textLen]
-			} else {
-				foldBytes = srcIdx.foldBlob[rec.foldOff : rec.foldOff+rec.foldLen]
-			}
-			if len(foldBytes) < 2 {
-				continue
-			}
-			r0, sz0 := utf8.DecodeRune(foldBytes)
-			if sz0 >= len(foldBytes) {
-				continue
-			}
-			r1, _ := utf8.DecodeRune(foldBytes[sz0:])
-			if _, ok := bigrams[bigramKey(r0, r1)]; !ok {
-				continue
-			}
-
-			origText := strings.TrimSpace(string(srcIdx.textBlob[rec.textOff : rec.textOff+rec.textLen]))
-			foldedText := string(foldBytes)
-			if !isAcceptableGlossarySource(origText, foldedText, srcCode) {
-				continue
-			}
-			latinBoundary := srcCode == "en" || isLatinOnlyFolded(foldedText)
-			spans := findTermSpans(foldedSrc, foldedText, latinBoundary)
-			if len(spans) == 0 {
-				continue
-			}
-			cat, prio := glossarySheetCategoryAndPriority(sh.lowerName)
-			rawHits = append(rawHits, idxHit{
-				sheetIdx: rec.sheetIdx,
-				colIdx:   rec.colIdx,
-				rowID:    rec.rowID,
-				subRowID: rec.subRowID,
-				source:   origText,
-				folded:   foldedText,
-				spans:    spans,
-				prio:     prio,
-				cat:      cat,
-			})
 		}
 
 		// 对命中的文本索引记录补全目标语言译文（限制单次最多查 600 条去重候选，确保毫秒级响应）
@@ -994,33 +976,35 @@ func (s *Service) SearchItemsAdvanced(q ItemAdvancedQuery) ItemAdvancedResponse 
 	return ItemAdvancedResponse{Total: total, Items: out}
 }
 
+// statKeywordAliases 缓存属性 ID 与常见中/日/英别名映射，避免查询循环中重复构造 map 字面量。
+var statKeywordAliases = map[int][]string{
+	1:  {"力量", "strength", "str"},
+	2:  {"灵巧", "dexterity", "dex"},
+	3:  {"耐力", "vitality", "vit"},
+	4:  {"智力", "intelligence", "int"},
+	5:  {"精神", "mind", "mnd"},
+	6:  {"信仰", "piety", "pie"},
+	19: {"坚韧", "tenacity", "ten", "不屈"},
+	22: {"直击", "direct hit", "dh", "ダイレクトヒット"},
+	27: {"暴击", "爆击", "critical", "crit", "クリティカル"},
+	44: {"信念", "determination", "det", "意思力"},
+	45: {"技能速度", "技速", "skill speed", "sks", "スキルスピード"},
+	46: {"咏唱速度", "咏速", "spell speed", "sps", "スペルスピード"},
+	70: {"作业精度", "craftsmanship", "作業精度"},
+	71: {"加工精度", "control", "加工精度"},
+	72: {"获得力", "gathering", "獲得力"},
+	73: {"鉴别力", "perception", "識質力"},
+}
+
 // matchesStatKeyword 匹配属性名称及常见中/日/英别名（如“暴击”兼容 Critical Hit / クリティカル / ParamID=27）。
 func matchesStatKeyword(paramName string, paramID int, kw string) bool {
-	if strings.Contains(strings.ToLower(paramName), kw) {
+	if strings.Contains(toLowerFast(paramName), kw) {
 		return true
 	}
 	if id, err := strconv.Atoi(kw); err == nil && id == paramID {
 		return true
 	}
-	aliases := map[int][]string{
-		1:  {"力量", "strength", "str", "str"},
-		2:  {"灵巧", "dexterity", "dex"},
-		3:  {"耐力", "vitality", "vit"},
-		4:  {"智力", "intelligence", "int"},
-		5:  {"精神", "mind", "mnd"},
-		6:  {"信仰", "piety", "pie"},
-		19: {"坚韧", "tenacity", "ten", "不屈"},
-		22: {"直击", "direct hit", "dh", "ダイレクトヒット"},
-		27: {"暴击", "爆击", "critical", "crit", "クリティカル"},
-		44: {"信念", "determination", "det", "意思力"},
-		45: {"技能速度", "技速", "skill speed", "sks", "スキルスピード"},
-		46: {"咏唱速度", "咏速", "spell speed", "sps", "スペルスピード"},
-		70: {"作业精度", "craftsmanship", "作業精度"},
-		71: {"加工精度", "control", "加工精度"},
-		72: {"获得力", "gathering", "獲得力"},
-		73: {"鉴别力", "perception", "識質力"},
-	}
-	for _, al := range aliases[paramID] {
+	for _, al := range statKeywordAliases[paramID] {
 		if strings.Contains(al, kw) || strings.Contains(kw, al) {
 			return true
 		}
@@ -1205,7 +1189,52 @@ func (s *Service) SearchActionsAdvanced(q ActionAdvancedQuery) ActionAdvancedRes
 // 3. 任意 EXD 原始表只读查询（赋予智能助手完整程序数据读取权限）
 // ---------------------------------------------------------------------------
 
-// ListEXDSheets 列出客户端 exd/root.exl 与内嵌 EXDSchema 中的数据表名（支持关键词模糊过滤）。
+type exdSheetEntry struct {
+	orig  string
+	lower string
+}
+
+func (s *Service) allEXDSheetEntries() []exdSheetEntry {
+	s.exdSheetListOnce.Do(func() {
+		nameSet := make(map[string]string, 8192)
+		addName := func(name string) {
+			n := strings.TrimSpace(name)
+			if n == "" {
+				return
+			}
+			low := strings.ToLower(n)
+			if _, exists := nameSet[low]; !exists {
+				nameSet[low] = n
+			}
+		}
+		if s.store.PrimaryReader != nil {
+			if raw, err := s.store.PrimaryReader.ReadFile("exd/root.exl"); err == nil && len(raw) > 0 {
+				exl := sqpack.ReadEXLFile(raw)
+				for _, e := range exl.Entries {
+					addName(e.Name)
+				}
+			}
+		}
+		if s.store.SchemasFS != nil {
+			if entries, err := fs.ReadDir(s.store.SchemasFS, "."); err == nil {
+				for _, ent := range entries {
+					if !ent.IsDir() && strings.HasSuffix(ent.Name(), ".yml") {
+						addName(strings.TrimSuffix(ent.Name(), ".yml"))
+					}
+				}
+			}
+		}
+		list := make([]exdSheetEntry, 0, len(nameSet))
+		for low, orig := range nameSet {
+			list = append(list, exdSheetEntry{orig: orig, lower: low})
+		}
+		sort.Slice(list, func(i, j int) bool { return list[i].orig < list[j].orig })
+		s.exdSheetList = list
+	})
+	return s.exdSheetList
+}
+
+// ListEXDSheets 列出客户端 exd/root.exl 与内嵌 EXDSchema 中的数据表名（支持关键词模糊过滤，已缓存全表清单）。
 func (s *Service) ListEXDSheets(keyword string, limit int) []string {
 	if s == nil || s.store == nil {
 		return nil
@@ -1217,46 +1246,15 @@ func (s *Service) ListEXDSheets(keyword string, limit int) []string {
 		limit = 200
 	}
 	kw := strings.ToLower(strings.TrimSpace(keyword))
-
-	nameSet := make(map[string]string)
-	addName := func(name string) {
-		n := strings.TrimSpace(name)
-		if n == "" {
-			return
-		}
-		low := strings.ToLower(n)
-		if _, exists := nameSet[low]; !exists {
-			nameSet[low] = n
-		}
-	}
-
-	if s.store.PrimaryReader != nil {
-		if raw, err := s.store.PrimaryReader.ReadFile("exd/root.exl"); err == nil && len(raw) > 0 {
-			exl := sqpack.ReadEXLFile(raw)
-			for _, e := range exl.Entries {
-				addName(e.Name)
+	all := s.allEXDSheetEntries()
+	matched := make([]string, 0, min(limit, len(all)))
+	for _, ent := range all {
+		if kw == "" || strings.Contains(ent.lower, kw) {
+			matched = append(matched, ent.orig)
+			if len(matched) >= limit {
+				break
 			}
 		}
-	}
-	if s.store.SchemasFS != nil {
-		if entries, err := fs.ReadDir(s.store.SchemasFS, "."); err == nil {
-			for _, ent := range entries {
-				if !ent.IsDir() && strings.HasSuffix(ent.Name(), ".yml") {
-					addName(strings.TrimSuffix(ent.Name(), ".yml"))
-				}
-			}
-		}
-	}
-
-	var matched []string
-	for low, orig := range nameSet {
-		if kw == "" || strings.Contains(low, kw) {
-			matched = append(matched, orig)
-		}
-	}
-	sort.Strings(matched)
-	if len(matched) > limit {
-		matched = matched[:limit]
 	}
 	return matched
 }

@@ -11,9 +11,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 const (
@@ -26,13 +26,109 @@ const (
 	textureHeaderSize   = 80
 )
 
-// sharedFlatePool 复用 flate 解压器实例，避免每次解压分块都分配 64KB+ 字典内存。
-var sharedFlatePool sync.Pool
+var (
+	// sharedFlatePool 复用 flate 解压器实例，避免每次解压分块都分配 64KB+ 字典内存。
+	sharedFlatePool sync.Pool
+	// sharedSpanPool 复用非 mmap 路径下的连续压缩区间读取缓冲。
+	sharedSpanPool sync.Pool
+)
+
+func borrowSpanBuf(n int) (*[]byte, []byte) {
+	var holder *[]byte
+	if v := sharedSpanPool.Get(); v != nil {
+		holder = v.(*[]byte)
+	} else {
+		holder = new([]byte)
+	}
+	if cap(*holder) < n {
+		*holder = make([]byte, n)
+	}
+	return holder, (*holder)[:n]
+}
+
+func releaseSpanBuf(holder *[]byte) {
+	if holder == nil || cap(*holder) > 8<<20 {
+		return
+	}
+	sharedSpanPool.Put(holder)
+}
 
 type indexEntry struct {
 	dataFileID uint32
 	offset     uint64
 	isSynonym  bool
+}
+
+// packedIndexEntry 为零指针紧凑有序索引项，按 hash 升序排列以支持零 GC 负担二分查找。
+type packedIndexEntry struct {
+	hash   uint64
+	packed uint32
+}
+
+func (p packedIndexEntry) unpack() indexEntry {
+	return indexEntry{
+		isSynonym:  (p.packed & 1) == 1,
+		dataFileID: (p.packed >> 1) & 7,
+		offset:     uint64(p.packed&^0xF) * 8,
+	}
+}
+
+// datSource 封装单个 .dat 文件的只读句柄及其可选只读 mmap 视图。
+type datSource struct {
+	f  *os.File
+	mm *mmapRegion
+}
+
+func (d *datSource) sliceView(off, n int64) ([]byte, bool) {
+	if d == nil || d.mm == nil || off < 0 || n < 0 {
+		return nil, false
+	}
+	end := off + n
+	if end < off || end > int64(len(d.mm.data)) {
+		return nil, false
+	}
+	return d.mm.data[off:end], true
+}
+
+func (d *datSource) readAt(buf []byte, off int64) (int, error) {
+	if d.mm != nil {
+		if off < 0 || off >= int64(len(d.mm.data)) {
+			return 0, io.EOF
+		}
+		n := copy(buf, d.mm.data[off:])
+		if n < len(buf) {
+			return n, io.EOF
+		}
+		return n, nil
+	}
+	return d.f.ReadAt(buf, off)
+}
+
+func (d *datSource) readAtFull(buf []byte, off int64) error {
+	n, err := d.readAt(buf, off)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	if n != len(buf) {
+		return fmt.Errorf("读取字节数不足: 期望 %d, 实际 %d", len(buf), n)
+	}
+	return nil
+}
+
+func (d *datSource) close() error {
+	if d == nil {
+		return nil
+	}
+	if d.mm != nil {
+		d.mm.close()
+		d.mm = nil
+	}
+	if d.f != nil {
+		err := d.f.Close()
+		d.f = nil
+		return err
+	}
+	return nil
 }
 
 type fileInfo struct {
@@ -59,15 +155,16 @@ type textureChunkInfo struct {
 
 // ArchiveReader 封装单个 SqPack 索引与对应 .dat 数据文件的只读访问器。
 type ArchiveReader struct {
-	prefix       string
-	useIndex2    bool
-	indexEntries map[uint64]indexEntry
+	prefix    string
+	useIndex2 bool
+	entries   []packedIndexEntry
 
-	mu          sync.RWMutex
-	dataHandles map[uint32]*os.File
+	mu        sync.Mutex
+	datSlots  [8]atomic.Pointer[datSource]
+	extraDats map[uint32]*datSource
 }
 
-// OpenArchive 以严格只读方式打开指定前缀的 .index 或 .index2 文件并加载哈希表。
+// OpenArchive 以严格只读方式打开指定前缀的 .index 或 .index2 文件并加载零指针有序索引表。
 func OpenArchive(prefix string, useIndex2 bool) (*ArchiveReader, error) {
 	ext := "index"
 	if useIndex2 {
@@ -83,14 +180,13 @@ func OpenArchive(prefix string, useIndex2 bool) (*ArchiveReader, error) {
 		return nil, fmt.Errorf("解析 SqPack 索引失败 (%s): %w", indexPath, err)
 	}
 	return &ArchiveReader{
-		prefix:       prefix,
-		useIndex2:    useIndex2,
-		indexEntries: entries,
-		dataHandles:  make(map[uint32]*os.File),
+		prefix:    prefix,
+		useIndex2: useIndex2,
+		entries:   entries,
 	}, nil
 }
 
-func parseIndexEntries(data []byte, useIndex2 bool) (map[uint64]indexEntry, error) {
+func parseIndexEntries(data []byte, useIndex2 bool) ([]packedIndexEntry, error) {
 	if len(data) < 2048 {
 		return nil, errors.New("索引文件体积过小")
 	}
@@ -114,8 +210,12 @@ func parseIndexEntries(data []byte, useIndex2 bool) (map[uint64]indexEntry, erro
 	if useIndex2 {
 		entrySize = 8
 	}
-	entries := make(map[uint64]indexEntry, len(section)/entrySize)
-	for pos := 0; pos+entrySize <= len(section); pos += entrySize {
+	count := len(section) / entrySize
+	entries := make([]packedIndexEntry, count)
+	sorted := true
+	var prevHash uint64
+	for i := 0; i < count; i++ {
+		pos := i * entrySize
 		var hash uint64
 		var packed uint32
 		if useIndex2 {
@@ -127,27 +227,44 @@ func parseIndexEntries(data []byte, useIndex2 bool) (map[uint64]indexEntry, erro
 			packed = binary.LittleEndian.Uint32(section[pos+8 : pos+12])
 			hash = (uint64(dirHash) << 32) | uint64(fileHash)
 		}
-		entries[hash] = indexEntry{
-			isSynonym:  (packed & 1) == 1,
-			dataFileID: (packed >> 1) & 7,
-			offset:     uint64(packed&^0xF) * 8,
+		if i > 0 && hash < prevHash {
+			sorted = false
 		}
+		prevHash = hash
+		entries[i] = packedIndexEntry{hash: hash, packed: packed}
+	}
+	if !sorted {
+		sort.Slice(entries, func(i, j int) bool { return entries[i].hash < entries[j].hash })
 	}
 	return entries, nil
 }
 
+func (a *ArchiveReader) lookupHash(h uint64) (indexEntry, bool) {
+	entries := a.entries
+	lo, hi := 0, len(entries)
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		if entries[mid].hash < h {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	if lo < len(entries) && entries[lo].hash == h {
+		return entries[lo].unpack(), true
+	}
+	return indexEntry{}, false
+}
+
 func (a *ArchiveReader) lookup(filePath string) (indexEntry, bool) {
 	if a.useIndex2 {
-		h := uint64(CalculateIndex2Hash(filePath))
-		e, ok := a.indexEntries[h]
-		return e, ok
+		return a.lookupHash(uint64(CalculateIndex2Hash(filePath)))
 	}
 	h, err := CalculateIndexHash(filePath)
 	if err != nil {
 		return indexEntry{}, false
 	}
-	e, ok := a.indexEntries[h]
-	return e, ok
+	return a.lookupHash(h)
 }
 
 // HasFile 检查指定资源路径是否存在于当前索引中。
@@ -156,26 +273,50 @@ func (a *ArchiveReader) HasFile(filePath string) bool {
 	return ok
 }
 
-func (a *ArchiveReader) getDataFile(id uint32) (*os.File, error) {
-	a.mu.RLock()
-	f, ok := a.dataHandles[id]
-	a.mu.RUnlock()
-	if ok {
-		return f, nil
+func (a *ArchiveReader) getDataSource(id uint32) (*datSource, error) {
+	if id < 8 {
+		if ds := a.datSlots[id].Load(); ds != nil {
+			return ds, nil
+		}
 	}
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if f, ok := a.dataHandles[id]; ok {
-		return f, nil
+	if id < 8 {
+		if ds := a.datSlots[id].Load(); ds != nil {
+			return ds, nil
+		}
+	} else if a.extraDats != nil {
+		if ds, ok := a.extraDats[id]; ok {
+			return ds, nil
+		}
 	}
 	dataPath := fmt.Sprintf("%s.dat%d", a.prefix, id)
 	f, err := os.Open(dataPath) // 严格只读打开
 	if err != nil {
 		return nil, fmt.Errorf("打开 SqPack 数据文件失败 (%s): %w", dataPath, err)
 	}
-	a.dataHandles[id] = f
-	return f, nil
+	ds := &datSource{
+		f:  f,
+		mm: mapFileReadOnly(f),
+	}
+	if id < 8 {
+		a.datSlots[id].Store(ds)
+	} else {
+		if a.extraDats == nil {
+			a.extraDats = make(map[uint32]*datSource)
+		}
+		a.extraDats[id] = ds
+	}
+	return ds, nil
+}
+
+func (a *ArchiveReader) getDataFile(id uint32) (*os.File, error) {
+	ds, err := a.getDataSource(id)
+	if err != nil {
+		return nil, err
+	}
+	return ds.f, nil
 }
 
 // ReadFile 从对应 .dat 文件读取并解压指定资源，找不到时返回 nil, nil。
@@ -184,12 +325,16 @@ func (a *ArchiveReader) ReadFile(filePath string) ([]byte, error) {
 	if !ok {
 		return nil, nil
 	}
-	f, err := a.getDataFile(entry.dataFileID)
+	return a.readEntry(entry, filePath)
+}
+
+func (a *ArchiveReader) readEntry(entry indexEntry, filePath string) ([]byte, error) {
+	ds, err := a.getDataSource(entry.dataFileID)
 	if err != nil {
 		return nil, err
 	}
 
-	fi, fiBuf, err := readFileInfo(f, int64(entry.offset))
+	fi, fiBuf, err := readFileInfoSource(ds, int64(entry.offset))
 	if err != nil {
 		return nil, fmt.Errorf("读取文件头失败 (%s): %w", filePath, err)
 	}
@@ -202,11 +347,11 @@ func (a *ArchiveReader) ReadFile(filePath string) ([]byte, error) {
 
 	switch fi.fileType {
 	case fileTypeStandard:
-		return readStandardFile(f, int64(entry.offset), fi, fiBuf)
+		return readStandardFileSource(ds, int64(entry.offset), fi, fiBuf)
 	case fileTypeModel:
-		return readModelFile(f, int64(entry.offset), fi)
+		return readModelFileSource(ds, int64(entry.offset), fi)
 	case fileTypeTexture:
-		return readTextureFile(f, int64(entry.offset), fi, fiBuf)
+		return readTextureFileSource(ds, int64(entry.offset), fi, fiBuf)
 	default:
 		return nil, fmt.Errorf("不支持的 SqPack 文件类型: %d (%s)", fi.fileType, filePath)
 	}
@@ -218,12 +363,16 @@ func (a *ArchiveReader) ReadFileDigest(filePath string) (rawSize uint32, md5Hex 
 	if !found {
 		return 0, "", false, nil
 	}
-	f, err := a.getDataFile(entry.dataFileID)
+	return a.readEntryDigest(entry, filePath)
+}
+
+func (a *ArchiveReader) readEntryDigest(entry indexEntry, filePath string) (rawSize uint32, md5Hex string, ok bool, err error) {
+	ds, err := a.getDataSource(entry.dataFileID)
 	if err != nil {
 		return 0, "", false, err
 	}
 
-	fi, fiBuf, err := readFileInfo(f, int64(entry.offset))
+	fi, fiBuf, err := readFileInfoSource(ds, int64(entry.offset))
 	if err != nil {
 		return 0, "", false, fmt.Errorf("读取文件头失败 (%s): %w", filePath, err)
 	}
@@ -231,13 +380,13 @@ func (a *ArchiveReader) ReadFileDigest(filePath string) (rawSize uint32, md5Hex 
 		return 0, "", false, nil
 	}
 	if fi.fileType == fileTypeStandard {
-		digest, err := hashStandardFileChunks(f, int64(entry.offset), fi, fiBuf)
+		digest, err := hashStandardFileChunks(ds.f, int64(entry.offset), fi, fiBuf)
 		if err != nil {
 			return 0, "", false, err
 		}
 		return fi.rawFileSize, digest, true, nil
 	}
-	raw, err := a.ReadFile(filePath)
+	raw, err := a.readEntry(entry, filePath)
 	if err != nil || len(raw) == 0 {
 		return 0, "", false, err
 	}
@@ -344,16 +493,23 @@ func hashStandardFileChunks(f *os.File, fileOffset int64, fi fileInfo, fiBuf []b
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// Close 关闭当前归档打开的所有只读文件句柄。
+// Close 关闭当前归档打开的所有只读文件句柄与内存映射视图。
 func (a *ArchiveReader) Close() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	var firstErr error
-	for id, f := range a.dataHandles {
-		if err := f.Close(); err != nil && firstErr == nil {
+	for i := range a.datSlots {
+		if ds := a.datSlots[i].Swap(nil); ds != nil {
+			if err := ds.close(); err != nil && firstErr == nil {
+				firstErr = err
+			}
+		}
+	}
+	for id, ds := range a.extraDats {
+		if err := ds.close(); err != nil && firstErr == nil {
 			firstErr = err
 		}
-		delete(a.dataHandles, id)
+		delete(a.extraDats, id)
 	}
 	return firstErr
 }
@@ -367,6 +523,25 @@ func readAtFull(f *os.File, buf []byte, off int64) error {
 		return fmt.Errorf("读取字节数不足: 期望 %d, 实际 %d", len(buf), n)
 	}
 	return nil
+}
+
+func readFileInfoSource(ds *datSource, offset int64) (fileInfo, []byte, error) {
+	if hdr, ok := ds.sliceView(offset, 24); ok {
+		fi := fileInfo{
+			size:               binary.LittleEndian.Uint32(hdr[0:4]),
+			fileType:           binary.LittleEndian.Uint32(hdr[4:8]),
+			rawFileSize:        binary.LittleEndian.Uint32(hdr[8:12]),
+			numberOfBlocks:     binary.LittleEndian.Uint32(hdr[12:16]),
+			usedNumberOfBlocks: binary.LittleEndian.Uint32(hdr[16:20]),
+		}
+		if fi.size == 0 {
+			return fi, nil, nil
+		}
+		if full, ok2 := ds.sliceView(offset, int64(fi.size)); ok2 {
+			return fi, full, nil
+		}
+	}
+	return readFileInfo(ds.f, offset)
 }
 
 func readFileInfo(f *os.File, offset int64) (fileInfo, []byte, error) {
@@ -428,6 +603,222 @@ func readDataChunk(f *os.File, offset int64) ([]byte, error) {
 		return nil, fmt.Errorf("解压数据块失败: %w", err)
 	}
 	return out, nil
+}
+
+func readStandardFileSource(ds *datSource, fileOffset int64, fi fileInfo, fiBuf []byte) ([]byte, error) {
+	if len(fiBuf) < 24 {
+		return nil, errors.New("标准文件头长度不足")
+	}
+	chunkCount := int(binary.LittleEndian.Uint32(fiBuf[20:24]))
+	pos := 24
+	if pos+chunkCount*8 > len(fiBuf) {
+		return nil, errors.New("标准文件分块表越界")
+	}
+
+	var maxEnd uint64
+	scanPos := pos
+	for i := 0; i < chunkCount; i++ {
+		off := binary.LittleEndian.Uint32(fiBuf[scanPos : scanPos+4])
+		comp := binary.LittleEndian.Uint16(fiBuf[scanPos+4 : scanPos+6])
+		if end := uint64(off) + uint64(comp); end > maxEnd {
+			maxEnd = end
+		}
+		scanPos += 8
+	}
+
+	baseOffset := fileOffset + int64(fi.size)
+	const maxSingleSpan = 32 << 20
+	if chunkCount > 0 && maxEnd > 0 && maxEnd <= maxSingleSpan {
+		span, mapped := ds.sliceView(baseOffset, int64(maxEnd))
+		var holder *[]byte
+		var readOK bool
+		if mapped {
+			readOK = true
+		} else {
+			holder, span = borrowSpanBuf(int(maxEnd))
+			readOK = ds.readAtFull(span, baseOffset) == nil
+		}
+		if readOK {
+			out := make([]byte, 0, fi.rawFileSize)
+			curPos := pos
+			allOK := true
+			for i := 0; i < chunkCount; i++ {
+				ciOff := int(binary.LittleEndian.Uint32(fiBuf[curPos : curPos+4]))
+				curPos += 8
+				if ciOff+16 > len(span) {
+					allOK = false
+					break
+				}
+				hdrSize := int(binary.LittleEndian.Uint32(span[ciOff : ciOff+4]))
+				compSize := int(binary.LittleEndian.Uint32(span[ciOff+8 : ciOff+12]))
+				uncompSize := int(binary.LittleEndian.Uint32(span[ciOff+12 : ciOff+16]))
+				dataStart := ciOff + hdrSize
+				if hdrSize < 16 {
+					allOK = false
+					break
+				}
+				if compSize == uncompressedChunkSz {
+					if dataStart+uncompSize > len(span) {
+						allOK = false
+						break
+					}
+					out = append(out, span[dataStart:dataStart+uncompSize]...)
+					continue
+				}
+				if dataStart+compSize > len(span) {
+					allOK = false
+					break
+				}
+				curLen := len(out)
+				if cap(out)-curLen < uncompSize {
+					grown := make([]byte, curLen, curLen+uncompSize)
+					copy(grown, out)
+					out = grown
+				}
+				dst := out[curLen : curLen+uncompSize]
+				if err := inflatePooled(&sharedFlatePool, span[dataStart:dataStart+compSize], dst); err != nil {
+					allOK = false
+					break
+				}
+				out = out[:curLen+uncompSize]
+			}
+			releaseSpanBuf(holder)
+			if allOK && uint32(len(out)) == fi.rawFileSize {
+				return out, nil
+			}
+		} else {
+			releaseSpanBuf(holder)
+		}
+	}
+	return readStandardFile(ds.f, fileOffset, fi, fiBuf)
+}
+
+func readTextureFileSource(ds *datSource, fileOffset int64, fi fileInfo, fiBuf []byte) ([]byte, error) {
+	if len(fiBuf) < 24 {
+		return nil, errors.New("贴图文件头长度不足")
+	}
+	chunkCount := int(binary.LittleEndian.Uint32(fiBuf[20:24]))
+	pos := 24
+	if pos+chunkCount*20 > len(fiBuf) {
+		return nil, errors.New("贴图文件分块表越界")
+	}
+
+	var stackChunks [16]textureChunkInfo
+	var chunks []textureChunkInfo
+	if chunkCount <= len(stackChunks) {
+		chunks = stackChunks[:chunkCount]
+	} else {
+		chunks = make([]textureChunkInfo, chunkCount)
+	}
+	subBlockTotal := 0
+	var maxEnd uint64 = textureHeaderSize
+	for i := 0; i < chunkCount; i++ {
+		chunks[i] = textureChunkInfo{
+			offset:           binary.LittleEndian.Uint32(fiBuf[pos : pos+4]),
+			compressedSize:   binary.LittleEndian.Uint32(fiBuf[pos+4 : pos+8]),
+			uncompressedSize: binary.LittleEndian.Uint32(fiBuf[pos+8 : pos+12]),
+			blockOffset:      binary.LittleEndian.Uint32(fiBuf[pos+12 : pos+16]),
+			blockCount:       binary.LittleEndian.Uint32(fiBuf[pos+16 : pos+20]),
+		}
+		if end := uint64(chunks[i].offset) + uint64(chunks[i].compressedSize); end > maxEnd {
+			maxEnd = end
+		}
+		subBlockTotal += int(chunks[i].blockCount)
+		pos += 20
+	}
+
+	if pos+subBlockTotal*2 > len(fiBuf) {
+		return nil, errors.New("贴图子块大小表越界")
+	}
+	var stackBS [64]uint16
+	var blockSizes []uint16
+	if subBlockTotal <= len(stackBS) {
+		blockSizes = stackBS[:subBlockTotal]
+	} else {
+		blockSizes = make([]uint16, subBlockTotal)
+	}
+	for i := 0; i < subBlockTotal; i++ {
+		blockSizes[i] = binary.LittleEndian.Uint16(fiBuf[pos : pos+2])
+		pos += 2
+	}
+
+	baseOffset := fileOffset + int64(fi.size)
+	const maxTexSpan = 32 << 20
+	if maxEnd <= maxTexSpan {
+		span, mapped := ds.sliceView(baseOffset, int64(maxEnd))
+		var holder *[]byte
+		readOK := mapped
+		if !mapped {
+			holder, span = borrowSpanBuf(int(maxEnd))
+			readOK = ds.readAtFull(span, baseOffset) == nil
+		}
+		if readOK && len(span) >= textureHeaderSize {
+			out := make([]byte, textureHeaderSize, fi.rawFileSize)
+			copy(out, span[:textureHeaderSize])
+			allOK := true
+			for _, ci := range chunks {
+				start := int(ci.blockOffset)
+				end := start + int(ci.blockCount)
+				if end > len(blockSizes) {
+					allOK = false
+					break
+				}
+				subOff := int(ci.offset)
+				for _, bsz := range blockSizes[start:end] {
+					if subOff+16 > len(span) {
+						allOK = false
+						break
+					}
+					hdrSize := int(binary.LittleEndian.Uint32(span[subOff : subOff+4]))
+					compSize := int(binary.LittleEndian.Uint32(span[subOff+8 : subOff+12]))
+					uncompSize := int(binary.LittleEndian.Uint32(span[subOff+12 : subOff+16]))
+					dataStart := subOff + hdrSize
+					if hdrSize < 16 {
+						allOK = false
+						break
+					}
+					if compSize == uncompressedChunkSz {
+						if dataStart+uncompSize > len(span) {
+							allOK = false
+							break
+						}
+						out = append(out, span[dataStart:dataStart+uncompSize]...)
+					} else {
+						if dataStart+compSize > len(span) {
+							allOK = false
+							break
+						}
+						curLen := len(out)
+						if cap(out)-curLen < uncompSize {
+							grown := make([]byte, curLen, curLen+uncompSize)
+							copy(grown, out)
+							out = grown
+						}
+						if err := inflatePooled(&sharedFlatePool, span[dataStart:dataStart+compSize], out[curLen:curLen+uncompSize]); err != nil {
+							allOK = false
+							break
+						}
+						out = out[:curLen+uncompSize]
+					}
+					subOff += int(bsz)
+				}
+				if !allOK {
+					break
+				}
+			}
+			releaseSpanBuf(holder)
+			if allOK && uint32(len(out)) == fi.rawFileSize {
+				return out, nil
+			}
+		} else {
+			releaseSpanBuf(holder)
+		}
+	}
+	return readTextureFile(ds.f, fileOffset, fi, fiBuf)
+}
+
+func readModelFileSource(ds *datSource, fileOffset int64, fi fileInfo) ([]byte, error) {
+	return readModelFile(ds.f, fileOffset, fi)
 }
 
 func readStandardFile(f *os.File, fileOffset int64, fi fileInfo, fiBuf []byte) ([]byte, error) {
@@ -762,8 +1153,6 @@ var sqPackCategoryIDs = map[string]int{
 	"debug":       19,
 }
 
-var expansionRe = regexp.MustCompile(`^ex(\d+)$`)
-
 type parsedResourcePath struct {
 	path        string
 	repository  string
@@ -772,29 +1161,82 @@ type parsedResourcePath struct {
 }
 
 func parseResourcePath(resourcePath string) (parsedResourcePath, error) {
-	p := strings.ToLower(strings.TrimSpace(strings.ReplaceAll(resourcePath, "\\", "/")))
-	parts := strings.Split(p, "/")
-	if len(parts) < 2 || strings.ContainsRune(p, 0) {
+	// 零正则、零 strings.Split 快速规范化路径
+	s := strings.TrimSpace(resourcePath)
+	if s == "" || strings.IndexByte(s, 0) >= 0 {
 		return parsedResourcePath{}, fmt.Errorf("无效的资源路径: %s", resourcePath)
 	}
-	for _, part := range parts {
-		if part == "" || part == "." || part == ".." {
-			return parsedResourcePath{}, fmt.Errorf("无效的资源路径: %s", resourcePath)
+	var stack [128]byte
+	var buf []byte
+	if len(s) <= len(stack) {
+		buf = stack[:len(s)]
+	} else {
+		buf = make([]byte, len(s))
+	}
+	needAlloc := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '\\' {
+			c = '/'
+			needAlloc = true
+		} else if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+			needAlloc = true
+		}
+		buf[i] = c
+	}
+	var p string
+	if needAlloc {
+		p = string(buf)
+	} else {
+		p = s
+	}
+
+	segCount := 0
+	var seg0, seg1 string
+	start := 0
+	for i := 0; i <= len(p); i++ {
+		if i == len(p) || p[i] == '/' {
+			part := p[start:i]
+			if part == "" || part == "." || part == ".." {
+				return parsedResourcePath{}, fmt.Errorf("无效的资源路径: %s", resourcePath)
+			}
+			if segCount == 0 {
+				seg0 = part
+			} else if segCount == 1 {
+				seg1 = part
+			}
+			segCount++
+			start = i + 1
 		}
 	}
-	catID, ok := sqPackCategoryIDs[parts[0]]
+	if segCount < 2 {
+		return parsedResourcePath{}, fmt.Errorf("无效的资源路径: %s", resourcePath)
+	}
+	catID, ok := sqPackCategoryIDs[seg0]
 	if !ok {
-		return parsedResourcePath{}, fmt.Errorf("未知的 SqPack 资源分类: %s", parts[0])
+		return parsedResourcePath{}, fmt.Errorf("未知的 SqPack 资源分类: %s", seg0)
 	}
 	repo := "ffxiv"
 	expID := 0
-	if m := expansionRe.FindStringSubmatch(parts[1]); m != nil {
-		repo = parts[1]
-		n, err := strconv.Atoi(m[1])
-		if err != nil || n > 255 {
-			return parsedResourcePath{}, fmt.Errorf("无效的资料片仓库: %s", repo)
+	if len(seg1) >= 3 && seg1[0] == 'e' && seg1[1] == 'x' {
+		allDigits := true
+		n := 0
+		for i := 2; i < len(seg1); i++ {
+			d := seg1[i]
+			if d < '0' || d > '9' {
+				allDigits = false
+				break
+			}
+			n = n*10 + int(d-'0')
 		}
-		expID = n
+		if allDigits {
+			if n > 255 {
+				return parsedResourcePath{}, fmt.Errorf("无效的资料片仓库: %s", seg1)
+			}
+			repo = seg1
+			expID = n
+		}
 	}
 	return parsedResourcePath{
 		path:        p,
@@ -828,7 +1270,7 @@ func isNilFileReader(r FileReader) bool {
 type GameReader struct {
 	gamePath string
 
-	mu           sync.Mutex
+	mu           sync.RWMutex
 	repositories map[string][]string
 	candidates   map[string][]archiveCandidate
 	archives     map[string]*ArchiveReader
@@ -850,14 +1292,14 @@ func (g *GameReader) GamePath() string {
 }
 
 func (g *GameReader) getCandidates(directory, stem string) ([]archiveCandidate, error) {
-	key := filepath.Join(directory, stem)
-	g.mu.Lock()
+	key := directory + "\x00" + stem
+	g.mu.RLock()
 	if cands, ok := g.candidates[key]; ok {
-		g.mu.Unlock()
+		g.mu.RUnlock()
 		return cands, nil
 	}
 	files, listed := g.repositories[directory]
-	g.mu.Unlock()
+	g.mu.RUnlock()
 
 	if !listed {
 		entries, err := os.ReadDir(directory)
@@ -910,12 +1352,12 @@ func (g *GameReader) getCandidates(directory, stem string) ([]archiveCandidate, 
 }
 
 func (g *GameReader) getArchive(cand archiveCandidate) (*ArchiveReader, error) {
-	g.mu.Lock()
+	g.mu.RLock()
 	if ar, ok := g.archives[cand.prefix]; ok {
-		g.mu.Unlock()
+		g.mu.RUnlock()
 		return ar, nil
 	}
-	g.mu.Unlock()
+	g.mu.RUnlock()
 
 	opened, err := OpenArchive(cand.prefix+".win32", cand.useIndex2)
 	if err != nil {
@@ -933,51 +1375,56 @@ func (g *GameReader) getArchive(cand archiveCandidate) (*ArchiveReader, error) {
 	return opened, nil
 }
 
-func (g *GameReader) locate(resourcePath string) (*ArchiveReader, string, error) {
+func (g *GameReader) locateEntry(resourcePath string) (*ArchiveReader, indexEntry, string, error) {
 	parsed, err := parseResourcePath(resourcePath)
 	if err != nil {
-		return nil, "", err
+		return nil, indexEntry{}, "", err
 	}
 	directory := filepath.Join(g.gamePath, "sqpack", parsed.repository)
 	stem := fmt.Sprintf("%02x%02x", parsed.categoryID, parsed.expansionID)
 	cands, err := g.getCandidates(directory, stem)
 	if err != nil {
-		return nil, "", err
+		return nil, indexEntry{}, "", err
 	}
 	for _, cand := range cands {
 		ar, err := g.getArchive(cand)
 		if err != nil {
-			return nil, "", err
+			return nil, indexEntry{}, "", err
 		}
-		if ar.HasFile(parsed.path) {
-			return ar, parsed.path, nil
+		if entry, ok := ar.lookup(parsed.path); ok {
+			return ar, entry, parsed.path, nil
 		}
 	}
-	return nil, "", nil
+	return nil, indexEntry{}, "", nil
+}
+
+func (g *GameReader) locate(resourcePath string) (*ArchiveReader, string, error) {
+	ar, _, normPath, err := g.locateEntry(resourcePath)
+	return ar, normPath, err
 }
 
 // ReadFile 读取并解压游戏内指定虚拟路径资源；文件不存在时返回 nil, nil。
 func (g *GameReader) ReadFile(resourcePath string) ([]byte, error) {
-	ar, normPath, err := g.locate(resourcePath)
+	ar, entry, normPath, err := g.locateEntry(resourcePath)
 	if err != nil || ar == nil {
 		return nil, err
 	}
-	return ar.ReadFile(normPath)
+	return ar.readEntry(entry, normPath)
 }
 
 // HasFile 检查游戏内指定虚拟路径资源是否存在。
 func (g *GameReader) HasFile(resourcePath string) (bool, error) {
-	ar, _, err := g.locate(resourcePath)
+	ar, _, _, err := g.locateEntry(resourcePath)
 	return ar != nil, err
 }
 
 // ReadFileDigest 计算游戏内指定虚拟路径资源的大小与内容 MD5 摘要；文件不存在或为空时返回 ok=false。
 func (g *GameReader) ReadFileDigest(resourcePath string) (rawSize uint32, md5Hex string, ok bool, err error) {
-	ar, normPath, err := g.locate(resourcePath)
+	ar, entry, normPath, err := g.locateEntry(resourcePath)
 	if err != nil || ar == nil {
 		return 0, "", false, err
 	}
-	return ar.ReadFileDigest(normPath)
+	return ar.readEntryDigest(entry, normPath)
 }
 
 // Close 释放所有已打开的只读归档句柄与索引缓存。

@@ -302,6 +302,11 @@ func LoadSheetWithSchema(reader FileReader, schemasFS fs.FS, sheetName string, p
 
 // LoadSubrowSheetWithSchema 读取子行表并按 EXDSchema YAML 自动对齐列名。
 func LoadSubrowSheetWithSchema(reader FileReader, schemasFS fs.FS, sheetName string, preferredLang Language) (*SchemaSubrowSheet, error) {
+	return LoadSubrowSheetWithSchemaCols(reader, schemasFS, sheetName, preferredLang, nil)
+}
+
+// LoadSubrowSheetWithSchemaCols 读取子行表并按 EXDSchema YAML 自动对齐列名；neededFields 非空时仅解包所需列。
+func LoadSubrowSheetWithSchemaCols(reader FileReader, schemasFS fs.FS, sheetName string, preferredLang Language, neededFields []string) (*SchemaSubrowSheet, error) {
 	if isNilFileReader(reader) || schemasFS == nil {
 		return &SchemaSubrowSheet{Rows: make(map[int][]SubRow), Cols: make(map[string]int)}, nil
 	}
@@ -322,8 +327,12 @@ func LoadSubrowSheetWithSchema(reader FileReader, schemasFS fs.FS, sheetName str
 		return nil, err
 	}
 	_, colIndex := AlignEXHColumns(exh, flatNames)
+	colSlice := resolveNeededColumnIndexes(colIndex, neededFields)
+	if len(neededFields) > 0 && len(colSlice) == 0 {
+		return &SchemaSubrowSheet{Rows: make(map[int][]SubRow), Cols: colIndex}, nil
+	}
 
-	rows, err := loadSubrowSheetWithEXH(reader, lower, exh, preferredLang, nil)
+	rows, err := loadSubrowSheetWithEXH(reader, lower, exh, preferredLang, colSlice)
 	if err != nil {
 		return nil, err
 	}

@@ -187,30 +187,70 @@ func (a *App) favoriteMusicAll() []gamedata.MusicEntry {
 	return out
 }
 
+// favoriteCounts 单趟统计各分类有效收藏数（不拷贝任何实体大结构体数组）。
 func (a *App) favoriteCounts() favoriteTabCounts {
-	items := a.favoriteItemsAll()
-	quests := a.favoriteQuestsAll()
-	leves := a.favoriteLevesAll()
-	achs := a.favoriteAchievementsAll()
-	duties := a.favoriteDutiesAll()
-	mounts := a.favoriteMountsAll()
-	comps := a.favoriteCompanionsAll()
-	cards := a.favoriteTripleTriadAll()
-	actions := a.favoriteActionsAll()
-	musics := a.favoriteMusicAll()
-	return favoriteTabCounts{
-		total:       len(items) + len(quests) + len(leves) + len(achs) + len(duties) + len(mounts) + len(comps) + len(cards) + len(actions) + len(musics),
-		item:        len(items),
-		quest:       len(quests),
-		leve:        len(leves),
-		achievement: len(achs),
-		duty:        len(duties),
-		mount:       len(mounts),
-		companion:   len(comps),
-		tripletriad: len(cards),
-		action:      len(actions),
-		music:       len(musics),
+	var c favoriteTabCounts
+	if a.service == nil {
+		return c
 	}
+	st := a.service.Store()
+	for _, rec := range a.records.Favorites {
+		switch rec.Kind {
+		case config.RecordKindItem:
+			if st != nil {
+				if _, ok := st.ItemSummaryByID[rec.ID]; ok {
+					c.item++
+					c.total++
+				}
+			}
+		case config.RecordKindQuest:
+			if a.service.GetQuestDetail(rec.ID) != nil {
+				c.quest++
+				c.total++
+			}
+		case config.RecordKindLeve:
+			if a.service.GetLeveDetail(rec.ID) != nil {
+				c.leve++
+				c.total++
+			}
+		case config.RecordKindAchievement:
+			if a.service.GetAchievementDetail(rec.ID) != nil {
+				c.achievement++
+				c.total++
+			}
+		case config.RecordKindDuty:
+			if a.service.GetDutyDetail(rec.ID) != nil {
+				c.duty++
+				c.total++
+			}
+		case config.RecordKindMount:
+			if a.service.GetMountDetail(rec.ID) != nil {
+				c.mount++
+				c.total++
+			}
+		case config.RecordKindCompanion:
+			if a.service.GetCompanionDetail(rec.ID) != nil {
+				c.companion++
+				c.total++
+			}
+		case config.RecordKindTripleTriadCard:
+			if a.service.GetTripleTriadCardDetail(rec.ID) != nil {
+				c.tripletriad++
+				c.total++
+			}
+		case config.RecordKindAction:
+			if a.service.GetActionDetail(rec.ID, 0) != nil {
+				c.action++
+				c.total++
+			}
+		default:
+			if config.IsMusicRecordKind(rec.Kind) && a.service.GetMusicDetail(config.MusicKindOfRecord(rec.Kind), rec.ID) != nil {
+				c.music++
+				c.total++
+			}
+		}
+	}
+	return c
 }
 
 func (a *App) filteredFavoriteItems() ([]gamedata.ItemSummary, int) {

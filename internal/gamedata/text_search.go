@@ -229,6 +229,48 @@ type TextSearchIndex struct {
 
 	cacheMu sync.Mutex
 	cache   *textSearchCacheEntry
+
+	// 面向 AI 术语翻译的首双字 bigram 倒排索引（懒构建，仅覆盖 Core + 精选术语表，消除每次翻译全表扫描 100~200 万条）
+	glossaryBigramOnce sync.Once
+	glossaryBigramIdx  map[uint64][]uint32
+}
+
+// ensureGlossaryBigramIndex 懒构建覆盖术语表记录的首双字 bigram 倒排表，查询复杂度 O(原文长度)。
+func (idx *TextSearchIndex) ensureGlossaryBigramIndex() map[uint64][]uint32 {
+	idx.glossaryBigramOnce.Do(func() {
+		m := make(map[uint64][]uint32, 32768)
+		for i := range idx.records {
+			rec := idx.records[i]
+			if (rec.flags&textFlagInternalKey) != 0 || (rec.flags&textFlagLocalized) == 0 {
+				continue
+			}
+			if rec.runeCount < 2 || rec.runeCount > 40 {
+				continue
+			}
+			sh := &idx.sheets[rec.sheetIdx]
+			if sh.scope != TextScopeCore && !isGlossaryExtraSheet(sh.lowerName) {
+				continue
+			}
+			var foldBytes []byte
+			if (rec.flags & textFlagFoldSameAsText) != 0 {
+				foldBytes = idx.textBlob[rec.textOff : rec.textOff+rec.textLen]
+			} else {
+				foldBytes = idx.foldBlob[rec.foldOff : rec.foldOff+rec.foldLen]
+			}
+			if len(foldBytes) < 2 {
+				continue
+			}
+			r0, sz0 := utf8.DecodeRune(foldBytes)
+			if sz0 >= len(foldBytes) {
+				continue
+			}
+			r1, _ := utf8.DecodeRune(foldBytes[sz0:])
+			bg := (uint64(uint32(r0)) << 32) | uint64(uint32(r1))
+			m[bg] = append(m[bg], uint32(i))
+		}
+		idx.glossaryBigramIdx = m
+	})
+	return idx.glossaryBigramIdx
 }
 
 const invHighFreqSentinel uint32 = 0xFFFFFFFF
@@ -1344,10 +1386,12 @@ func (idx *TextSearchIndex) executeSearch(
 		targetSheetIdx = sIdx
 	}
 
-	// 1. 通过 BMP 直寻址倒排索引寻找最稀有字符对应的候选文档列表
+	// 1. 通过 BMP 直寻址倒排索引寻找最稀有的前 2 个字符倒排表，长度较大时求交集将候选集再缩小 5~20 倍
 	var candidates []uint32
+	var secondCand []uint32
 	hasCandidates := false
 	bestCount := uint32(0)
+	secondCount := uint32(0)
 
 	for _, r := range parsed.UniqueRunes {
 		if unicode.IsSpace(r) {
@@ -1372,10 +1416,25 @@ func (idx *TextSearchIndex) executeSearch(
 				return nil, nil, nil
 			}
 		}
+		postings := idx.invPostings[sp.off : sp.off+sp.count]
 		if !hasCandidates || sp.count < bestCount {
+			if hasCandidates {
+				secondCand = candidates
+				secondCount = bestCount
+			}
 			bestCount = sp.count
-			candidates = idx.invPostings[sp.off : sp.off+sp.count]
+			candidates = postings
 			hasCandidates = true
+		} else if len(secondCand) == 0 || sp.count < secondCount {
+			secondCand = postings
+			secondCount = sp.count
+		}
+	}
+	// 当存在第 2 个倒排表且最小候选集超过 64 条时，使用跳步/双指针归并求交集
+	if hasCandidates && len(secondCand) > 0 && len(candidates) > 64 {
+		candidates = intersectSortedUint32(candidates, secondCand)
+		if len(candidates) == 0 {
+			return nil, nil, nil
 		}
 	}
 
@@ -2996,23 +3055,29 @@ type parallelEXHMeta struct {
 
 type parallelEXDPage struct {
 	data       []byte
-	rowOffsets map[uint32]uint32
+	indexCount int
 	dataOffset int
 	variant    uint8
 	columns    []sqpack.EXHColumn
+}
+
+type parallelInFlight struct {
+	done chan struct{}
 }
 
 type textParallelCache struct {
 	mu       sync.Mutex
 	exhMap   map[string]*parallelEXHMeta
 	exhOrder []string
+	exhFly   map[string]*parallelInFlight
 	exdMap   map[string]*parallelEXDPage
 	exdOrder []string
+	exdFly   map[string]*parallelInFlight
 }
 
 const (
 	maxParallelEXHCache = 512
-	maxParallelEXDCache = 512
+	maxParallelEXDCache = 192
 )
 
 func (s *Service) ensureParallelCache() *textParallelCache {
@@ -3021,7 +3086,9 @@ func (s *Service) ensureParallelCache() *textParallelCache {
 	if s.textParallel == nil {
 		s.textParallel = &textParallelCache{
 			exhMap: make(map[string]*parallelEXHMeta, 128),
+			exhFly: make(map[string]*parallelInFlight, 16),
 			exdMap: make(map[string]*parallelEXDPage, 128),
+			exdFly: make(map[string]*parallelInFlight, 16),
 		}
 	}
 	return s.textParallel
@@ -3137,12 +3204,24 @@ func (s *Service) lookupParallelCellText(langCode, sheetName, sheetLower string,
 	cache := s.ensureParallelCache()
 	exhKey := normCode + "\x00" + sheetLower
 
-	cache.mu.Lock()
-	meta, ok := cache.exhMap[exhKey]
-	cache.mu.Unlock()
+	var meta *parallelEXHMeta
+	for {
+		cache.mu.Lock()
+		if m, ok := cache.exhMap[exhKey]; ok {
+			meta = m
+			cache.mu.Unlock()
+			break
+		}
+		if fly, busy := cache.exhFly[exhKey]; busy {
+			cache.mu.Unlock()
+			<-fly.done
+			continue
+		}
+		fly := &parallelInFlight{done: make(chan struct{})}
+		cache.exhFly[exhKey] = fly
+		cache.mu.Unlock()
 
-	if !ok {
-		meta = s.loadParallelEXHMeta(reader, sheetName, sheetLower, langEnum)
+		loaded := s.loadParallelEXHMeta(reader, sheetName, sheetLower, langEnum)
 		cache.mu.Lock()
 		if _, dup := cache.exhMap[exhKey]; !dup {
 			if len(cache.exhOrder) >= maxParallelEXHCache {
@@ -3151,9 +3230,13 @@ func (s *Service) lookupParallelCellText(langCode, sheetName, sheetLower string,
 				delete(cache.exhMap, oldest)
 			}
 			cache.exhOrder = append(cache.exhOrder, exhKey)
-			cache.exhMap[exhKey] = meta
+			cache.exhMap[exhKey] = loaded
 		}
+		delete(cache.exhFly, exhKey)
+		close(fly.done)
+		meta = loaded
 		cache.mu.Unlock()
+		break
 	}
 	if meta == nil || meta.exh == nil || !meta.isLocalized {
 		return ""
@@ -3190,12 +3273,24 @@ func (s *Service) lookupParallelCellText(langCode, sheetName, sheetLower string,
 	}
 
 	exdKey := fmt.Sprintf("%s\x00%s\x00%d", normCode, sheetLower, pageStartID)
-	cache.mu.Lock()
-	page, hasPage := cache.exdMap[exdKey]
-	cache.mu.Unlock()
+	var page *parallelEXDPage
+	for {
+		cache.mu.Lock()
+		if p, ok := cache.exdMap[exdKey]; ok {
+			page = p
+			cache.mu.Unlock()
+			break
+		}
+		if fly, busy := cache.exdFly[exdKey]; busy {
+			cache.mu.Unlock()
+			<-fly.done
+			continue
+		}
+		fly := &parallelInFlight{done: make(chan struct{})}
+		cache.exdFly[exdKey] = fly
+		cache.mu.Unlock()
 
-	if !hasPage {
-		page = loadParallelEXDPage(reader, sheetLower, pageStartID, meta.langSuffix, meta.exh)
+		loaded := loadParallelEXDPage(reader, sheetLower, pageStartID, meta.langSuffix, meta.exh)
 		cache.mu.Lock()
 		if _, dup := cache.exdMap[exdKey]; !dup {
 			if len(cache.exdOrder) >= maxParallelEXDCache {
@@ -3204,9 +3299,13 @@ func (s *Service) lookupParallelCellText(langCode, sheetName, sheetLower string,
 				delete(cache.exdMap, oldest)
 			}
 			cache.exdOrder = append(cache.exdOrder, exdKey)
-			cache.exdMap[exdKey] = page
+			cache.exdMap[exdKey] = loaded
 		}
+		delete(cache.exdFly, exdKey)
+		close(fly.done)
+		page = loaded
 		cache.mu.Unlock()
+		break
 	}
 	if page == nil {
 		return ""
@@ -3282,26 +3381,96 @@ func loadParallelEXDPage(reader *sqpack.GameReader, sheetLower string, startID u
 	if 32+indexSize > len(data) {
 		return nil
 	}
-	count := indexSize / 8
-	offs := make(map[uint32]uint32, count)
-	pos := 32
-	for i := 0; i < count; i++ {
-		rid := binary.BigEndian.Uint32(data[pos : pos+4])
-		off := binary.BigEndian.Uint32(data[pos+4 : pos+8])
-		offs[rid] = off
-		pos += 8
-	}
+	// EXD 索引表本身按 rowID 升序排列，直接二分检索省去每页数千条目的 map[uint32]uint32 堆分配
 	return &parallelEXDPage{
 		data:       data,
-		rowOffsets: offs,
+		indexCount: indexSize / 8,
 		dataOffset: int(exh.DataOffset),
 		variant:    exh.Variant,
 		columns:    exh.Columns,
 	}
 }
 
+// intersectSortedUint32 使用双指针与跳步加速对两个升序文档 ID 倒排表求交集。
+func intersectSortedUint32(small, large []uint32) []uint32 {
+	if len(small) > len(large) {
+		small, large = large, small
+	}
+	if len(small) == 0 {
+		return nil
+	}
+	out := make([]uint32, 0, min(len(small), 1024))
+	// 当两表长度差距超过 8 倍时采用指数跳步二分（Galloping Search），显著减少扫描步数
+	if len(large) >= len(small)*8 {
+		j := 0
+		for _, target := range small {
+			if j >= len(large) {
+				break
+			}
+			if large[j] < target {
+				step := 1
+				for j+step < len(large) && large[j+step] < target {
+					j += step
+					step <<= 1
+				}
+				lo, hi := j, min(len(large), j+step+1)
+				for lo < hi {
+					mid := int(uint(lo+hi) >> 1)
+					if large[mid] < target {
+						lo = mid + 1
+					} else {
+						hi = mid
+					}
+				}
+				j = lo
+			}
+			if j < len(large) && large[j] == target {
+				out = append(out, target)
+				j++
+			}
+		}
+		return out
+	}
+	i, j := 0, 0
+	for i < len(small) && j < len(large) {
+		a, b := small[i], large[j]
+		if a == b {
+			out = append(out, a)
+			i++
+			j++
+		} else if a < b {
+			i++
+		} else {
+			j++
+		}
+	}
+	return out
+}
+
+func (p *parallelEXDPage) lookupRowOffset(rowID uint32) (uint32, bool) {
+	lo, hi := 0, p.indexCount
+	data := p.data
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		pos := 32 + mid*8
+		rid := binary.BigEndian.Uint32(data[pos : pos+4])
+		if rid < rowID {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	if lo < p.indexCount {
+		pos := 32 + lo*8
+		if binary.BigEndian.Uint32(data[pos:pos+4]) == rowID {
+			return binary.BigEndian.Uint32(data[pos+4 : pos+8]), true
+		}
+	}
+	return 0, false
+}
+
 func (p *parallelEXDPage) readStringBytes(rowID uint32, subRowID int, colIdx int) []byte {
-	hdrOff, ok := p.rowOffsets[rowID]
+	hdrOff, ok := p.lookupRowOffset(rowID)
 	if !ok || int(hdrOff)+6 > len(p.data) || colIdx < 0 || colIdx >= len(p.columns) {
 		return nil
 	}

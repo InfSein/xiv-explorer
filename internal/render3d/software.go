@@ -160,7 +160,8 @@ func (r *SoftwareRenderer) Render(scene *model3d.Scene, cam OrbitCamera, opts Re
 		}
 	}
 
-	// 3. 多核水平分带并行光栅化（每个协程独占若干行，零锁竞争）
+	// 3. 多核水平分带并行光栅化（预计算帧级恒定光照基矢，每个协程独占若干行，零锁竞争）
+	lights := computeFrameLightBasis(eye, cam.Target)
 	rasterPass := func(tris []triTask, transparent bool) {
 		if len(tris) == 0 {
 			return
@@ -183,7 +184,7 @@ func (r *SoftwareRenderer) Render(scene *model3d.Scene, cam OrbitCamera, opts Re
 					}
 					sy0 := max(t.minY, y0)
 					sy1 := min(t.maxY, y1-1)
-					rasterTriangleBand(img, r.zbuf, w, t, sy0, sy1, eye, cam.Target, opts.DarkTheme, transparent)
+					rasterTriangleBand(img, r.zbuf, w, t, sy0, sy1, eye, lights, opts.DarkTheme, transparent)
 				}
 			}(yStart, yEnd)
 		}
@@ -238,100 +239,145 @@ func renderStudioBackground(img *image.RGBA, w, h int, dark bool) {
 	}
 }
 
+// frameLightBasis 预计算每帧恒定的三点柔光箱方向基矢，避免软光栅每像素重复执行 5 次 Sqrt。
+type frameLightBasis struct {
+	key  [3]float32
+	fill [3]float32
+	rim  [3]float32
+}
+
+var linearToSRGBLUT [4096]float32
+
+func init() {
+	for i := range linearToSRGBLUT {
+		c := float32(i) / 4095.0
+		if c <= 0.0031308 {
+			linearToSRGBLUT[i] = c * 12.92
+		} else {
+			linearToSRGBLUT[i] = float32(1.055*math.Pow(float64(c), 1.0/2.4) - 0.055)
+		}
+	}
+}
+
+func computeFrameLightBasis(eye, camTarget [3]float32) frameLightBasis {
+	camFwd := norm3(sub3(camTarget, eye))
+	worldUp := [3]float32{0, 1, 0}
+	if math.Abs(float64(camFwd[1])) > 0.96 {
+		worldUp = [3]float32{0, 0, 1}
+	}
+	camRight := norm3(cross3(camFwd, worldUp))
+	camUp := cross3(camRight, camFwd)
+	camFront := [3]float32{-camFwd[0], -camFwd[1], -camFwd[2]}
+	return frameLightBasis{
+		key: norm3([3]float32{
+			camFront[0]*0.72 + camRight[0]*0.46 + camUp[0]*0.52,
+			camFront[1]*0.72 + camRight[1]*0.46 + camUp[1]*0.52,
+			camFront[2]*0.72 + camRight[2]*0.46 + camUp[2]*0.52,
+		}),
+		fill: norm3([3]float32{
+			camFront[0]*0.60 - camRight[0]*0.74 + camUp[0]*0.28,
+			camFront[1]*0.60 - camRight[1]*0.74 + camUp[1]*0.28,
+			camFront[2]*0.60 - camRight[2]*0.74 + camUp[2]*0.28,
+		}),
+		rim: norm3([3]float32{
+			-camFront[0]*0.66 - camRight[0]*0.40 + camUp[0]*0.63,
+			-camFront[1]*0.66 - camRight[1]*0.40 + camUp[1]*0.63,
+			-camFront[2]*0.66 - camRight[2]*0.40 + camUp[2]*0.63,
+		}),
+	}
+}
+
 func rasterTriangleBand(
 	img *image.RGBA,
 	zbuf []float32,
 	w int,
 	t *triTask,
 	yStart, yEnd int,
-	eye, camTarget [3]float32,
+	eye [3]float32,
+	lights frameLightBasis,
 	dark bool,
 	transparent bool,
 ) {
 	invArea := 1.0 / t.area
 	v0, v1, v2 := t.v0, t.v1, t.v2
+	// 增量边缘方程步进：内层每像素仅需 3 次加法，免去 6 次浮点乘法
+	dw0dx := v2.sy - v1.sy
+	dw1dx := v0.sy - v2.sy
+	dw2dx := v1.sy - v0.sy
+	px0 := float32(t.minX) + 0.5
 	for y := yStart; y <= yEnd; y++ {
 		py := float32(y) + 0.5
 		rowOff := y * img.Stride
 		zRow := y * w
+		w0 := edgeFn(v1.sx, v1.sy, v2.sx, v2.sy, px0, py)
+		w1 := edgeFn(v2.sx, v2.sy, v0.sx, v0.sy, px0, py)
+		w2 := edgeFn(v0.sx, v0.sy, v1.sx, v1.sy, px0, py)
 		for x := t.minX; x <= t.maxX; x++ {
-			px := float32(x) + 0.5
-			w0 := edgeFn(v1.sx, v1.sy, v2.sx, v2.sy, px, py)
-			if w0 < 0 {
-				continue
-			}
-			w1 := edgeFn(v2.sx, v2.sy, v0.sx, v0.sy, px, py)
-			if w1 < 0 {
-				continue
-			}
-			w2 := edgeFn(v0.sx, v0.sy, v1.sx, v1.sy, px, py)
-			if w2 < 0 {
-				continue
-			}
-			b0, b1, b2 := w0*invArea, w1*invArea, w2*invArea
-			z := b0*v0.sz + b1*v1.sz + b2*v2.sz
-			if z < 0 || z > zbuf[zRow+x] {
-				continue
-			}
+			if w0 >= 0 && w1 >= 0 && w2 >= 0 {
+				b0, b1, b2 := w0*invArea, w1*invArea, w2*invArea
+				z := b0*v0.sz + b1*v1.sz + b2*v2.sz
+				if z >= 0 && z <= zbuf[zRow+x] {
+					// 透视矫正插值
+					pw0, pw1, pw2 := b0*v0.invW, b1*v1.invW, b2*v2.invW
+					invSum := 1.0 / (pw0 + pw1 + pw2 + 1e-12)
+					c0, c1, c2 := pw0*invSum, pw1*invSum, pw2*invSum
 
-			// 透视矫正插值
-			pw0, pw1, pw2 := b0*v0.invW, b1*v1.invW, b2*v2.invW
-			invSum := 1.0 / (pw0 + pw1 + pw2 + 1e-12)
-			c0, c1, c2 := pw0*invSum, pw1*invSum, pw2*invSum
+					wpos := [3]float32{
+						c0*v0.wpos[0] + c1*v1.wpos[0] + c2*v2.wpos[0],
+						c0*v0.wpos[1] + c1*v1.wpos[1] + c2*v2.wpos[1],
+						c0*v0.wpos[2] + c1*v1.wpos[2] + c2*v2.wpos[2],
+					}
+					wnorm := norm3([3]float32{
+						c0*v0.wnorm[0] + c1*v1.wnorm[0] + c2*v2.wnorm[0],
+						c0*v0.wnorm[1] + c1*v1.wnorm[1] + c2*v2.wnorm[1],
+						c0*v0.wnorm[2] + c1*v1.wnorm[2] + c2*v2.wnorm[2],
+					})
+					uv := [2]float32{
+						c0*v0.uv[0] + c1*v1.uv[0] + c2*v2.uv[0],
+						c0*v0.uv[1] + c1*v1.uv[1] + c2*v2.uv[1],
+					}
+					uv1 := [2]float32{
+						c0*v0.uv1[0] + c1*v1.uv1[0] + c2*v2.uv1[0],
+						c0*v0.uv1[1] + c1*v1.uv1[1] + c2*v2.uv1[1],
+					}
+					vcol := [4]float32{
+						c0*v0.vcol[0] + c1*v1.vcol[0] + c2*v2.vcol[0],
+						c0*v0.vcol[1] + c1*v1.vcol[1] + c2*v2.vcol[1],
+						c0*v0.vcol[2] + c1*v1.vcol[2] + c2*v2.vcol[2],
+						c0*v0.vcol[3] + c1*v1.vcol[3] + c2*v2.vcol[3],
+					}
 
-			wpos := [3]float32{
-				c0*v0.wpos[0] + c1*v1.wpos[0] + c2*v2.wpos[0],
-				c0*v0.wpos[1] + c1*v1.wpos[1] + c2*v2.wpos[1],
-				c0*v0.wpos[2] + c1*v1.wpos[2] + c2*v2.wpos[2],
-			}
-			wnorm := norm3([3]float32{
-				c0*v0.wnorm[0] + c1*v1.wnorm[0] + c2*v2.wnorm[0],
-				c0*v0.wnorm[1] + c1*v1.wnorm[1] + c2*v2.wnorm[1],
-				c0*v0.wnorm[2] + c1*v1.wnorm[2] + c2*v2.wnorm[2],
-			})
-			uv := [2]float32{
-				c0*v0.uv[0] + c1*v1.uv[0] + c2*v2.uv[0],
-				c0*v0.uv[1] + c1*v1.uv[1] + c2*v2.uv[1],
-			}
-			uv1 := [2]float32{
-				c0*v0.uv1[0] + c1*v1.uv1[0] + c2*v2.uv1[0],
-				c0*v0.uv1[1] + c1*v1.uv1[1] + c2*v2.uv1[1],
-			}
-			vcol := [4]float32{
-				c0*v0.vcol[0] + c1*v1.vcol[0] + c2*v2.vcol[0],
-				c0*v0.vcol[1] + c1*v1.vcol[1] + c2*v2.vcol[1],
-				c0*v0.vcol[2] + c1*v1.vcol[2] + c2*v2.vcol[2],
-				c0*v0.vcol[3] + c1*v1.vcol[3] + c2*v2.vcol[3],
-			}
-
-			col, alpha, ok := shadeSoftwarePixel(t.mat, wpos, wnorm, uv, uv1, vcol, eye, camTarget, t.frontFace, dark)
-			if !ok {
-				continue
-			}
-
-			o := rowOff + x*4
-			if t.mat != nil && t.mat.IsMultiplyBlend {
-				img.Pix[o] = byte(clamp32((float32(img.Pix[o])/255.0)*col[0], 0, 1) * 255)
-				img.Pix[o+1] = byte(clamp32((float32(img.Pix[o+1])/255.0)*col[1], 0, 1) * 255)
-				img.Pix[o+2] = byte(clamp32((float32(img.Pix[o+2])/255.0)*col[2], 0, 1) * 255)
-				if img.Pix[o+3] == 0 {
-					img.Pix[o+3] = 255
+					col, alpha, ok := shadeSoftwarePixel(t.mat, wpos, wnorm, uv, uv1, vcol, eye, lights, t.frontFace, dark)
+					if ok {
+						o := rowOff + x*4
+						if t.mat != nil && t.mat.IsMultiplyBlend {
+							img.Pix[o] = byte(clamp32((float32(img.Pix[o])/255.0)*col[0], 0, 1) * 255)
+							img.Pix[o+1] = byte(clamp32((float32(img.Pix[o+1])/255.0)*col[1], 0, 1) * 255)
+							img.Pix[o+2] = byte(clamp32((float32(img.Pix[o+2])/255.0)*col[2], 0, 1) * 255)
+							if img.Pix[o+3] == 0 {
+								img.Pix[o+3] = 255
+							}
+						} else if transparent && alpha < 0.99 {
+							invA := 1.0 - alpha
+							img.Pix[o] = byte(clamp32(col[0]*alpha+float32(img.Pix[o])/255.0*invA, 0, 1) * 255)
+							img.Pix[o+1] = byte(clamp32(col[1]*alpha+float32(img.Pix[o+1])/255.0*invA, 0, 1) * 255)
+							img.Pix[o+2] = byte(clamp32(col[2]*alpha+float32(img.Pix[o+2])/255.0*invA, 0, 1) * 255)
+							if img.Pix[o+3] == 0 {
+								img.Pix[o+3] = byte(clamp32(alpha, 0, 1) * 255)
+							}
+						} else {
+							zbuf[zRow+x] = z
+							img.Pix[o] = byte(clamp32(col[0], 0, 1) * 255)
+							img.Pix[o+1] = byte(clamp32(col[1], 0, 1) * 255)
+							img.Pix[o+2] = byte(clamp32(col[2], 0, 1) * 255)
+							img.Pix[o+3] = 255
+						}
+					}
 				}
-			} else if transparent && alpha < 0.99 {
-				invA := 1.0 - alpha
-				img.Pix[o] = byte(clamp32(col[0]*alpha+float32(img.Pix[o])/255.0*invA, 0, 1) * 255)
-				img.Pix[o+1] = byte(clamp32(col[1]*alpha+float32(img.Pix[o+1])/255.0*invA, 0, 1) * 255)
-				img.Pix[o+2] = byte(clamp32(col[2]*alpha+float32(img.Pix[o+2])/255.0*invA, 0, 1) * 255)
-				if img.Pix[o+3] == 0 {
-					img.Pix[o+3] = byte(clamp32(alpha, 0, 1) * 255)
-				}
-			} else {
-				zbuf[zRow+x] = z
-				img.Pix[o] = byte(clamp32(col[0], 0, 1) * 255)
-				img.Pix[o+1] = byte(clamp32(col[1], 0, 1) * 255)
-				img.Pix[o+2] = byte(clamp32(col[2], 0, 1) * 255)
-				img.Pix[o+3] = 255
 			}
+			w0 += dw0dx
+			w1 += dw1dx
+			w2 += dw2dx
 		}
 	}
 }
@@ -398,7 +444,8 @@ func shadeSoftwarePixel(
 	wpos, N [3]float32,
 	uv, uv1 [2]float32,
 	vcol [4]float32,
-	eye, camTarget [3]float32,
+	eye [3]float32,
+	lights frameLightBasis,
 	frontFace bool,
 	dark bool,
 ) ([3]float32, float32, bool) {
@@ -623,31 +670,10 @@ func shadeSoftwarePixel(
 	}
 	V := norm3(sub3(eye, wpos))
 
-	// 相机联动三点柔光箱布光
-	camFwd := norm3(sub3(camTarget, eye))
-	worldUp := [3]float32{0, 1, 0}
-	if math.Abs(float64(camFwd[1])) > 0.96 {
-		worldUp = [3]float32{0, 0, 1}
-	}
-	camRight := norm3(cross3(camFwd, worldUp))
-	camUp := cross3(camRight, camFwd)
-	camFront := [3]float32{-camFwd[0], -camFwd[1], -camFwd[2]}
-
-	Lkey := norm3([3]float32{
-		camFront[0]*0.72 + camRight[0]*0.46 + camUp[0]*0.52,
-		camFront[1]*0.72 + camRight[1]*0.46 + camUp[1]*0.52,
-		camFront[2]*0.72 + camRight[2]*0.46 + camUp[2]*0.52,
-	})
-	Lfill := norm3([3]float32{
-		camFront[0]*0.60 - camRight[0]*0.74 + camUp[0]*0.28,
-		camFront[1]*0.60 - camRight[1]*0.74 + camUp[1]*0.28,
-		camFront[2]*0.60 - camRight[2]*0.74 + camUp[2]*0.28,
-	})
-	Lrim := norm3([3]float32{
-		-camFront[0]*0.66 - camRight[0]*0.40 + camUp[0]*0.63,
-		-camFront[1]*0.66 - camRight[1]*0.40 + camUp[1]*0.63,
-		-camFront[2]*0.66 - camRight[2]*0.40 + camUp[2]*0.63,
-	})
+	// 使用帧级预计算的相机联动三点柔光箱方向基矢
+	Lkey := lights.key
+	Lfill := lights.fill
+	Lrim := lights.rim
 
 	wrap := float32(0.08)
 	if m.ShaderKind == model3d.ShaderSkin {
@@ -701,11 +727,7 @@ func shadeSoftwarePixel(
 	var out [3]float32
 	for k := 0; k < 3; k++ {
 		c := clamp32(hdr[k], 0, 1)
-		if c <= 0.0031308 {
-			out[k] = c * 12.92
-		} else {
-			out[k] = float32(1.055*math.Pow(float64(c), 1.0/2.4) - 0.055)
-		}
+		out[k] = linearToSRGBLUT[int(c*4095.0+0.5)]
 	}
 	return out, clamp32(alpha, 0, 1), true
 }

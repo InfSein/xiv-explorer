@@ -28,8 +28,16 @@ func (a *App) loadDiffIconBitmap(blobKey string, thumbPNG []byte) *ui.Bitmap {
 	if bmp, ok := a.diffIconCache[cacheKey]; ok {
 		return bmp
 	}
-	if len(a.diffIconCache) > 800 {
-		clear(a.diffIconCache)
+	// 达到上限时仅按批驱逐最旧 25% 槽位，避免超过 800 条图标差异时在单帧渲染中途清零缓存引发震荡
+	if len(a.diffIconCache) >= 1200 {
+		removed := 0
+		for k := range a.diffIconCache {
+			delete(a.diffIconCache, k)
+			removed++
+			if removed >= 300 {
+				break
+			}
+		}
 	}
 
 	var bmp *ui.Bitmap

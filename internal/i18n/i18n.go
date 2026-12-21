@@ -4,8 +4,8 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
-	"sync"
 )
 
 // Lang 表示受支持的应用界面语言代码。
@@ -36,31 +36,75 @@ var SupportedLangs = []LangOption{
 var localeFiles embed.FS
 
 var (
-	catalogOnce sync.Once
-	catalogs    map[Lang]map[string]string
-	catalogErr  error
+	// catalogs 保留各语言原始词表（供单元测试校验全量键对齐），mergedCatalogs 为预合并回退链的运行时零开销只读表。
+	catalogs       map[Lang]map[string]string
+	mergedCatalogs [3]map[string]string
+	catalogErr     error
+
+	secondaryZH = []Lang{LangJA, LangEN}
+	secondaryJA = []Lang{LangEN}
+	secondaryEN = []Lang{LangJA}
 )
 
-func loadCatalogs() {
-	catalogOnce.Do(func() {
-		loaded := make(map[Lang]map[string]string, len(SupportedLangs))
-		for _, opt := range SupportedLangs {
-			path := fmt.Sprintf("locales/%s.json", opt.Code)
-			raw, err := localeFiles.ReadFile(path)
-			if err != nil {
-				catalogErr = fmt.Errorf("read locale file %s: %w", path, err)
-				return
-			}
-			var m map[string]string
-			if err := json.Unmarshal(raw, &m); err != nil {
-				catalogErr = fmt.Errorf("parse locale file %s: %w", path, err)
-				return
-			}
-			loaded[opt.Code] = m
+func langIndex(lang Lang) int {
+	switch lang {
+	case LangZH:
+		return 0
+	case LangJA:
+		return 1
+	case LangEN:
+		return 2
+	default:
+		switch NormalizeLang(string(lang)) {
+		case LangZH:
+			return 0
+		case LangJA:
+			return 1
+		default:
+			return 2
 		}
-		catalogs = loaded
-	})
+	}
 }
+
+func init() {
+	loaded := make(map[Lang]map[string]string, len(SupportedLangs))
+	var rawMaps [3]map[string]string
+	for _, opt := range SupportedLangs {
+		path := "locales/" + string(opt.Code) + ".json"
+		raw, err := localeFiles.ReadFile(path)
+		if err != nil {
+			catalogErr = fmt.Errorf("read locale file %s: %w", path, err)
+			return
+		}
+		var m map[string]string
+		if err := json.Unmarshal(raw, &m); err != nil {
+			catalogErr = fmt.Errorf("parse locale file %s: %w", path, err)
+			return
+		}
+		loaded[opt.Code] = m
+		rawMaps[langIndex(opt.Code)] = m
+	}
+	catalogs = loaded
+	// 预先将回退链（当前语言 -> EN -> ZH）合并到各语言表，使运行时 T() 只需 1 次 map 查找
+	enMap := rawMaps[2]
+	zhMap := rawMaps[0]
+	for idx := range rawMaps {
+		base := rawMaps[idx]
+		merged := make(map[string]string, max(len(base), len(enMap), len(zhMap)))
+		for k, v := range zhMap {
+			merged[k] = v
+		}
+		for k, v := range enMap {
+			merged[k] = v
+		}
+		for k, v := range base {
+			merged[k] = v
+		}
+		mergedCatalogs[idx] = merged
+	}
+}
+
+func loadCatalogs() {}
 
 // ParseLang 将语言标签或配置字符串规范化为受支持的 Lang。
 func ParseLang(tag string) (Lang, bool) {
@@ -140,56 +184,93 @@ func BCP47Tag(lang Lang) string {
 // SecondaryDataLangs 返回当前界面语言下数据详情应展示的副语言代码列表：
 // 中文 -> 日语 + 英语；日语 -> 仅英语；英语 -> 仅日语。
 func SecondaryDataLangs(lang Lang) []Lang {
-	switch NormalizeLang(string(lang)) {
-	case LangZH:
-		return []Lang{LangJA, LangEN}
-	case LangJA:
-		return []Lang{LangEN}
+	switch langIndex(lang) {
+	case 0:
+		return secondaryZH
+	case 1:
+		return secondaryJA
 	default:
-		return []Lang{LangJA}
+		return secondaryEN
 	}
 }
 
-// T 获取指定语言下的静态翻译文本；缺失键时依次回退至英语、中文或键名本身。
+// T 获取指定语言下的静态翻译文本；缺失键时已在 init 预合并回退至英语、中文或键名本身。
 func T(lang Lang, key string) string {
-	loadCatalogs()
-	norm := NormalizeLang(string(lang))
-	if m, ok := catalogs[norm]; ok {
+	if m := mergedCatalogs[langIndex(lang)]; m != nil {
 		if v, ok := m[key]; ok {
 			return v
-		}
-	}
-	if norm != LangEN {
-		if m, ok := catalogs[LangEN]; ok {
-			if v, ok := m[key]; ok {
-				return v
-			}
-		}
-	}
-	if norm != LangZH {
-		if m, ok := catalogs[LangZH]; ok {
-			if v, ok := m[key]; ok {
-				return v
-			}
 		}
 	}
 	return key
 }
 
 // Tf 获取带命名占位符替换（如 {name}）的本地化文本。
-// pairs 按 key, value 成对传入，例如 Tf(lang, "item.count", "count", "10")。
+// 采用单趟扫描直接写入 strings.Builder，避免每次调用构造 strings.NewReplacer 与多余装箱分配。
 func Tf(lang Lang, key string, pairs ...any) string {
 	tmpl := T(lang, key)
-	if len(pairs) < 2 {
+	if len(pairs) < 2 || strings.IndexByte(tmpl, '{') < 0 {
 		return tmpl
 	}
-	args := make([]string, 0, len(pairs))
-	for i := 0; i+1 < len(pairs); i += 2 {
-		k := fmt.Sprint(pairs[i])
-		v := fmt.Sprint(pairs[i+1])
-		args = append(args, "{"+k+"}", v)
+	var b strings.Builder
+	b.Grow(len(tmpl) + 16)
+	var numBuf [32]byte
+	i := 0
+	for i < len(tmpl) {
+		open := strings.IndexByte(tmpl[i:], '{')
+		if open < 0 {
+			b.WriteString(tmpl[i:])
+			break
+		}
+		b.WriteString(tmpl[i : i+open])
+		start := i + open + 1
+		closeRel := strings.IndexByte(tmpl[start:], '}')
+		if closeRel < 0 {
+			b.WriteString(tmpl[i+open:])
+			break
+		}
+		placeholder := tmpl[start : start+closeRel]
+		matched := false
+		for p := 0; p+1 < len(pairs); p += 2 {
+			var pk string
+			if s, ok := pairs[p].(string); ok {
+				pk = s
+			} else {
+				pk = fmt.Sprint(pairs[p])
+			}
+			if pk != placeholder {
+				continue
+			}
+			switch v := pairs[p+1].(type) {
+			case string:
+				b.WriteString(v)
+			case int:
+				b.Write(strconv.AppendInt(numBuf[:0], int64(v), 10))
+			case int64:
+				b.Write(strconv.AppendInt(numBuf[:0], v, 10))
+			case int32:
+				b.Write(strconv.AppendInt(numBuf[:0], int64(v), 10))
+			case uint:
+				b.Write(strconv.AppendUint(numBuf[:0], uint64(v), 10))
+			case uint64:
+				b.Write(strconv.AppendUint(numBuf[:0], v, 10))
+			case uint32:
+				b.Write(strconv.AppendUint(numBuf[:0], uint64(v), 10))
+			case float64:
+				b.Write(strconv.AppendFloat(numBuf[:0], v, 'f', -1, 64))
+			case bool:
+				b.Write(strconv.AppendBool(numBuf[:0], v))
+			default:
+				b.WriteString(fmt.Sprint(v))
+			}
+			matched = true
+			break
+		}
+		if !matched {
+			b.WriteString(tmpl[i+open : start+closeRel+1])
+		}
+		i = start + closeRel + 1
 	}
-	return strings.NewReplacer(args...).Replace(tmpl)
+	return b.String()
 }
 
 func appendUniqueEnvTags(dst []string, raw string, splitColon bool) []string {

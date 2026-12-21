@@ -12,8 +12,29 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/egoist/mygo/netproxy"
 )
+
+var (
+	sharedAITransportOnce sync.Once
+	sharedAITransport     *http.Transport
+)
+
+func getSharedAITransport() *http.Transport {
+	sharedAITransportOnce.Do(func() {
+		tr := netproxy.Transport().Clone()
+		tr.MaxIdleConns = 32
+		tr.MaxIdleConnsPerHost = 16
+		tr.IdleConnTimeout = 90 * time.Second
+		tr.TLSHandshakeTimeout = 15 * time.Second
+		tr.ResponseHeaderTimeout = 120 * time.Second
+		sharedAITransport = tr
+	})
+	return sharedAITransport
+}
 
 // Config 描述 OpenAI 兼容接口的连接参数。
 type Config struct {
@@ -28,22 +49,15 @@ type Client struct {
 	httpClient *http.Client
 }
 
-// NewClient 创建 AI 客户端实例（自动继承系统代理）。
+// NewClient 创建 AI 客户端实例（复用共享连接池并自动继承 Windows/macOS 系统代理）。
 func NewClient(cfg Config) *Client {
-	transport := &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
-		MaxIdleConns:          16,
-		IdleConnTimeout:       90 * time.Second,
-		TLSHandshakeTimeout:   15 * time.Second,
-		ResponseHeaderTimeout: 120 * time.Second,
-	}
 	return &Client{
 		cfg: Config{
 			BaseURL: strings.TrimSpace(cfg.BaseURL),
 			APIKey:  strings.TrimSpace(cfg.APIKey),
 			Model:   strings.TrimSpace(cfg.Model),
 		},
-		httpClient: &http.Client{Transport: transport},
+		httpClient: &http.Client{Transport: getSharedAITransport()},
 	}
 }
 
@@ -502,33 +516,39 @@ func readSSEChatStream(ctx context.Context, r io.Reader, onDelta func(StreamDelt
 		reasoningBuf strings.Builder
 		finishReason string
 		modelName    string
-		tcByIdx      = make(map[int]*ToolCall)
-		maxTCIdx     = -1
-		rawFallback  bytes.Buffer
-		sawSSE       bool
 	)
+	type tcBuilder struct {
+		id   string
+		typ  string
+		name strings.Builder
+		args strings.Builder
+	}
+	tcByIdx := make(map[int]*tcBuilder)
+	maxTCIdx := -1
+	var rawFallback bytes.Buffer
+	sawSSE := false
 
 	for {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		line, err := reader.ReadString('\n')
-		if len(line) > 0 {
-			trimmed := strings.TrimSpace(line)
+		lineBytes, err := reader.ReadBytes('\n')
+		if len(lineBytes) > 0 {
+			trimmed := bytes.TrimSpace(lineBytes)
 			if !sawSSE && rawFallback.Len() < 1<<20 {
-				rawFallback.WriteString(line)
+				rawFallback.Write(lineBytes)
 			}
-			if strings.HasPrefix(trimmed, "data:") {
+			if bytes.HasPrefix(trimmed, []byte("data:")) {
 				sawSSE = true
-				data := strings.TrimSpace(strings.TrimPrefix(trimmed, "data:"))
-				if data == "" {
+				data := bytes.TrimSpace(trimmed[5:])
+				if len(data) == 0 {
 					continue
 				}
-				if data == "[DONE]" {
+				if bytes.Equal(data, []byte("[DONE]")) {
 					break
 				}
 				var chunk sseChatChunk
-				if uErr := json.Unmarshal([]byte(data), &chunk); uErr != nil {
+				if uErr := json.Unmarshal(data, &chunk); uErr != nil {
 					continue
 				}
 				if chunk.Model != "" {
@@ -559,22 +579,22 @@ func readSSEChatStream(ctx context.Context, r io.Reader, onDelta func(StreamDelt
 					if idx > maxTCIdx {
 						maxTCIdx = idx
 					}
-					tc := tcByIdx[idx]
-					if tc == nil {
-						tc = &ToolCall{Type: "function"}
-						tcByIdx[idx] = tc
+					tb := tcByIdx[idx]
+					if tb == nil {
+						tb = &tcBuilder{typ: "function"}
+						tcByIdx[idx] = tb
 					}
 					if tcDelta.ID != "" {
-						tc.ID = tcDelta.ID
+						tb.id = tcDelta.ID
 					}
 					if tcDelta.Type != "" {
-						tc.Type = tcDelta.Type
+						tb.typ = tcDelta.Type
 					}
 					if tcDelta.Function.Name != "" {
-						tc.Function.Name += tcDelta.Function.Name
+						tb.name.WriteString(tcDelta.Function.Name)
 					}
 					if tcDelta.Function.Arguments != "" {
-						tc.Function.Arguments += tcDelta.Function.Arguments
+						tb.args.WriteString(tcDelta.Function.Arguments)
 					}
 				}
 			}
@@ -601,11 +621,19 @@ func readSSEChatStream(ctx context.Context, r io.Reader, onDelta func(StreamDelt
 	var toolCalls []ToolCall
 	if maxTCIdx >= 0 {
 		for i := 0; i <= maxTCIdx; i++ {
-			if tc, ok := tcByIdx[i]; ok && tc != nil && tc.Function.Name != "" {
-				if tc.ID == "" {
-					tc.ID = fmt.Sprintf("call_%d", i)
+			if tb, ok := tcByIdx[i]; ok && tb != nil && tb.name.Len() > 0 {
+				id := tb.id
+				if id == "" {
+					id = fmt.Sprintf("call_%d", i)
 				}
-				toolCalls = append(toolCalls, *tc)
+				toolCalls = append(toolCalls, ToolCall{
+					ID:   id,
+					Type: tb.typ,
+					Function: ToolCallFunction{
+						Name:      tb.name.String(),
+						Arguments: tb.args.String(),
+					},
+				})
 			}
 		}
 	}

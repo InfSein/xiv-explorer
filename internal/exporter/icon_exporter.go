@@ -2,6 +2,7 @@ package exporter
 
 import (
 	"archive/zip"
+	"bufio"
 	"context"
 	"errors"
 	"image/png"
@@ -85,9 +86,42 @@ func (s *IconService) Cancel() bool {
 	return false
 }
 
-// CountMatchingTasks 统计符合给定导出选项的 PNG 导出文件总数，用于界面实时预览规模。
+// CountMatchingTasks 零路径分配统计符合给定导出选项的 PNG 导出文件总数，用于界面实时预览规模。
 func (s *IconService) CountMatchingTasks(opts IconExportOptions) int {
-	return len(s.collectTasks(opts))
+	if s == nil || s.gameSvc == nil || s.gameSvc.Store() == nil {
+		return 0
+	}
+	if !opts.IncludeStandard && !opts.IncludeHR1 {
+		return 0
+	}
+	store := s.gameSvc.Store()
+	sourceIcons := store.SnapshotIconsForExport(opts.GroupID)
+	if len(sourceIcons) == 0 {
+		return 0
+	}
+	var variantFilter map[string]bool
+	if len(opts.Variants) > 0 {
+		variantFilter = make(map[string]bool, len(opts.Variants))
+		for _, v := range opts.Variants {
+			norm := strings.Trim(strings.ToLower(strings.TrimSpace(v)), "/")
+			variantFilter[norm] = true
+		}
+	}
+	count := 0
+	for _, ic := range sourceIcons {
+		for _, v := range ic.Variants {
+			if variantFilter != nil && !variantFilter[v.Variant] {
+				continue
+			}
+			if opts.IncludeStandard && v.HasStd && s.gameSvc.ResolveIconVariantSource(ic.ID, v.Variant, false) != nil {
+				count++
+			}
+			if opts.IncludeHR1 && v.HasHR1 && s.gameSvc.ResolveIconVariantSource(ic.ID, v.Variant, true) != nil {
+				count++
+			}
+		}
+	}
+	return count
 }
 
 func (s *IconService) collectTasks(opts IconExportOptions) []iconExportTask {
@@ -205,17 +239,21 @@ func (s *IconService) StartExportToDirectory(outputDir string, opts IconExportOp
 
 		var processed atomic.Int64
 		var errCount atomic.Int64
-		lastNotify := time.Now()
+		var lastNotifyNs atomic.Int64
+		lastNotifyNs.Store(time.Now().UnixNano())
 
 		updateProgress := func(file string, force bool) {
 			done := int(processed.Load())
+			nowNs := time.Now().UnixNano()
+			prevNs := lastNotifyNs.Load()
+			if !force && done < total && (nowNs-prevNs < int64(120*time.Millisecond) || !lastNotifyNs.CompareAndSwap(prevNs, nowNs)) {
+				return
+			}
 			errs := int(errCount.Load())
 
 			s.mu.Lock()
 			// 并发 worker 完成顺序不定，确保进度计数与百分比严格单调递增不回退
-			if done < s.progress.ProcessedTasks {
-				done = s.progress.ProcessedTasks
-			} else {
+			if done >= s.progress.ProcessedTasks {
 				s.progress.CurrentFile = file
 				s.progress.ProcessedTasks = done
 				pct := 0
@@ -225,14 +263,10 @@ func (s *IconService) StartExportToDirectory(outputDir string, opts IconExportOp
 				s.progress.Percent = pct
 			}
 			s.progress.ErrorCount = errs
-			shouldEmit := force || time.Since(lastNotify) >= 120*time.Millisecond || done == total
-			if shouldEmit {
-				lastNotify = time.Now()
-			}
 			snap := *s.progress
 			s.mu.Unlock()
 
-			if shouldEmit && onUpdate != nil {
+			if onUpdate != nil {
 				onUpdate(snap)
 			}
 		}
@@ -348,7 +382,8 @@ func (s *IconService) StartExportToZipFile(zipPath string, opts IconExportOption
 			s.failProgress(err, onUpdate)
 			return
 		}
-		zw := zip.NewWriter(outFile)
+		bw := bufio.NewWriterSize(outFile, 512*1024)
+		zw := zip.NewWriter(bw)
 
 		type encodedResult struct {
 			relPath string
@@ -474,6 +509,11 @@ func (s *IconService) StartExportToZipFile(zipPath string, opts IconExportOption
 		}
 
 		if err := zw.Close(); err != nil {
+			_ = outFile.Close()
+			s.failProgress(err, onUpdate)
+			return
+		}
+		if err := bw.Flush(); err != nil {
 			_ = outFile.Close()
 			s.failProgress(err, onUpdate)
 			return

@@ -676,6 +676,41 @@ func (l *Loader) appendMDLToScene(scene *Scene, p mdlLoadParams) error {
 			}
 		}
 
+		// 每网格预解析一次骨骼矩阵数组（并预乘 deform * skin 复合矩阵），将每顶点 ~8 次字符串 map 查表降为 0 次
+		hasDeform := len(p.deformMats) > 0 && len(dm.BoneNames) > 0
+		hasSkin := len(p.skinMats) > 0
+		var bonePalette []sqpack.Mat3x4
+		var skinFallback sqpack.Mat3x4
+		hasSkinFB := false
+		if hasSkin && p.fallbackBone != "" {
+			skinFallback, hasSkinFB = p.skinMats[p.fallbackBone]
+		}
+		if hasDeform || hasSkin {
+			bonePalette = make([]sqpack.Mat3x4, len(dm.BoneNames))
+			for bi, name := range dm.BoneNames {
+				m := sqpack.Mat3x4Identity()
+				if hasDeform {
+					if dmMat, ok := p.deformMats[name]; ok {
+						m = dmMat
+					}
+				}
+				if hasSkin {
+					sm := sqpack.Mat3x4Identity()
+					if sMat, ok := p.skinMats[name]; ok {
+						sm = sMat
+					} else if hasSkinFB {
+						sm = skinFallback
+					}
+					if hasDeform {
+						m = sqpack.Mul3x4(sm, m)
+					} else {
+						m = sm
+					}
+				}
+				bonePalette[bi] = m
+			}
+		}
+
 		flipUV1X := mat.DecalTex != nil && p.character.FacePaintFlipped
 		verts := make([]Vertex, len(dm.Vertices))
 		for vi, sv := range dm.Vertices {
@@ -684,17 +719,12 @@ func (l *Loader) appendMDLToScene(scene *Scene, p mdlLoadParams) error {
 			binormDir := [3]float32{sv.Tangent[0], sv.Tangent[1], sv.Tangent[2]}
 			flowDir := [3]float32{sv.Tangent2[0], sv.Tangent2[1], sv.Tangent2[2]}
 
-			// 1. PBD 骨骼体型变形（不同种族穿戴装备自动贴合体型）
-			if len(p.deformMats) > 0 && len(dm.BoneNames) > 0 {
-				pos, norm, binormDir, flowDir = applySkeletonMatrices(pos, norm, binormDir, flowDir, sv.BoneIndices, sv.BoneWeights, dm.BoneNames, p.deformMats, "")
+			// 单趟预解析骨骼数组蒙皮（同时包含 PBD 体型变形与站姿蒙皮，零 map 查表）
+			if hasDeform || hasSkin {
+				pos, norm, binormDir, flowDir = applySkeletonPalette(pos, norm, binormDir, flowDir, sv.BoneIndices, sv.BoneWeights, bonePalette, skinFallback, hasSkinFB)
 			}
 
-			// 2. 原生待机站姿蒙皮（.sklb + idle.pap 第 0 帧）
-			if len(p.skinMats) > 0 {
-				pos, norm, binormDir, flowDir = applySkeletonMatrices(pos, norm, binormDir, flowDir, sv.BoneIndices, sv.BoneWeights, dm.BoneNames, p.skinMats, p.fallbackBone)
-			}
-
-			// 3. 世界/部件局部变换（家具子部件、宠物缩放、武器挂载）
+			// 世界/部件局部变换（家具子部件、宠物缩放、武器挂载）
 			if p.worldXform != nil {
 				pos = p.worldXform.TransformPoint(pos)
 				norm = normalizeVec3(p.worldXform.TransformDir(norm))
@@ -770,40 +800,32 @@ func computeHiddenAttrBitmask(attrs []string, imcAttrMask uint16, facialFeatures
 	return hidden
 }
 
-func applySkeletonMatrices(
+func applySkeletonPalette(
 	pos, norm, binorm, flow [3]float32,
 	boneIdx [4]uint8,
 	boneW [4]float32,
-	boneNames []string,
-	mats map[string]sqpack.Mat3x4,
-	fallbackBone string,
+	palette []sqpack.Mat3x4,
+	fbMat sqpack.Mat3x4,
+	hasFB bool,
 ) ([3]float32, [3]float32, [3]float32, [3]float32) {
 	var outPos, outNorm, outBin, outFlow [3]float32
 	var totalW float32
-	var fbMat sqpack.Mat3x4
-	hasFB := false
-	if fallbackBone != "" {
-		fbMat, hasFB = mats[fallbackBone]
-	}
-
-	resolveBoneMat := func(bi int) sqpack.Mat3x4 {
-		if bi < len(boneNames) {
-			if dm, ok := mats[boneNames[bi]]; ok {
-				return dm
-			}
-		}
-		if hasFB {
-			return fbMat
-		}
-		return sqpack.Mat3x4Identity()
-	}
+	pLen := len(palette)
 
 	for k := 0; k < 4; k++ {
 		w := boneW[k]
 		if w <= 1e-5 {
 			continue
 		}
-		m := resolveBoneMat(int(boneIdx[k]))
+		var m sqpack.Mat3x4
+		bi := int(boneIdx[k])
+		if bi < pLen {
+			m = palette[bi]
+		} else if hasFB {
+			m = fbMat
+		} else {
+			m = sqpack.Mat3x4Identity()
+		}
 		tp := m.TransformPoint(pos)
 		tn := m.TransformDir(norm)
 		tb := m.TransformDir(binorm)

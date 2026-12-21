@@ -1338,9 +1338,32 @@ func encodeBuiltPagesParallel(
 	return firstErr
 }
 
+type actionPNGBufPool struct {
+	pool sync.Pool
+}
+
+func (p *actionPNGBufPool) Get() *png.EncoderBuffer {
+	if v := p.pool.Get(); v != nil {
+		return v.(*png.EncoderBuffer)
+	}
+	return nil
+}
+
+func (p *actionPNGBufPool) Put(b *png.EncoderBuffer) {
+	if b != nil {
+		p.pool.Put(b)
+	}
+}
+
+var sharedActionPNGBufPool actionPNGBufPool
+
 func encodePNGWithLevel(img *image.RGBA, level png.CompressionLevel) ([]byte, error) {
 	var buf bytes.Buffer
-	enc := png.Encoder{CompressionLevel: level}
+	buf.Grow(len(img.Pix) / 4)
+	enc := png.Encoder{
+		CompressionLevel: level,
+		BufferPool:       &sharedActionPNGBufPool,
+	}
 	if err := enc.Encode(&buf, img); err != nil {
 		return nil, err
 	}

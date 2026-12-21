@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/InfSein/xiv-explorer/internal/gamedata"
@@ -148,8 +149,14 @@ func (a *AssistantAgent) Ask(ctx context.Context, history []Message, cb Assistan
 			ToolCalls: resp.ToolCalls,
 		})
 
-		// 依次执行全部工具调用，向 UI 实时反馈进度
-		for _, tc := range resp.ToolCalls {
+		// 并发执行本轮多个只读工具调用（单工具直接同步执行），按原始调用顺序回填消息与轨迹
+		type toolExecResult struct {
+			tr      ToolTrace
+			outJSON string
+		}
+		execResults := make([]toolExecResult, len(resp.ToolCalls))
+		if len(resp.ToolCalls) == 1 {
+			tc := resp.ToolCalls[0]
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
@@ -161,23 +168,63 @@ func (a *AssistantAgent) Ask(ctx context.Context, history []Message, cb Assistan
 			if cb.OnToolStart != nil {
 				cb.OnToolStart(tr)
 			}
-
 			tStart := time.Now()
 			outJSON, summary, execErr := a.registry.Execute(ctx, tc.Function.Name, tc.Function.Arguments)
 			tr.DurationMs = time.Since(tStart).Milliseconds()
 			tr.Done = true
 			tr.Summary = summary
 			tr.Failed = execErr != nil
-			traces = append(traces, tr)
 			if cb.OnToolDone != nil {
 				cb.OnToolDone(tr)
 			}
+			execResults[0] = toolExecResult{tr: tr, outJSON: outJSON}
+		} else {
+			for i, tc := range resp.ToolCalls {
+				tr := ToolTrace{
+					ID:   tc.ID,
+					Name: tc.Function.Name,
+					Args: strings.TrimSpace(tc.Function.Arguments),
+				}
+				execResults[i].tr = tr
+				if cb.OnToolStart != nil {
+					cb.OnToolStart(tr)
+				}
+			}
+			var cbMu sync.Mutex
+			var wg sync.WaitGroup
+			for i, tc := range resp.ToolCalls {
+				wg.Add(1)
+				go func(idx int, call ToolCall) {
+					defer wg.Done()
+					tStart := time.Now()
+					outJSON, summary, execErr := a.registry.Execute(ctx, call.Function.Name, call.Function.Arguments)
+					tr := execResults[idx].tr
+					tr.DurationMs = time.Since(tStart).Milliseconds()
+					tr.Done = true
+					tr.Summary = summary
+					tr.Failed = execErr != nil
+					execResults[idx] = toolExecResult{tr: tr, outJSON: outJSON}
+					if cb.OnToolDone != nil {
+						cbMu.Lock()
+						cb.OnToolDone(tr)
+						cbMu.Unlock()
+					}
+				}(i, tc)
+			}
+			wg.Wait()
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+		}
 
+		for i, tc := range resp.ToolCalls {
+			res := execResults[i]
+			traces = append(traces, res.tr)
 			messages = append(messages, Message{
 				Role:       "tool",
 				Name:       tc.Function.Name,
 				ToolCallID: tc.ID,
-				Content:    outJSON,
+				Content:    res.outJSON,
 			})
 		}
 	}

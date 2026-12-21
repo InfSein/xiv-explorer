@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -118,6 +119,25 @@ type Service struct {
 
 	latestAddMu sync.RWMutex
 	latestAdd   *LatestPatchAdditions
+
+	// 预折叠物品名称索引（首次搜索时懒构建，彻底消除每次敲字与排序时的百万级 ToLower 分配）
+	itemFoldOnce sync.Once
+	itemFold     *foldedItemIndex
+
+	// 全量 EXD 表名缓存（供 AI 工具 ListEXDSheets 复用）
+	exdSheetListOnce sync.Once
+	exdSheetList     []exdSheetEntry
+}
+
+func (s *Service) getFoldedItemIndex() *foldedItemIndex {
+	s.itemFoldOnce.Do(func() {
+		if s.store != nil {
+			s.itemFold = buildFoldedItemIndex(s.store.ItemSummaries)
+		} else {
+			s.itemFold = &foldedItemIndex{}
+		}
+	})
+	return s.itemFold
 }
 
 // SetLatestAdditions 注入相较于上一版本快照新增的各模块条目 ID 集合。
@@ -311,8 +331,91 @@ func (s *Service) GetSystemStatus() SystemStatus {
 	}
 }
 
-func (s *Service) filterAndSortItems(query ItemSearchQuery) []ItemSummary {
+type itemMatch struct {
+	idx     int32
+	sortKey uint64 // 打包后的比较键（数值越小排越前），排序时无需随机访存 192B ItemSummary
+}
+
+func itemMatchSortKey(it *ItemSummary, exact bool, sortMode string) uint64 {
+	// 最高位 0 表示精确匹配优先，1 表示非精确匹配
+	var prefix uint64
+	if !exact {
+		prefix = 1 << 63
+	}
+	id := uint64(uint32(it.ID))
+	switch sortMode {
+	case "id_desc":
+		return prefix | (^id & 0xFFFFFFFF)
+	case "ilvl_desc":
+		ilvl := uint64(uint16(max(0, it.ItemLevel)))
+		return prefix | ((^ilvl & 0xFFFF) << 32) | id
+	case "ilvl_asc":
+		ilvl := uint64(uint16(max(0, it.ItemLevel)))
+		return prefix | (ilvl << 32) | id
+	case "level_desc":
+		elv := uint64(uint16(max(0, it.EquipLevel)))
+		ilvl := uint64(uint16(max(0, it.ItemLevel)))
+		return prefix | ((^elv & 0xFFFF) << 47) | ((^ilvl & 0xFFFF) << 31) | (id & 0x7FFFFFFF)
+	default:
+		return prefix | id
+	}
+}
+
+func sortTopKItemMatches(matches []itemMatch, k int) {
+	if k <= 0 || k >= len(matches) || len(matches) <= 512 {
+		slices.SortFunc(matches, func(a, b itemMatch) int {
+			if a.sortKey < b.sortKey {
+				return -1
+			}
+			if a.sortKey > b.sortKey {
+				return 1
+			}
+			return 0
+		})
+		return
+	}
+	// 使用容量为 k 的大顶堆在 O(N log k) 内选出前 k 小元素，避免 45,000 条全排序
+	heap := matches[:k]
+	siftDown := func(root int) {
+		for {
+			left := root*2 + 1
+			if left >= k {
+				return
+			}
+			largest := left
+			if right := left + 1; right < k && heap[right].sortKey > heap[largest].sortKey {
+				largest = right
+			}
+			if heap[root].sortKey >= heap[largest].sortKey {
+				return
+			}
+			heap[root], heap[largest] = heap[largest], heap[root]
+			root = largest
+		}
+	}
+	for i := k/2 - 1; i >= 0; i-- {
+		siftDown(i)
+	}
+	for i := k; i < len(matches); i++ {
+		if matches[i].sortKey < heap[0].sortKey {
+			heap[0] = matches[i]
+			siftDown(0)
+		}
+	}
+	slices.SortFunc(heap, func(a, b itemMatch) int {
+		if a.sortKey < b.sortKey {
+			return -1
+		}
+		if a.sortKey > b.sortKey {
+			return 1
+		}
+		return 0
+	})
+}
+
+func (s *Service) filterItemMatches(query ItemSearchQuery) ([]itemMatch, string) {
 	q := strings.ToLower(strings.TrimSpace(query.Q))
+	qBytes := []byte(q)
 	numericQuery := -1
 	if q != "" {
 		if parsed, err := strconv.Atoi(q); err == nil && parsed > 0 {
@@ -323,10 +426,25 @@ func (s *Service) filterAndSortItems(query ItemSearchQuery) []ItemSummary {
 	if filter == "" {
 		filter = "all"
 	}
+	sortMode := query.Sort
+	if sortMode == "" {
+		if q != "" {
+			sortMode = "ilvl_desc"
+		} else {
+			sortMode = "id_asc"
+		}
+	}
+
+	var foldIdx *foldedItemIndex
+	if q != "" {
+		foldIdx = s.getFoldedItemIndex()
+	}
 
 	latestAdd := s.LatestAdditions()
-	filtered := make([]ItemSummary, 0, 256)
-	for _, it := range s.store.ItemSummaries {
+	summaries := s.store.ItemSummaries
+	matches := make([]itemMatch, 0, 256)
+	for i := range summaries {
+		it := &summaries[i]
 		if query.NewOnly && (latestAdd == nil || !latestAdd.Items[it.ID]) {
 			continue
 		}
@@ -399,80 +517,30 @@ func (s *Service) filterAndSortItems(query ItemSearchQuery) []ItemSummary {
 			}
 		}
 
+		exact := false
 		if q != "" {
 			if numericQuery > 0 && it.ID == numericQuery {
-				filtered = append(filtered, it)
-				continue
-			}
-			if !strings.Contains(strings.ToLower(it.NameCn), q) &&
-				!strings.Contains(strings.ToLower(it.NameZh), q) &&
-				!strings.Contains(strings.ToLower(it.NameEn), q) &&
-				!strings.Contains(strings.ToLower(it.NameJa), q) &&
-				strconv.Itoa(it.ID) != q {
-				continue
+				exact = true
+			} else {
+				var ok bool
+				ok, exact = foldIdx.matchItem(i, qBytes)
+				if !ok {
+					continue
+				}
 			}
 		}
-		filtered = append(filtered, it)
+		matches = append(matches, itemMatch{
+			idx:     int32(i),
+			sortKey: itemMatchSortKey(it, q != "" && exact, sortMode),
+		})
 	}
-
-	sortMode := query.Sort
-	if sortMode == "" {
-		if q != "" {
-			sortMode = "ilvl_desc"
-		} else {
-			sortMode = "id_asc"
-		}
-	}
-
-	sort.Slice(filtered, func(i, j int) bool {
-		a, b := filtered[i], filtered[j]
-		if q != "" {
-			aExact := a.ID == numericQuery ||
-				strings.ToLower(a.NameCn) == q ||
-				strings.ToLower(a.NameZh) == q ||
-				strings.ToLower(a.NameEn) == q ||
-				strings.ToLower(a.NameJa) == q
-			bExact := b.ID == numericQuery ||
-				strings.ToLower(b.NameCn) == q ||
-				strings.ToLower(b.NameZh) == q ||
-				strings.ToLower(b.NameEn) == q ||
-				strings.ToLower(b.NameJa) == q
-			if aExact != bExact {
-				return aExact
-			}
-		}
-		switch sortMode {
-		case "id_desc":
-			return a.ID > b.ID
-		case "ilvl_desc":
-			if a.ItemLevel != b.ItemLevel {
-				return a.ItemLevel > b.ItemLevel
-			}
-			return a.ID < b.ID
-		case "ilvl_asc":
-			if a.ItemLevel != b.ItemLevel {
-				return a.ItemLevel < b.ItemLevel
-			}
-			return a.ID < b.ID
-		case "level_desc":
-			if a.EquipLevel != b.EquipLevel {
-				return a.EquipLevel > b.EquipLevel
-			}
-			if a.ItemLevel != b.ItemLevel {
-				return a.ItemLevel > b.ItemLevel
-			}
-			return a.ID < b.ID
-		default:
-			return a.ID < b.ID
-		}
-	})
-	return filtered
+	return matches, sortMode
 }
 
 // SearchItems 按多语言关键词、分类、获取途径、职业、品级区间与排序条件分页检索道具。
 func (s *Service) SearchItems(query ItemSearchQuery) ItemSearchResponse {
-	filtered := s.filterAndSortItems(query)
-	page, totalPages, start, end := paginateRange(len(filtered), query.Page, query.PageSize)
+	matches, _ := s.filterItemMatches(query)
+	page, totalPages, start, end := paginateRange(len(matches), query.Page, query.PageSize)
 	pageSize := query.PageSize
 	if pageSize <= 0 {
 		pageSize = 30
@@ -482,12 +550,18 @@ func (s *Service) SearchItems(query ItemSearchQuery) ItemSearchResponse {
 	}
 	var items []ItemSummary
 	if start < end {
-		items = filtered[start:end]
+		// 仅需排好前 end 个元素（常见前几页走 O(N log end) 大顶堆部分选择）
+		sortTopKItemMatches(matches, end)
+		items = make([]ItemSummary, end-start)
+		summaries := s.store.ItemSummaries
+		for i := start; i < end; i++ {
+			items[i-start] = summaries[matches[i].idx]
+		}
 	}
 
 	return ItemSearchResponse{
 		Items:      items,
-		Total:      len(filtered),
+		Total:      len(matches),
 		Page:       page,
 		PageSize:   pageSize,
 		TotalPages: totalPages,
@@ -499,10 +573,12 @@ func (s *Service) LocateItemPage(query ItemSearchQuery, itemID int) (ItemSearchR
 	if s == nil || s.store == nil || itemID <= 0 {
 		return ItemSearchResponse{}, false
 	}
-	filtered := s.filterAndSortItems(query)
+	matches, _ := s.filterItemMatches(query)
+	sortTopKItemMatches(matches, len(matches))
+	summaries := s.store.ItemSummaries
 	idx := -1
-	for i, it := range filtered {
-		if it.ID == itemID {
+	for i, m := range matches {
+		if summaries[m.idx].ID == itemID {
 			idx = i
 			break
 		}
@@ -517,14 +593,17 @@ func (s *Service) LocateItemPage(query ItemSearchQuery, itemID int) (ItemSearchR
 	if pageSize > 100 {
 		pageSize = 100
 	}
-	page, totalPages, start, end := paginateRange(len(filtered), idx/pageSize+1, pageSize)
+	page, totalPages, start, end := paginateRange(len(matches), idx/pageSize+1, pageSize)
 	var items []ItemSummary
 	if start < end {
-		items = filtered[start:end]
+		items = make([]ItemSummary, end-start)
+		for i := start; i < end; i++ {
+			items[i-start] = summaries[matches[i].idx]
+		}
 	}
 	return ItemSearchResponse{
 		Items:      items,
-		Total:      len(filtered),
+		Total:      len(matches),
 		Page:       page,
 		PageSize:   pageSize,
 		TotalPages: totalPages,
@@ -3157,12 +3236,18 @@ func (s *Service) SearchGlobal(rawQuery string, maxTotal int) GlobalSearchResult
 		maxTotal = 50
 	}
 	qLower := toLowerFast(q)
+	qBytes := []byte(qLower)
 	idTarget := parseExactPositiveID(q)
 
-	var itemHits, questHits, leveHits, achHits, dutyHits, mountHits, compHits, cardHits, musicHits []GlobalSearchHit
+	var questHits, leveHits, achHits, dutyHits, mountHits, compHits, cardHits, musicHits []GlobalSearchHit
 
-	for _, it := range s.store.ItemSummaries {
-		rank, alias, ok := matchNameByContains(q, qLower, it.NameCn, it.NameZh, it.NameJa, it.NameEn)
+	// 物品模块使用预折叠零分配索引 + 有界 Top-K 桶，避免短词匹配数万件物品时分配与排序巨型切片
+	itemFold := s.getFoldedItemIndex()
+	itemCollector := newGlobalTopKCollector(maxTotal)
+	summaries := s.store.ItemSummaries
+	for i := range summaries {
+		it := &summaries[i]
+		rank, alias, ok := itemFold.matchItemGlobal(i, it, qBytes)
 		if idTarget > 0 && it.ID == idTarget && (!ok || rank > 2) {
 			rank = 2
 			alias = ""
@@ -3171,7 +3256,11 @@ func (s *Service) SearchGlobal(rawQuery string, maxTotal int) GlobalSearchResult
 		if !ok {
 			continue
 		}
-		itemHits = append(itemHits, GlobalSearchHit{
+		if !itemCollector.shouldKeep(rank, it.ItemLevel, it.ID) {
+			itemCollector.total++
+			continue
+		}
+		itemCollector.add(GlobalSearchHit{
 			Kind:         GlobalHitItem,
 			ID:           it.ID,
 			Title:        it.NameCn,
@@ -3183,6 +3272,7 @@ func (s *Service) SearchGlobal(rawQuery string, maxTotal int) GlobalSearchResult
 			sortLevel:    it.ItemLevel,
 		})
 	}
+	itemHits, itemTotal := itemCollector.finalize()
 
 	for _, qe := range s.store.Quests {
 		cleanTitle := CleanQuestTitle(qe.NameCn)
@@ -3466,7 +3556,8 @@ func (s *Service) SearchGlobal(rawQuery string, maxTotal int) GlobalSearchResult
 		})
 	}
 
-	hits, totalMatched := selectTopGlobalHits([][]GlobalSearchHit{itemHits, questHits, leveHits, achHits, dutyHits, mountHits, compHits, cardHits, actionHits, musicHits}, maxTotal)
+	hits, selectedGroupTotal := selectTopGlobalHits([][]GlobalSearchHit{itemHits, questHits, leveHits, achHits, dutyHits, mountHits, compHits, cardHits, actionHits, musicHits}, maxTotal)
+	totalMatched := selectedGroupTotal + (itemTotal - len(itemHits))
 	return GlobalSearchResult{
 		Query:        q,
 		Hits:         hits,

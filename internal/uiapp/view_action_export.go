@@ -4,7 +4,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/InfSein/xiv-explorer/internal/config"
 	"github.com/InfSein/xiv-explorer/internal/exporter"
 	"github.com/InfSein/xiv-explorer/internal/gamedata"
 	"github.com/egoist/mygo"
@@ -51,7 +50,7 @@ func (a *App) openActionExportModal() {
 func (a *App) persistActionExportDir(dir string) {
 	a.cfg.ActionExportOutputDir = strings.TrimSpace(dir)
 	if strings.TrimSpace(a.dataDir) != "" {
-		_ = config.SaveAppConfig(a.dataDir, a.cfg)
+		a.saveConfigAsync()
 	}
 }
 

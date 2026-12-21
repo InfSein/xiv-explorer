@@ -324,31 +324,19 @@ func LoadUserRecords(dataDir string) (UserRecords, error) {
 	return rec, nil
 }
 
-// SaveUserRecords 将最近浏览与收藏记录以 UTF-8 JSON 格式持久化到应用数据目录。
+// SaveUserRecords 将最近浏览与收藏记录以紧凑 UTF-8 JSON 格式原子持久化到应用数据目录。
 func SaveUserRecords(dataDir string, rec UserRecords) error {
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		return fmt.Errorf("创建应用数据目录失败: %w", err)
 	}
 	normalizeUserRecords(&rec)
 
-	data, err := json.MarshalIndent(rec, "", "  ")
+	data, err := json.Marshal(rec)
 	if err != nil {
 		return fmt.Errorf("序列化历史与收藏记录失败: %w", err)
 	}
 	p := RecordsFilePath(dataDir)
-	tmp, err := os.CreateTemp(dataDir, "history-*.json.tmp")
-	if err == nil {
-		tmpName := tmp.Name()
-		_, writeErr := tmp.Write(data)
-		closeErr := tmp.Close()
-		if writeErr == nil && closeErr == nil {
-			if renameErr := os.Rename(tmpName, p); renameErr == nil {
-				return nil
-			}
-		}
-		_ = os.Remove(tmpName)
-	}
-	if err := os.WriteFile(p, data, 0o644); err != nil {
+	if err := writeFileAtomic(dataDir, p, "history-*.json.tmp", data); err != nil {
 		return fmt.Errorf("写入历史与收藏记录失败: %w", err)
 	}
 	return nil
@@ -365,21 +353,23 @@ func (r *UserRecords) RecordRecent(kind RecordKind, id int, now time.Time) bool 
 		return true
 	}
 
-	next := make([]HistoryRecord, 0, min(len(r.Recent)+1, MaxRecentRecords))
-	next = append(next, HistoryRecord{Kind: kind, ID: id, Timestamp: ts})
-	for _, item := range r.Recent {
-		if item.ID <= 0 || !isValidRecentKind(item.Kind) {
-			continue
-		}
-		if item.Kind == kind && item.ID == id {
-			continue
-		}
-		next = append(next, item)
-		if len(next) >= MaxRecentRecords {
-			break
+	// 快速路径：若元素已存在则原地右移，避免每次点击都重新分配 500 元素切片
+	for i := 1; i < len(r.Recent); i++ {
+		if r.Recent[i].Kind == kind && r.Recent[i].ID == id {
+			copy(r.Recent[1:i+1], r.Recent[0:i])
+			r.Recent[0] = HistoryRecord{Kind: kind, ID: id, Timestamp: ts}
+			if len(r.Recent) > MaxRecentRecords {
+				r.Recent = r.Recent[:MaxRecentRecords]
+			}
+			return true
 		}
 	}
-	r.Recent = next
+
+	if len(r.Recent) < MaxRecentRecords {
+		r.Recent = append(r.Recent, HistoryRecord{})
+	}
+	copy(r.Recent[1:], r.Recent[:len(r.Recent)-1])
+	r.Recent[0] = HistoryRecord{Kind: kind, ID: id, Timestamp: ts}
 	return true
 }
 

@@ -1,6 +1,7 @@
 package gamedata
 
 import (
+	"bytes"
 	"fmt"
 	"image"
 	"sort"
@@ -658,6 +659,10 @@ func (s *Service) SearchIcons(query IconSearchQuery) IconSearchResponse {
 		}
 	}
 
+	qBytes := []byte(qLower)
+	var idBuf [16]byte
+	var groupBuf [16]byte
+
 	out := make([]IconEntry, 0, min(len(src), 256))
 	for _, ic := range src {
 		if query.NewOnly && (latestAdd == nil || !latestAdd.HasIconBaseline || !latestAdd.Icons[ic.ID]) {
@@ -681,8 +686,8 @@ func (s *Service) SearchIcons(query IconSearchQuery) IconSearchResponse {
 		if qLower != "" {
 			matched := (exactID >= 0 && ic.ID == exactID) ||
 				strings.Contains(ic.Code, qLower) ||
-				strings.Contains(strconv.Itoa(ic.ID), qLower) ||
-				strings.Contains(sqpack.IconGroupCode(ic.GroupID), qLower)
+				bytes.Contains(formatIntToBuf(idBuf[:], ic.ID), qBytes) ||
+				bytes.Contains(formatSixDigitsToBuf(groupBuf[:], ic.GroupID), qBytes)
 			if !matched {
 				for _, u := range usagesByID[ic.ID] {
 					if strings.Contains(toLowerFast(u.Name), qLower) {

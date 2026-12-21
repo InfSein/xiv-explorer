@@ -167,7 +167,24 @@ func LoadAppConfig(dataDir string) (AppConfig, error) {
 	return cfg, nil
 }
 
-// SaveAppConfig 将用户配置以 UTF-8 JSON 格式持久化到应用数据目录。
+// writeFileAtomic 使用同目录唯一临时文件加原子重命名方式安全落盘，避免写入中断导致配置文件损坏。
+func writeFileAtomic(dataDir, targetPath, tmpPattern string, data []byte) error {
+	tmp, err := os.CreateTemp(dataDir, tmpPattern)
+	if err == nil {
+		tmpName := tmp.Name()
+		_, writeErr := tmp.Write(data)
+		closeErr := tmp.Close()
+		if writeErr == nil && closeErr == nil {
+			if renameErr := os.Rename(tmpName, targetPath); renameErr == nil {
+				return nil
+			}
+		}
+		_ = os.Remove(tmpName)
+	}
+	return os.WriteFile(targetPath, data, 0o644)
+}
+
+// SaveAppConfig 将用户配置以 UTF-8 JSON 格式原子持久化到应用数据目录。
 func SaveAppConfig(dataDir string, cfg AppConfig) error {
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		return fmt.Errorf("创建应用配置目录失败: %w", err)
@@ -179,7 +196,7 @@ func SaveAppConfig(dataDir string, cfg AppConfig) error {
 		return fmt.Errorf("序列化配置文件失败: %w", err)
 	}
 	p := ConfigFilePath(dataDir)
-	if err := os.WriteFile(p, data, 0o644); err != nil {
+	if err := writeFileAtomic(dataDir, p, "config-*.json.tmp", data); err != nil {
 		return fmt.Errorf("写入配置文件失败: %w", err)
 	}
 	return nil

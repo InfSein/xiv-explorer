@@ -224,8 +224,8 @@ func ScanIconFiles(reader *GameReader) ([]IconFileEntry, error) {
 
 		if !ar.useIndex2 {
 			validDirs := make(map[uint32]struct{}, 2048)
-			for h := range ar.indexEntries {
-				validDirs[uint32(h>>32)] = struct{}{}
+			for _, pe := range ar.entries {
+				validDirs[uint32(pe.hash>>32)] = struct{}{}
 			}
 			for g := 0; g < IconGroupCount; g++ {
 				groupID := g * IconGroupSize
@@ -244,7 +244,7 @@ func ScanIconFiles(reader *GameReader) ([]IconFileEntry, error) {
 					dirPrefix := uint64(dh) << 32
 					for sub := 0; sub < IconGroupSize; sub++ {
 						id := groupID + sub
-						if e, ok := ar.indexEntries[dirPrefix|uint64(stdFileHashes[g][sub])]; ok {
+						if e, ok := ar.lookupHash(dirPrefix | uint64(stdFileHashes[g][sub])); ok {
 							dk := makeDedupKey(id, vIdx, false)
 							if _, dup := seenKey[dk]; !dup {
 								seenKey[dk] = struct{}{}
@@ -259,7 +259,7 @@ func ScanIconFiles(reader *GameReader) ([]IconFileEntry, error) {
 								})
 							}
 						}
-						if e, ok := ar.indexEntries[dirPrefix|uint64(hr1FileHashes[g][sub])]; ok {
+						if e, ok := ar.lookupHash(dirPrefix | uint64(hr1FileHashes[g][sub])); ok {
 							dk := makeDedupKey(id, vIdx, true)
 							if _, dup := seenKey[dk]; !dup {
 								seenKey[dk] = struct{}{}
@@ -353,20 +353,41 @@ func ScanIconFiles(reader *GameReader) ([]IconFileEntry, error) {
 		if len(items) == 0 {
 			return nil
 		}
-		f, err := items[0].ar.getDataFile(items[0].dataFileID)
+		ds, err := items[0].ar.getDataSource(items[0].dataFileID)
 		if err != nil {
 			return nil
+		}
+		local := make([]validItem, 0, len(items))
+		if ds.mm != nil {
+			mm := ds.mm.data
+			mmLen := int64(len(mm))
+			for _, m := range items {
+				off := int64(m.offset)
+				if off < 0 || off+12 > mmLen {
+					continue
+				}
+				fileType := binary.LittleEndian.Uint32(mm[off+4 : off+8])
+				rawSize := binary.LittleEndian.Uint32(mm[off+8 : off+12])
+				if fileType != fileTypeTexture || rawSize == 0 {
+					continue
+				}
+				local = append(local, validItem{
+					iconID:     m.iconID,
+					variantIdx: m.variantIdx,
+					hr1:        m.hr1,
+				})
+			}
+			return local
 		}
 		const winSize = 64 * 1024
 		buf := make([]byte, winSize)
 		var winStart int64 = -1
 		winEnd := int64(-1)
-		local := make([]validItem, 0, len(items))
 
 		for _, m := range items {
 			off := int64(m.offset)
 			if off < winStart || off+12 > winEnd {
-				n, rErr := f.ReadAt(buf, off)
+				n, rErr := ds.f.ReadAt(buf, off)
 				if n < 12 || (rErr != nil && rErr != io.EOF) {
 					winStart, winEnd = -1, -1
 					continue
@@ -700,6 +721,26 @@ func downscaleRGBAIfNeeded(src *image.RGBA, maxSide int) *image.RGBA {
 	return dst
 }
 
+// pngEncoderBufPool 复用 image/png 编码器内部 zlib 与扫描线缓冲，批量导出十万级图标时可消除数十 GB 堆分配。
+type pngEncoderBufPool struct {
+	pool sync.Pool
+}
+
+func (p *pngEncoderBufPool) Get() *png.EncoderBuffer {
+	if v := p.pool.Get(); v != nil {
+		return v.(*png.EncoderBuffer)
+	}
+	return nil
+}
+
+func (p *pngEncoderBufPool) Put(b *png.EncoderBuffer) {
+	if b != nil {
+		p.pool.Put(b)
+	}
+}
+
+var sharedPNGBufPool pngEncoderBufPool
+
 // DecodeTexToPNGWithCompression 将 FF14 .tex 原始字节解码为无损直通 Alpha PNG 字节，并支持指定压缩级别。
 func DecodeTexToPNGWithCompression(raw []byte, level png.CompressionLevel) ([]byte, error) {
 	img, err := DecodeTexToNRGBA(raw)
@@ -707,7 +748,11 @@ func DecodeTexToPNGWithCompression(raw []byte, level png.CompressionLevel) ([]by
 		return nil, err
 	}
 	var buf bytes.Buffer
-	enc := png.Encoder{CompressionLevel: level}
+	buf.Grow(len(img.Pix) / 3)
+	enc := png.Encoder{
+		CompressionLevel: level,
+		BufferPool:       &sharedPNGBufPool,
+	}
 	if err := enc.Encode(&buf, img); err != nil {
 		return nil, err
 	}

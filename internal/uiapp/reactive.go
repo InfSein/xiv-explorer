@@ -204,10 +204,9 @@ func (a *App) markIconInspectDirty() {
 	bumpSig(a.rx.iconInspectRev)
 }
 
-// markTickDirty 推进轻量定时刷新信号（加载页耗时、音乐播放进度条、导出进度与复制提示等）。
+// markTickDirty 推进轻量定时刷新信号（加载页耗时、音乐播放进度条、导出进度与复制提示等），不扫描无关输入框信号表。
 func (a *App) markTickDirty() {
 	a.ensureReactive()
-	a.syncBoundSignals()
 	bumpSig(a.rx.tickRev)
 }
 
@@ -224,6 +223,27 @@ func (a *App) SyncUI() {
 	bumpSig(a.rx.globalSearchRev)
 	bumpSig(a.rx.iconInspectRev)
 	bumpSig(a.rx.tickRev)
+}
+
+// postUIScoped 将后台 goroutine 的状态更新投递到 UI 主线程，仅调用指定的窄范围刷新回调（避免无条件全窗 5 信号重建）。
+func (a *App) postUIScoped(fn func(), notify func()) {
+	run := func() {
+		if fn != nil {
+			fn()
+		}
+		if notify != nil {
+			notify()
+		}
+	}
+	if a.win != nil {
+		a.win.Update(run)
+		return
+	}
+	if a.rx.uiDispatchHook != nil {
+		a.rx.uiDispatchHook(run)
+		return
+	}
+	run()
 }
 
 // postUI 将后台 goroutine 的状态更新安全投递到 UI 主线程，并在执行完毕后自动触发界面刷新。

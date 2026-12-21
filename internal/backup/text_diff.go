@@ -629,10 +629,10 @@ func ComputeInlineTextDiffSpans(before, after string) (beforeSpans, afterSpans [
 
 	bToks := tokenizeForTextDiff(before)
 	aToks := tokenizeForTextDiff(after)
-	return diffTokenSlices(bToks, aToks, 256)
+	return diffTokenSlices(bToks, aToks, 256, true)
 }
 
-func diffTokenSlices(bToks, aToks []diffToken, maxD int) (beforeSpans, afterSpans []gamedata.TextMatchSpan) {
+func diffTokenSlices(bToks, aToks []diffToken, maxD int, allowLineSplit bool) (beforeSpans, afterSpans []gamedata.TextMatchSpan) {
 	prefix := 0
 	for prefix < len(bToks) && prefix < len(aToks) && bToks[prefix].text == aToks[prefix].text {
 		prefix++
@@ -661,9 +661,11 @@ func diffTokenSlices(bToks, aToks []diffToken, maxD int) (beforeSpans, afterSpan
 	}
 
 	// 超大文本编辑距离超过上限时，先按行对齐再对变动行块做词元级细分，最后才退化为整体区间
-	if bLines, aLines := splitTokensByNewline(bMid), splitTokensByNewline(aMid); len(bLines) > 1 || len(aLines) > 1 {
-		if lb, la, lok := diffLineTokenGroups(bLines, aLines); lok {
-			return lb, la
+	if allowLineSplit {
+		if bLines, aLines := splitTokensByNewline(bMid), splitTokensByNewline(aMid); len(bLines) > 1 || len(aLines) > 1 {
+			if lb, la, lok := diffLineTokenGroups(bLines, aLines); lok {
+				return lb, la
+			}
 		}
 	}
 	return []gamedata.TextMatchSpan{{Start: bMid[0].start, End: bMid[len(bMid)-1].end}},
@@ -843,7 +845,7 @@ func diffLineTokenGroups(bLines, aLines []lineTokenGroup) ([]gamedata.TextMatchS
 			for li := aLineSpans[ai].Start; li < aLineSpans[ai].End; li++ {
 				aFlat = append(aFlat, aLines[li].tokens...)
 			}
-			sb, sa := diffTokenSlices(bFlat, aFlat, 128)
+			sb, sa := diffTokenSlices(bFlat, aFlat, 128, false)
 			appendSpans(&bOut, sb)
 			appendSpans(&aOut, sa)
 			bi++

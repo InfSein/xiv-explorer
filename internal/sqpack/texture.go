@@ -1,7 +1,7 @@
 package sqpack
 
 import (
-	"bytes"
+	"container/list"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -164,15 +164,7 @@ func DecodeTexToRGBA(raw []byte) (*image.RGBA, error) {
 
 // DecodeTexToPNG 将 FF14 .tex 原始字节解码并编码为无损直通 Alpha PNG 字节数组。
 func DecodeTexToPNG(raw []byte) ([]byte, error) {
-	img, err := DecodeTexToNRGBA(raw)
-	if err != nil {
-		return nil, err
-	}
-	var buf bytes.Buffer
-	if err := png.Encode(&buf, img); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
+	return DecodeTexToPNGWithCompression(raw, png.DefaultCompression)
 }
 
 func decodeBGRA8(src, dst []byte, pixels int, opaque bool) {
@@ -500,47 +492,58 @@ func decodeBC5(src, dst []byte, w, h int) {
 
 var mapPathPattern = regexp.MustCompile(`^[a-z0-9_]+/\d{2}$`)
 
-// TextureCache 为已解码的图标与地图提供并发安全的有界内存缓存。
+type texCacheEntry struct {
+	key string
+	img *image.RGBA
+}
+
+// TextureCache 为已解码的图标与地图提供并发安全的 O(1) LRU 有界内存缓存。
 type TextureCache struct {
 	mu      sync.Mutex
 	maxSize int
-	order   []string
-	items   map[string]*image.RGBA
+	lru     *list.List
+	items   map[string]*list.Element
 }
 
-// NewTextureCache 创建一个容量上限为 maxSize 的贴图缓存。
+// NewTextureCache 创建一个容量上限为 maxSize 的 LRU 贴图缓存。
 func NewTextureCache(maxSize int) *TextureCache {
 	if maxSize <= 0 {
 		maxSize = 800
 	}
 	return &TextureCache{
 		maxSize: maxSize,
-		order:   make([]string, 0, maxSize),
-		items:   make(map[string]*image.RGBA, maxSize),
+		lru:     list.New(),
+		items:   make(map[string]*list.Element, maxSize),
 	}
 }
 
 func (c *TextureCache) get(key string) (*image.RGBA, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	img, ok := c.items[key]
-	return img, ok
+	el, ok := c.items[key]
+	if !ok {
+		return nil, false
+	}
+	c.lru.MoveToFront(el)
+	return el.Value.(*texCacheEntry).img, true
 }
 
 func (c *TextureCache) set(key string, img *image.RGBA) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if _, exists := c.items[key]; exists {
-		c.items[key] = img
+	if el, exists := c.items[key]; exists {
+		el.Value.(*texCacheEntry).img = img
+		c.lru.MoveToFront(el)
 		return
 	}
-	if len(c.order) >= c.maxSize {
-		oldest := c.order[0]
-		c.order = c.order[1:]
-		delete(c.items, oldest)
+	if c.lru.Len() >= c.maxSize {
+		if oldest := c.lru.Back(); oldest != nil {
+			c.lru.Remove(oldest)
+			delete(c.items, oldest.Value.(*texCacheEntry).key)
+		}
 	}
-	c.order = append(c.order, key)
-	c.items[key] = img
+	el := c.lru.PushFront(&texCacheEntry{key: key, img: img})
+	c.items[key] = el
 }
 
 // ReadIconImage 从本地 SqPack 读取道具/职业图标并解码为 *image.RGBA（优先 _hr1 高清版与 hq 目录）。

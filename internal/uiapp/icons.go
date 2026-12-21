@@ -1,6 +1,7 @@
 package uiapp
 
 import (
+	"container/list"
 	"fmt"
 	"sync"
 
@@ -35,17 +36,37 @@ type mapBitmapState struct {
 	loading bool
 }
 
-// BitmapCache 管理游戏图标与地图贴图的异步解码与 GPU 位图缓存，通过按 key 独立的响应式信号局部刷新，防止整页重建打断滚动。
+type bitmapLRUEntry struct {
+	key string
+	bmp *ui.Bitmap
+}
+
+type bitmapDecodeJob struct {
+	gen    uint64
+	key    string
+	win    *mygo.Window
+	decode func() *ui.Bitmap
+}
+
+// BitmapCache 管理游戏图标与地图贴图的异步解码与 O(1) LRU GPU 位图缓存。
+// 内部使用固定 Worker 池 + 有界 LIFO 栈（优先解码最新进入视口的图标，彻底消除快速滚动时的数千协程风暴），
+// 并以代际号 gen 防止切换客户端 Clear() 后过期异步结果回写污染缓存。
 type BitmapCache struct {
 	mu      sync.Mutex
+	gen     uint64
 	maxSize int
-	order   []string
+	lru     *list.List
+	items   map[string]*list.Element
 	bitmaps map[string]*ui.Bitmap
 	sigs    map[string]*ui.Signal[*ui.Bitmap]
 	mapSigs map[string]*ui.Signal[mapBitmapState]
 	missing map[string]bool
 	pending map[string]bool
-	sem     chan struct{}
+
+	workMu   sync.Mutex
+	workCond *sync.Cond
+	workLIFO []bitmapDecodeJob
+	started  bool
 }
 
 // NewBitmapCache 创建容量上限为 maxSize 的 GPU 位图缓存。
@@ -53,50 +74,137 @@ func NewBitmapCache(maxSize int) *BitmapCache {
 	if maxSize <= 0 {
 		maxSize = 600
 	}
-	return &BitmapCache{
+	b := &BitmapCache{
 		maxSize: maxSize,
-		order:   make([]string, 0, maxSize),
+		lru:     list.New(),
+		items:   make(map[string]*list.Element, maxSize),
 		bitmaps: make(map[string]*ui.Bitmap, maxSize),
 		sigs:    make(map[string]*ui.Signal[*ui.Bitmap], maxSize),
 		mapSigs: make(map[string]*ui.Signal[mapBitmapState]),
 		missing: make(map[string]bool),
 		pending: make(map[string]bool),
-		sem:     make(chan struct{}, 4),
+	}
+	b.workCond = sync.NewCond(&b.workMu)
+	return b
+}
+
+func (b *BitmapCache) enqueue(job bitmapDecodeJob) {
+	const maxPendingJobs = 128
+	b.workMu.Lock()
+	if !b.started {
+		b.started = true
+		for range 4 {
+			go b.workerLoop()
+		}
+	}
+	if len(b.workLIFO) >= maxPendingJobs {
+		// 丢弃最旧已滚出视口的任务，并释放其 pending 标记以便回滚时可重新加载
+		dropped := b.workLIFO[0]
+		copy(b.workLIFO, b.workLIFO[1:])
+		b.workLIFO = b.workLIFO[:len(b.workLIFO)-1]
+		b.mu.Lock()
+		if dropped.gen == b.gen {
+			delete(b.pending, dropped.key)
+		}
+		b.mu.Unlock()
+	}
+	b.workLIFO = append(b.workLIFO, job)
+	b.workCond.Signal()
+	b.workMu.Unlock()
+}
+
+func (b *BitmapCache) workerLoop() {
+	for {
+		b.workMu.Lock()
+		for len(b.workLIFO) == 0 {
+			b.workCond.Wait()
+		}
+		last := len(b.workLIFO) - 1
+		job := b.workLIFO[last]
+		b.workLIFO[last] = bitmapDecodeJob{}
+		b.workLIFO = b.workLIFO[:last]
+		b.workMu.Unlock()
+
+		b.mu.Lock()
+		stale := job.gen != b.gen
+		b.mu.Unlock()
+		if stale {
+			continue
+		}
+
+		bmp := job.decode()
+		targetSig, mapSig, accepted := b.putGen(job.gen, job.key, bmp)
+		if !accepted || job.win == nil {
+			continue
+		}
+		if targetSig != nil && bmp != nil {
+			job.win.Update(func() {
+				targetSig.Set(bmp)
+			})
+		} else if mapSig != nil {
+			job.win.Update(func() {
+				mapSig.Set(mapBitmapState{bmp: bmp, loading: false})
+			})
+		}
 	}
 }
 
-// Clear 清空所有缓存位图（切换客户端路径重新加载数据时调用）。
+// Clear 清空所有缓存位图并递增代际号（切换客户端路径重新加载数据时调用，阻断在途旧结果写入）。
 func (b *BitmapCache) Clear() {
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.order = b.order[:0]
+	b.gen++
+	b.lru = list.New()
+	b.items = make(map[string]*list.Element, b.maxSize)
 	b.bitmaps = make(map[string]*ui.Bitmap, b.maxSize)
 	b.sigs = make(map[string]*ui.Signal[*ui.Bitmap], b.maxSize)
 	b.mapSigs = make(map[string]*ui.Signal[mapBitmapState])
 	b.missing = make(map[string]bool)
 	b.pending = make(map[string]bool)
+	b.mu.Unlock()
+
+	b.workMu.Lock()
+	b.workLIFO = b.workLIFO[:0]
+	b.workMu.Unlock()
 }
 
 func (b *BitmapCache) put(key string, bmp *ui.Bitmap) (*ui.Signal[*ui.Bitmap], *ui.Signal[mapBitmapState]) {
 	b.mu.Lock()
+	gen := b.gen
+	b.mu.Unlock()
+	s1, s2, _ := b.putGen(gen, key, bmp)
+	return s1, s2
+}
+
+func (b *BitmapCache) putGen(gen uint64, key string, bmp *ui.Bitmap) (*ui.Signal[*ui.Bitmap], *ui.Signal[mapBitmapState], bool) {
+	b.mu.Lock()
 	defer b.mu.Unlock()
+	if gen != b.gen {
+		return nil, nil, false
+	}
 	delete(b.pending, key)
 	if bmp == nil {
 		b.missing[key] = true
-		return b.sigs[key], b.mapSigs[key]
+		return b.sigs[key], b.mapSigs[key], true
 	}
-	if _, exists := b.bitmaps[key]; !exists {
-		if len(b.order) >= b.maxSize {
-			oldest := b.order[0]
-			b.order = b.order[1:]
-			delete(b.bitmaps, oldest)
-			delete(b.sigs, oldest)
-			delete(b.mapSigs, oldest)
+	if el, exists := b.items[key]; exists {
+		el.Value.(*bitmapLRUEntry).bmp = bmp
+		b.lru.MoveToFront(el)
+	} else {
+		if b.lru.Len() >= b.maxSize {
+			if oldest := b.lru.Back(); oldest != nil {
+				b.lru.Remove(oldest)
+				evKey := oldest.Value.(*bitmapLRUEntry).key
+				delete(b.items, evKey)
+				delete(b.bitmaps, evKey)
+				delete(b.sigs, evKey)
+				delete(b.mapSigs, evKey)
+			}
 		}
-		b.order = append(b.order, key)
+		el = b.lru.PushFront(&bitmapLRUEntry{key: key, bmp: bmp})
+		b.items[key] = el
 	}
 	b.bitmaps[key] = bmp
-	return b.sigs[key], b.mapSigs[key]
+	return b.sigs[key], b.mapSigs[key], true
 }
 
 // GetIconSignal 返回指定图标对应的响应式位图信号；未命中时异步解码，完成后仅更新该图标信号，不重建外层滚动容器。
@@ -107,7 +215,9 @@ func (b *BitmapCache) GetIconSignal(svc *gamedata.Service, win *mygo.Window, ico
 	key := fmt.Sprintf("icon:%d:%v", iconID, isHQ)
 	b.mu.Lock()
 	sig, hasSig := b.sigs[key]
-	if bmp, ok := b.bitmaps[key]; ok {
+	if el, ok := b.items[key]; ok {
+		b.lru.MoveToFront(el)
+		bmp := el.Value.(*bitmapLRUEntry).bmp
 		if !hasSig {
 			sig = ui.NewSignal(bmp)
 			b.sigs[key] = sig
@@ -124,24 +234,21 @@ func (b *BitmapCache) GetIconSignal(svc *gamedata.Service, win *mygo.Window, ico
 		return sig
 	}
 	b.pending[key] = true
+	gen := b.gen
 	b.mu.Unlock()
 
-	go func() {
-		b.sem <- struct{}{}
-		img, err := svc.GetIconImage(iconID, isHQ)
-		<-b.sem
-
-		var bmp *ui.Bitmap
-		if err == nil && img != nil {
-			bmp = ui.NewBitmap(img)
-		}
-		targetSig, _ := b.put(key, bmp)
-		if targetSig != nil && bmp != nil {
-			win.Update(func() {
-				targetSig.Set(bmp)
-			})
-		}
-	}()
+	b.enqueue(bitmapDecodeJob{
+		gen: gen,
+		key: key,
+		win: win,
+		decode: func() *ui.Bitmap {
+			img, err := svc.GetIconImage(iconID, isHQ)
+			if err == nil && img != nil {
+				return ui.NewBitmap(img)
+			}
+			return nil
+		},
+	})
 
 	return sig
 }
@@ -163,7 +270,9 @@ func (b *BitmapCache) GetMapSignal(svc *gamedata.Service, win *mygo.Window, mapP
 	key := "map:" + mapPath
 	b.mu.Lock()
 	sig, hasSig := b.mapSigs[key]
-	if bmp, ok := b.bitmaps[key]; ok {
+	if el, ok := b.items[key]; ok {
+		b.lru.MoveToFront(el)
+		bmp := el.Value.(*bitmapLRUEntry).bmp
 		if !hasSig {
 			sig = ui.NewSignal(mapBitmapState{bmp: bmp})
 			b.mapSigs[key] = sig
@@ -188,24 +297,21 @@ func (b *BitmapCache) GetMapSignal(svc *gamedata.Service, win *mygo.Window, mapP
 		return sig
 	}
 	b.pending[key] = true
+	gen := b.gen
 	b.mu.Unlock()
 
-	go func() {
-		b.sem <- struct{}{}
-		img, err := svc.GetMapImage(mapPath)
-		<-b.sem
-
-		var bmp *ui.Bitmap
-		if err == nil && img != nil {
-			bmp = ui.NewBitmap(img)
-		}
-		_, targetSig := b.put(key, bmp)
-		if targetSig != nil {
-			win.Update(func() {
-				targetSig.Set(mapBitmapState{bmp: bmp, loading: false})
-			})
-		}
-	}()
+	b.enqueue(bitmapDecodeJob{
+		gen: gen,
+		key: key,
+		win: win,
+		decode: func() *ui.Bitmap {
+			img, err := svc.GetMapImage(mapPath)
+			if err == nil && img != nil {
+				return ui.NewBitmap(img)
+			}
+			return nil
+		},
+	})
 
 	return sig
 }

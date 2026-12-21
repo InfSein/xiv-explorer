@@ -25,6 +25,7 @@ type modelViewerState struct {
 	renderLoopOn bool
 	renderCh     chan struct{}
 	stopCh       chan struct{}
+	loopDone     chan struct{}
 
 	// 当前展示的实体与构建选项
 	activeKey      string
@@ -153,13 +154,21 @@ func (mv *modelViewerState) close() {
 		return
 	}
 	mv.mu.Lock()
+	var done chan struct{}
+	var r render3d.Renderer
 	if mv.renderLoopOn {
 		close(mv.stopCh)
 		mv.renderLoopOn = false
+		done = mv.loopDone
+	} else {
+		r = mv.renderer
+		mv.renderer = nil
 	}
-	r := mv.renderer
-	mv.renderer = nil
 	mv.mu.Unlock()
+	// 等待后台渲染协程完成当前帧并在其自身线程上安全释放渲染器，避免并发 Close/Render 竞态
+	if done != nil {
+		<-done
+	}
 	if r != nil {
 		r.Close()
 	}
@@ -177,9 +186,21 @@ func (mv *modelViewerState) ensureRenderLoop(win *mygo.Window) {
 	}
 	mv.renderLoopOn = true
 	stop := mv.stopCh
+	done := make(chan struct{})
+	mv.loopDone = done
 	mv.mu.Unlock()
 
 	go func() {
+		defer func() {
+			mv.mu.Lock()
+			r := mv.renderer
+			mv.renderer = nil
+			mv.mu.Unlock()
+			if r != nil {
+				r.Close()
+			}
+			close(done)
+		}()
 		for {
 			select {
 			case <-stop:
@@ -1186,8 +1207,10 @@ func (a *App) renderModelModal() {
 					a.markDirty()
 				})
 				kitIconButton("modal-m3d-close", icoClose, a.t("common.close"), btnOpts{variant: btnGhost, size: btnSizeSm}).OnClick(func() {
-					open = false
-					a.markDirty()
+					mv.mu.Lock()
+					mv.modalOpen = false
+					mv.mu.Unlock()
+					a.markModalDirty()
 				})
 			})
 		})

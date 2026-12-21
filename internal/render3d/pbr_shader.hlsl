@@ -715,10 +715,11 @@ BGVSOut tonemap_vs(uint vid : SV_VertexID) {
 
 float4 tonemap_ps(BGVSOut i) : SV_Target {
     float4 hdr = tDiffuse.Sample(sClamp, i.uv);
+    float outAlpha = (uCamTarget.w > 0.5) ? saturate(hdr.a) : 1.0;
     if (hdr.a < 0.001) {
-        return float4(0.0, 0.0, 0.0, 0.0);
+        return float4(0.0, 0.0, 0.0, outAlpha);
     }
     float3 mapped = pbrNeutralToneMap(max(hdr.rgb, 0.0) * 1.04);
     float3 srgb = linearToSRGB(mapped);
-    return float4(srgb, saturate(hdr.a));
+    return float4(srgb, outAlpha);
 }

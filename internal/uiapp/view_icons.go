@@ -1,6 +1,7 @@
 package uiapp
 
 import (
+	"container/list"
 	"fmt"
 	"image/png"
 	"os"
@@ -14,7 +15,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/InfSein/xiv-explorer/internal/config"
 	"github.com/InfSein/xiv-explorer/internal/exporter"
 	"github.com/InfSein/xiv-explorer/internal/gamedata"
 	"github.com/InfSein/xiv-explorer/internal/sqpack"
@@ -28,29 +28,119 @@ type cachedIconPreview struct {
 	err     string
 }
 
-// iconTileBitmapCache 为「图标」网格提供按多变体/分辨率索引的异步有界贴图缓存（按单格信号局部刷新，避免打断网格滚动）。
+// iconTileBitmapCache 为「图标」网格提供按多变体/分辨率索引的 O(1) LRU 异步贴图缓存，
+// 使用固定 6 Worker 池 + 有界 LIFO 栈与代际号防污染，消除快速滚动网格时的数千协程堆积。
 type iconTileBitmapCache struct {
 	mu      sync.Mutex
+	gen     uint64
 	maxSize int
-	order   []string
-	bitmaps map[string]*ui.Bitmap
+	lru     *list.List
+	items   map[string]*list.Element
 	sigs    map[string]*ui.Signal[*ui.Bitmap]
 	missing map[string]bool
 	pending map[string]bool
-	sem     chan struct{}
+
+	workMu   sync.Mutex
+	workCond *sync.Cond
+	workLIFO []bitmapDecodeJob
+	started  bool
 }
 
 func newIconTileBitmapCache(maxSize int) *iconTileBitmapCache {
 	if maxSize <= 0 {
 		maxSize = 600
 	}
-	return &iconTileBitmapCache{
+	c := &iconTileBitmapCache{
 		maxSize: maxSize,
-		bitmaps: make(map[string]*ui.Bitmap, maxSize),
+		lru:     list.New(),
+		items:   make(map[string]*list.Element, maxSize),
 		sigs:    make(map[string]*ui.Signal[*ui.Bitmap], maxSize),
 		missing: make(map[string]bool),
 		pending: make(map[string]bool),
-		sem:     make(chan struct{}, 6),
+	}
+	c.workCond = sync.NewCond(&c.workMu)
+	return c
+}
+
+func (c *iconTileBitmapCache) enqueue(job bitmapDecodeJob) {
+	const maxPendingTiles = 160
+	c.workMu.Lock()
+	if !c.started {
+		c.started = true
+		for range 6 {
+			go c.workerLoop()
+		}
+	}
+	if len(c.workLIFO) >= maxPendingTiles {
+		dropped := c.workLIFO[0]
+		copy(c.workLIFO, c.workLIFO[1:])
+		c.workLIFO = c.workLIFO[:len(c.workLIFO)-1]
+		c.mu.Lock()
+		if dropped.gen == c.gen {
+			delete(c.pending, dropped.key)
+		}
+		c.mu.Unlock()
+	}
+	c.workLIFO = append(c.workLIFO, job)
+	c.workCond.Signal()
+	c.workMu.Unlock()
+}
+
+func (c *iconTileBitmapCache) workerLoop() {
+	for {
+		c.workMu.Lock()
+		for len(c.workLIFO) == 0 {
+			c.workCond.Wait()
+		}
+		last := len(c.workLIFO) - 1
+		job := c.workLIFO[last]
+		c.workLIFO[last] = bitmapDecodeJob{}
+		c.workLIFO = c.workLIFO[:last]
+		c.workMu.Unlock()
+
+		c.mu.Lock()
+		stale := job.gen != c.gen
+		c.mu.Unlock()
+		if stale {
+			continue
+		}
+
+		bmp := job.decode()
+
+		c.mu.Lock()
+		if job.gen != c.gen {
+			c.mu.Unlock()
+			continue
+		}
+		delete(c.pending, job.key)
+		if bmp == nil {
+			c.missing[job.key] = true
+		} else {
+			if el, exists := c.items[job.key]; exists {
+				el.Value.(*bitmapLRUEntry).bmp = bmp
+				c.lru.MoveToFront(el)
+			} else {
+				for c.lru.Len() >= c.maxSize {
+					oldest := c.lru.Back()
+					if oldest == nil {
+						break
+					}
+					c.lru.Remove(oldest)
+					evKey := oldest.Value.(*bitmapLRUEntry).key
+					delete(c.items, evKey)
+					delete(c.sigs, evKey)
+				}
+				c.items[job.key] = c.lru.PushFront(&bitmapLRUEntry{key: job.key, bmp: bmp})
+			}
+		}
+		targetSig := c.sigs[job.key]
+		c.mu.Unlock()
+
+		if targetSig != nil && bmp != nil && job.win != nil {
+			job.win.Update(func() {
+				targetSig.Set(bmp)
+			})
+		}
 	}
 }
 
@@ -59,12 +149,17 @@ func (c *iconTileBitmapCache) Clear() {
 		return
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.order = c.order[:0]
-	c.bitmaps = make(map[string]*ui.Bitmap, c.maxSize)
+	c.gen++
+	c.lru = list.New()
+	c.items = make(map[string]*list.Element, c.maxSize)
 	c.sigs = make(map[string]*ui.Signal[*ui.Bitmap], c.maxSize)
 	clear(c.missing)
 	clear(c.pending)
+	c.mu.Unlock()
+
+	c.workMu.Lock()
+	c.workLIFO = c.workLIFO[:0]
+	c.workMu.Unlock()
 }
 
 func (c *iconTileBitmapCache) GetSignal(svc *gamedata.Service, win *mygo.Window, langTag string, iconID int, variant string, hr1 bool) *ui.Signal[*ui.Bitmap] {
@@ -75,7 +170,9 @@ func (c *iconTileBitmapCache) GetSignal(svc *gamedata.Service, win *mygo.Window,
 
 	c.mu.Lock()
 	sig, hasSig := c.sigs[key]
-	if bmp, ok := c.bitmaps[key]; ok {
+	if el, ok := c.items[key]; ok {
+		c.lru.MoveToFront(el)
+		bmp := el.Value.(*bitmapLRUEntry).bmp
 		if !hasSig {
 			sig = ui.NewSignal(bmp)
 			c.sigs[key] = sig
@@ -93,43 +190,21 @@ func (c *iconTileBitmapCache) GetSignal(svc *gamedata.Service, win *mygo.Window,
 		return sig
 	}
 	c.pending[key] = true
+	gen := c.gen
 	c.mu.Unlock()
 
-	go func() {
-		c.sem <- struct{}{}
-		img, _, err := svc.GetIconVariantImage(iconID, variant, hr1, 128)
-		<-c.sem
-
-		var bmp *ui.Bitmap
-		if err == nil && img != nil {
-			bmp = ui.NewBitmap(img)
-		}
-
-		c.mu.Lock()
-		delete(c.pending, key)
-		if bmp == nil {
-			c.missing[key] = true
-		} else {
-			if _, exists := c.bitmaps[key]; !exists {
-				for len(c.order) >= c.maxSize && len(c.order) > 0 {
-					evict := c.order[0]
-					c.order = c.order[1:]
-					delete(c.bitmaps, evict)
-					delete(c.sigs, evict)
-				}
-				c.order = append(c.order, key)
+	c.enqueue(bitmapDecodeJob{
+		gen: gen,
+		key: key,
+		win: win,
+		decode: func() *ui.Bitmap {
+			img, _, err := svc.GetIconVariantImage(iconID, variant, hr1, 128)
+			if err == nil && img != nil {
+				return ui.NewBitmap(img)
 			}
-			c.bitmaps[key] = bmp
-		}
-		targetSig := c.sigs[key]
-		c.mu.Unlock()
-
-		if targetSig != nil && bmp != nil {
-			win.Update(func() {
-				targetSig.Set(bmp)
-			})
-		}
-	}()
+			return nil
+		},
+	})
 
 	return sig
 }
@@ -350,6 +425,20 @@ func (a *App) ensureSelectedIconPreviewLoaded() {
 		win.Update(func() {
 			if a.service != svc {
 				return
+			}
+			// 限制高清预览 GPU 位图缓存上限，防止长时间浏览图标检查器造成显存泄漏
+			if len(a.iconPreviewCache) >= 64 {
+				removed := 0
+				for oldKey := range a.iconPreviewCache {
+					if oldKey == key {
+						continue
+					}
+					delete(a.iconPreviewCache, oldKey)
+					removed++
+					if removed >= 16 {
+						break
+					}
+				}
 			}
 			a.iconPreviewCache[key] = res
 			a.markIconInspectDirty()
@@ -1203,7 +1292,7 @@ func (a *App) countIconExportTasksCached() int {
 func (a *App) persistIconExportDir(dir string) {
 	a.cfg.IconExportOutputDir = strings.TrimSpace(dir)
 	if strings.TrimSpace(a.dataDir) != "" {
-		_ = config.SaveAppConfig(a.dataDir, a.cfg)
+		a.saveConfigAsync()
 	}
 }
 
@@ -1696,6 +1785,20 @@ func (a *App) ensureIconLightboxPreviewLoaded(iconID int, variant string, hr1 bo
 		a.dispatchUI(func() {
 			if a.service != svc {
 				return
+			}
+			// 限制高清预览 GPU 位图缓存上限，防止长时间浏览图标检查器造成显存泄漏
+			if len(a.iconPreviewCache) >= 64 {
+				removed := 0
+				for oldKey := range a.iconPreviewCache {
+					if oldKey == key {
+						continue
+					}
+					delete(a.iconPreviewCache, oldKey)
+					removed++
+					if removed >= 16 {
+						break
+					}
+				}
 			}
 			a.iconPreviewCache[key] = res
 		})

@@ -258,9 +258,9 @@ type compactItemRecord struct {
 	IsCraftable         bool
 	IsGatherable        bool
 	IsPurchasable       bool
-	IsRetainerVenture   *bool
-	IsCollectableTurnIn *bool
-	IsCollectableReward *bool
+	IsRetainerVenture   bool
+	IsCollectableTurnIn bool
+	IsCollectableReward bool
 	CollectableSummary  string
 }
 
@@ -282,7 +282,7 @@ type compactQuestRecord struct {
 	IsMSQ           bool
 	IsFeature       bool
 	IsRepeatable    bool
-	CutsceneCount   *int
+	CutsceneCount   int
 	CutsceneSummary string
 }
 
@@ -456,7 +456,6 @@ type snapshotPayload struct {
 
 type parsedSnapCacheEntry struct {
 	payload *snapshotPayload
-	store   *gamedata.Store
 	seq     uint64
 }
 
@@ -481,6 +480,8 @@ type Service struct {
 	liveRegionStores   map[string]*gamedata.Store       // 双服模式下按需加载的副区服实时 Store 缓存
 	parsedCache        map[string]*parsedSnapCacheEntry // key: region|target|uiLang
 	parsedSeq          uint64
+	diffCache          map[string]*cachedDiffResult // key: region|from|to|uiLang
+	diffCacheSeq       uint64
 	liveIconCache      map[string][]compactIconRecord // key: region
 	liveIconComputedAt map[string]bool                // key: region
 	latestAddCache     *cachedLatestAdditions
@@ -512,6 +513,7 @@ func NewService(store *gamedata.Store, snapshotDir string) *Service {
 		archives:           make(map[string]*snapshot.Archive),
 		liveRegionStores:   make(map[string]*gamedata.Store),
 		parsedCache:        make(map[string]*parsedSnapCacheEntry),
+		diffCache:          make(map[string]*cachedDiffResult),
 		liveIconCache:      make(map[string][]compactIconRecord),
 		liveIconComputedAt: make(map[string]bool),
 		textCache:          make(map[string][]textSheetRows),
@@ -544,6 +546,7 @@ func (s *Service) SetLang(lang i18n.Lang) {
 	s.uiLang = i18n.NormalizeLang(string(lang))
 	// 切换界面语言时，双服实时 Store 的合成文案语言（以及国际服主数据语言）可能变化，统一清空按需重建
 	clear(s.liveRegionStores)
+	clear(s.diffCache)
 	s.mu.Unlock()
 }
 
@@ -558,6 +561,7 @@ func (s *Service) Close() {
 		delete(s.archives, id)
 	}
 	clear(s.parsedCache)
+	clear(s.diffCache)
 	clear(s.liveRegionStores)
 	s.latestAddCache = nil
 	s.mu.Unlock()
@@ -778,6 +782,7 @@ func (s *Service) invalidateLiveRegionCacheLocked(region string) {
 			delete(s.parsedCache, k)
 		}
 	}
+	clear(s.diffCache)
 	delete(s.liveIconCache, region)
 	delete(s.liveIconComputedAt, region)
 	s.latestAddCache = nil
@@ -794,6 +799,7 @@ func (s *Service) invalidateLiveRegionCacheLocked(region string) {
 
 func (s *Service) invalidatePatchCachesLocked(patch string) {
 	s.latestAddCache = nil
+	clear(s.diffCache)
 	for _, reg := range []string{snapshot.RegionCN, snapshot.RegionGlobal} {
 		snapID := snapshot.MakeSnapshotID(reg, patch)
 		if arch, ok := s.archives[snapID]; ok {
@@ -1373,7 +1379,7 @@ func (s *Service) loadTargetPayloadLocked(region, target string, uiLang i18n.Lan
 			icons = s.loadLiveIconsForRegionLocked(reg, liveSt)
 		}
 		payload := buildPayloadFromStore(liveSt, meta, uiLang, icons, true)
-		s.putParsedCacheLocked(cacheKey, payload, liveSt)
+		s.putParsedCacheLocked(cacheKey, payload)
 		return payload, nil
 	}
 
@@ -1390,7 +1396,7 @@ func (s *Service) loadTargetPayloadLocked(region, target string, uiLang i18n.Lan
 		}
 		icons := convertIconDigests(ms.Icons)
 		payload := buildPayloadFromStore(ms.Store, m, uiLang, icons, false)
-		s.putParsedCacheLocked(cacheKey, payload, ms.Store)
+		s.putParsedCacheLocked(cacheKey, payload)
 		return payload, nil
 	}
 
@@ -1443,11 +1449,11 @@ func (s *Service) loadTargetPayloadLocked(region, target string, uiLang i18n.Lan
 		Downloaded:  true,
 	}
 	payload := buildPayloadFromStore(snapStore, meta, uiLang, convertIconDigests(iconRecords), false)
-	s.putParsedCacheLocked(cacheKey, payload, snapStore)
+	s.putParsedCacheLocked(cacheKey, payload)
 	return payload, nil
 }
 
-func (s *Service) putParsedCacheLocked(key string, payload *snapshotPayload, st *gamedata.Store) {
+func (s *Service) putParsedCacheLocked(key string, payload *snapshotPayload) {
 	const maxCachedStores = 6
 	if len(s.parsedCache) >= maxCachedStores {
 		var oldestKey string
@@ -1468,7 +1474,6 @@ func (s *Service) putParsedCacheLocked(key string, payload *snapshotPayload, st 
 	s.parsedSeq++
 	s.parsedCache[key] = &parsedSnapCacheEntry{
 		payload: payload,
-		store:   st,
 		seq:     s.parsedSeq,
 	}
 }
@@ -1533,120 +1538,158 @@ func (s *Service) compareVersions(query VersionDiffQuery, paginate bool) (Versio
 		len(s.memLiveIcons[region]) > 0 ||
 		(s.store != nil && s.store.PrimaryReader == nil && len(s.store.Icons) > 0)
 
-	fromSnap, err := s.loadTargetPayloadLocked(region, fromID, lang, needIcons)
-	if err != nil {
-		return VersionDiffResponse{}, err
-	}
-	toSnap, err := s.loadTargetPayloadLocked(region, toID, lang, needIcons)
-	if err != nil {
-		return VersionDiffResponse{}, err
+	diffKey := fmt.Sprintf("%s\x00%s\x00%s\x00%s", region, fromID, toID, lang)
+	cached, cacheHit := s.diffCache[diffKey]
+	if cacheHit && needIcons && !cached.hasIcons {
+		cacheHit = false
 	}
 
-	var allEntries []DiffItemEntry
-	var summary DiffSummary
+	if !cacheHit {
+		fromSnap, err := s.loadTargetPayloadLocked(region, fromID, lang, needIcons)
+		if err != nil {
+			return VersionDiffResponse{}, err
+		}
+		toSnap, err := s.loadTargetPayloadLocked(region, toID, lang, needIcons)
+		if err != nil {
+			return VersionDiffResponse{}, err
+		}
 
-	allEntries = append(allEntries, diffItems(lang, fromSnap, toSnap, &summary)...)
-	allEntries = append(allEntries, diffQuests(lang, fromSnap, toSnap, &summary)...)
-	allEntries = append(allEntries, diffLeves(lang, fromSnap, toSnap, &summary)...)
-	allEntries = append(allEntries, diffAchievements(lang, fromSnap, toSnap, &summary)...)
-	allEntries = append(allEntries, diffDuties(lang, fromSnap, toSnap, &summary)...)
-	allEntries = append(allEntries, diffMounts(lang, fromSnap, toSnap, &summary)...)
-	allEntries = append(allEntries, diffCompanions(lang, fromSnap, toSnap, &summary)...)
-	allEntries = append(allEntries, diffTripleTriadCards(lang, fromSnap, toSnap, &summary)...)
-	allEntries = append(allEntries, diffActions(lang, fromSnap, toSnap, &summary)...)
-	allEntries = append(allEntries, diffBGMs(lang, fromSnap, toSnap, &summary)...)
-	iconEntries := diffIcons(lang, fromSnap, toSnap, &summary)
-	if needIcons {
-		summary.IconMissingFrom = len(fromSnap.Icons) == 0
-		summary.IconMissingTo = len(toSnap.Icons) == 0
-		summary.IconDiffAvailable = !summary.IconMissingFrom && !summary.IconMissingTo
+		var allEntries []DiffItemEntry
+		var summary DiffSummary
+
+		allEntries = append(allEntries, diffItems(lang, fromSnap, toSnap, &summary)...)
+		allEntries = append(allEntries, diffQuests(lang, fromSnap, toSnap, &summary)...)
+		allEntries = append(allEntries, diffLeves(lang, fromSnap, toSnap, &summary)...)
+		allEntries = append(allEntries, diffAchievements(lang, fromSnap, toSnap, &summary)...)
+		allEntries = append(allEntries, diffDuties(lang, fromSnap, toSnap, &summary)...)
+		allEntries = append(allEntries, diffMounts(lang, fromSnap, toSnap, &summary)...)
+		allEntries = append(allEntries, diffCompanions(lang, fromSnap, toSnap, &summary)...)
+		allEntries = append(allEntries, diffTripleTriadCards(lang, fromSnap, toSnap, &summary)...)
+		allEntries = append(allEntries, diffActions(lang, fromSnap, toSnap, &summary)...)
+		allEntries = append(allEntries, diffBGMs(lang, fromSnap, toSnap, &summary)...)
+		iconEntries := diffIcons(lang, fromSnap, toSnap, &summary)
+		if needIcons {
+			summary.IconMissingFrom = len(fromSnap.Icons) == 0
+			summary.IconMissingTo = len(toSnap.Icons) == 0
+			summary.IconDiffAvailable = !summary.IconMissingFrom && !summary.IconMissingTo
+		} else {
+			summary.IconDiffAvailable = len(fromSnap.Icons) > 0 && len(toSnap.Icons) > 0
+		}
+		summary.AddedRecipes = max(0, toSnap.RecipeCount-fromSnap.RecipeCount)
+
+		// 一次性按规范顺序预排，后续翻页/筛选/搜索保序直出，不再重复排序
+		sort.Slice(allEntries, func(i, j int) bool {
+			if allEntries[i].ItemLevel != allEntries[j].ItemLevel {
+				return allEntries[i].ItemLevel > allEntries[j].ItemLevel
+			}
+			return allEntries[i].ID > allEntries[j].ID
+		})
+		sort.Slice(iconEntries, func(i, j int) bool {
+			ri, rj := iconChangeRank(iconEntries[i].ChangeType), iconChangeRank(iconEntries[j].ChangeType)
+			if ri != rj {
+				return ri < rj
+			}
+			return iconEntries[i].ID < iconEntries[j].ID
+		})
+
+		cached = &cachedDiffResult{
+			fromMeta:       fromSnap.Meta,
+			toMeta:         toSnap.Meta,
+			summary:        summary,
+			allEntries:     allEntries,
+			allSearchKeys:  buildDiffSearchKeys(allEntries),
+			iconEntries:    iconEntries,
+			iconSearchKeys: buildDiffSearchKeys(iconEntries),
+			hasIcons:       needIcons,
+		}
+		s.putDiffCacheLocked(diffKey, cached)
 	} else {
-		summary.IconDiffAvailable = len(fromSnap.Icons) > 0 && len(toSnap.Icons) > 0
+		s.diffCacheSeq++
+		cached.seq = s.diffCacheSeq
 	}
-	summary.AddedRecipes = max(0, toSnap.RecipeCount-fromSnap.RecipeCount)
 
+	summary := cached.summary
 	textEntries, textMod, textRem, textAvail := s.computeTextDiffLocked(region, lang, fromID, toID, entityType == "text")
 	summary.ModifiedTexts = textMod
 	summary.RemovedTexts = textRem
 	summary.TextDiffAvailable = textAvail
 
-	filtered := make([]DiffItemEntry, 0, 128)
+	numericQ := -1
+	if q != "" {
+		if parsed, err := strconv.Atoi(q); err == nil {
+			numericQ = parsed
+		}
+	}
+
+	// 仅收集命中索引（4 字节/条），避免翻页时按值复制整段 DiffItemEntry 大切片
+	var sourceSlice []DiffItemEntry
+	matchedIdx := make([]int32, 0, 128)
 	switch entityType {
 	case "text":
-		for _, e := range textEntries {
+		sourceSlice = textEntries
+		for i := range textEntries {
+			e := &textEntries[i]
 			if filter == "added" {
 				continue
 			}
 			if filter != "all" && e.ChangeType != filter {
 				continue
 			}
-			if q != "" && !textDiffEntryMatchesQuery(e, q) {
+			if q != "" && !textDiffEntryMatchesQuery(*e, q) {
 				continue
 			}
-			filtered = append(filtered, e)
+			matchedIdx = append(matchedIdx, int32(i))
 		}
 	case "icon":
-		for _, e := range iconEntries {
+		sourceSlice = cached.iconEntries
+		keys := cached.iconSearchKeys
+		for i := range sourceSlice {
+			e := &sourceSlice[i]
 			if filter != "all" && e.ChangeType != filter {
 				continue
 			}
-			if q != "" && !diffEntryMatchesQuery(e, q) {
+			if q != "" && e.ID != numericQ && !strings.Contains(keys[i], q) {
 				continue
 			}
-			filtered = append(filtered, e)
+			matchedIdx = append(matchedIdx, int32(i))
 		}
-		sort.Slice(filtered, func(i, j int) bool {
-			rank := func(ct string) int {
-				switch ct {
-				case "modified":
-					return 0
-				case "added":
-					return 1
-				default:
-					return 2
-				}
-			}
-			ri, rj := rank(filtered[i].ChangeType), rank(filtered[j].ChangeType)
-			if ri != rj {
-				return ri < rj
-			}
-			return filtered[i].ID < filtered[j].ID
-		})
 	default:
-		for _, e := range allEntries {
+		sourceSlice = cached.allEntries
+		keys := cached.allSearchKeys
+		for i := range sourceSlice {
+			e := &sourceSlice[i]
 			if filter != "all" && e.ChangeType != filter {
 				continue
 			}
 			if entityType != "all" && e.EntityType != entityType {
 				continue
 			}
-			if q != "" && !diffEntryMatchesQuery(e, q) {
+			if q != "" && e.ID != numericQ && !strings.Contains(keys[i], q) {
 				continue
 			}
-			filtered = append(filtered, e)
+			matchedIdx = append(matchedIdx, int32(i))
 		}
-		sort.Slice(filtered, func(i, j int) bool {
-			if filtered[i].ItemLevel != filtered[j].ItemLevel {
-				return filtered[i].ItemLevel > filtered[j].ItemLevel
-			}
-			return filtered[i].ID > filtered[j].ID
-		})
 	}
 
-	totalFiltered := len(filtered)
+	totalFiltered := len(matchedIdx)
 	if !paginate {
 		items := make([]DiffItemEntry, totalFiltered)
-		copy(items, filtered)
+		for i, idx := range matchedIdx {
+			items[i] = sourceSlice[idx]
+		}
+		if entityType == "text" && len(items) > 0 {
+			s.enrichTextDiffPageLocked(items, region, toID)
+		}
 		return VersionDiffResponse{
 			Region:          region,
 			FromID:          fromID,
 			ToID:            toID,
-			FromVersion:     fromSnap.Meta.Version,
-			ToVersion:       toSnap.Meta.Version,
-			FromDisplayName: fromSnap.Meta.DisplayName,
-			ToDisplayName:   toSnap.Meta.DisplayName,
-			FromCreatedAt:   fromSnap.Meta.CreatedAt,
-			ToCreatedAt:     toSnap.Meta.CreatedAt,
+			FromVersion:     cached.fromMeta.Version,
+			ToVersion:       cached.toMeta.Version,
+			FromDisplayName: cached.fromMeta.DisplayName,
+			ToDisplayName:   cached.toMeta.DisplayName,
+			FromCreatedAt:   cached.fromMeta.CreatedAt,
+			ToCreatedAt:     cached.toMeta.CreatedAt,
 			Summary:         summary,
 			Items:           items,
 			TotalFiltered:   totalFiltered,
@@ -1680,7 +1723,9 @@ func (s *Service) compareVersions(query VersionDiffQuery, paginate bool) (Versio
 	var items []DiffItemEntry
 	if start < end {
 		items = make([]DiffItemEntry, end-start)
-		copy(items, filtered[start:end])
+		for i := start; i < end; i++ {
+			items[i-start] = sourceSlice[matchedIdx[i]]
+		}
 		if entityType == "text" {
 			s.enrichTextDiffPageLocked(items, region, toID)
 		}
@@ -1690,12 +1735,12 @@ func (s *Service) compareVersions(query VersionDiffQuery, paginate bool) (Versio
 		Region:          region,
 		FromID:          fromID,
 		ToID:            toID,
-		FromVersion:     fromSnap.Meta.Version,
-		ToVersion:       toSnap.Meta.Version,
-		FromDisplayName: fromSnap.Meta.DisplayName,
-		ToDisplayName:   toSnap.Meta.DisplayName,
-		FromCreatedAt:   fromSnap.Meta.CreatedAt,
-		ToCreatedAt:     toSnap.Meta.CreatedAt,
+		FromVersion:     cached.fromMeta.Version,
+		ToVersion:       cached.toMeta.Version,
+		FromDisplayName: cached.fromMeta.DisplayName,
+		ToDisplayName:   cached.toMeta.DisplayName,
+		FromCreatedAt:   cached.fromMeta.CreatedAt,
+		ToCreatedAt:     cached.toMeta.CreatedAt,
 		Summary:         summary,
 		Items:           items,
 		TotalFiltered:   totalFiltered,
@@ -1789,7 +1834,7 @@ func diffItems(lang i18n.Lang, fromSnap, toSnap *snapshotPayload, summary *DiffS
 	var entries []DiffItemEntry
 	for _, toItem := range toSnap.Items {
 		fromItem, exists := fromItems[toItem.ID]
-		toCol := toItem.IsCollectableTurnIn != nil && *toItem.IsCollectableTurnIn
+		toCol := toItem.IsCollectableTurnIn
 		if !exists {
 			summary.AddedItems++
 			if toItem.IsCraftable {
@@ -1852,7 +1897,7 @@ func diffItems(lang i18n.Lang, fromSnap, toSnap *snapshotPayload, summary *DiffS
 			if !fromItem.IsPurchasable && toItem.IsPurchasable {
 				summary.NewPurchasableItems++
 			}
-			fromCol := fromItem.IsCollectableTurnIn != nil && *fromItem.IsCollectableTurnIn
+			fromCol := fromItem.IsCollectableTurnIn
 			if !fromCol && toCol {
 				summary.NewCollectableTurnInItems++
 			} else if colChanged {
@@ -3246,19 +3291,19 @@ func diffSingleItem(lang i18n.Lang, before, after compactItemRecord) ([]ItemFiel
 		y, n := i18n.T(lang, "backup.purch_yes"), i18n.T(lang, "backup.purch_no")
 		changes = append(changes, ItemFieldChange{Field: "isPurchasable", Label: i18n.T(lang, "backup.field_purchasable"), Before: boolLabel(before.IsPurchasable, y, n), After: boolLabel(after.IsPurchasable, y, n)})
 	}
-	if before.IsRetainerVenture != nil && after.IsRetainerVenture != nil && *before.IsRetainerVenture != *after.IsRetainerVenture {
+	if before.IsRetainerVenture != after.IsRetainerVenture {
 		y, n := i18n.T(lang, "backup.ret_yes"), i18n.T(lang, "backup.ret_no")
-		changes = append(changes, ItemFieldChange{Field: "isRetainerVenture", Label: i18n.T(lang, "backup.field_retainer"), Before: boolLabel(*before.IsRetainerVenture, y, n), After: boolLabel(*after.IsRetainerVenture, y, n)})
+		changes = append(changes, ItemFieldChange{Field: "isRetainerVenture", Label: i18n.T(lang, "backup.field_retainer"), Before: boolLabel(before.IsRetainerVenture, y, n), After: boolLabel(after.IsRetainerVenture, y, n)})
 	}
-	if before.IsCollectableTurnIn != nil && after.IsCollectableTurnIn != nil && *before.IsCollectableTurnIn != *after.IsCollectableTurnIn {
+	if before.IsCollectableTurnIn != after.IsCollectableTurnIn {
 		colChanged = true
 		y, n := i18n.T(lang, "backup.col_turnin_yes"), i18n.T(lang, "backup.col_turnin_no")
-		changes = append(changes, ItemFieldChange{Field: "isCollectableTurnIn", Label: i18n.T(lang, "backup.collectable_turnin"), Before: boolLabel(*before.IsCollectableTurnIn, y, n), After: boolLabel(*after.IsCollectableTurnIn, y, n)})
+		changes = append(changes, ItemFieldChange{Field: "isCollectableTurnIn", Label: i18n.T(lang, "backup.collectable_turnin"), Before: boolLabel(before.IsCollectableTurnIn, y, n), After: boolLabel(after.IsCollectableTurnIn, y, n)})
 	}
-	if before.IsCollectableReward != nil && after.IsCollectableReward != nil && *before.IsCollectableReward != *after.IsCollectableReward {
+	if before.IsCollectableReward != after.IsCollectableReward {
 		colChanged = true
 		y, n := i18n.T(lang, "backup.col_reward_yes"), i18n.T(lang, "backup.col_reward_no")
-		changes = append(changes, ItemFieldChange{Field: "isCollectableReward", Label: i18n.T(lang, "backup.collectable_reward"), Before: boolLabel(*before.IsCollectableReward, y, n), After: boolLabel(*after.IsCollectableReward, y, n)})
+		changes = append(changes, ItemFieldChange{Field: "isCollectableReward", Label: i18n.T(lang, "backup.collectable_reward"), Before: boolLabel(before.IsCollectableReward, y, n), After: boolLabel(after.IsCollectableReward, y, n)})
 	}
 	if before.CollectableSummary != after.CollectableSummary && (before.CollectableSummary != "" || after.CollectableSummary != "") {
 		colChanged = true
@@ -3306,12 +3351,12 @@ func diffSingleQuest(lang i18n.Lang, before, after compactQuestRecord) []ItemFie
 	if before.RewardSummary != after.RewardSummary {
 		changes = append(changes, ItemFieldChange{Field: "rewardSummary", Label: i18n.T(lang, "backup.quest_field_reward"), Before: nonEmptyOr(before.RewardSummary, noneStr), After: nonEmptyOr(after.RewardSummary, noneStr)})
 	}
-	if before.CutsceneCount != nil && after.CutsceneCount != nil && (*before.CutsceneCount != *after.CutsceneCount || before.CutsceneSummary != after.CutsceneSummary) {
+	if before.CutsceneCount != after.CutsceneCount || before.CutsceneSummary != after.CutsceneSummary {
 		changes = append(changes, ItemFieldChange{
 			Field:  "cutscenes",
 			Label:  i18n.T(lang, "backup.quest_field_cutscene"),
-			Before: formatQuestCutsceneDiffVal(lang, *before.CutsceneCount, before.CutsceneSummary, noneStr),
-			After:  formatQuestCutsceneDiffVal(lang, *after.CutsceneCount, after.CutsceneSummary, noneStr),
+			Before: formatQuestCutsceneDiffVal(lang, before.CutsceneCount, before.CutsceneSummary, noneStr),
+			After:  formatQuestCutsceneDiffVal(lang, after.CutsceneCount, after.CutsceneSummary, noneStr),
 		})
 	}
 	return changes
@@ -3524,11 +3569,6 @@ func summarizeDutyBGMs(bgms []gamedata.DutyBGMRef) string {
 	return strings.Join(parts, ", ")
 }
 
-func boolPtr(b bool) *bool {
-	v := b
-	return &v
-}
-
 func buildPayloadFromStore(
 	store *gamedata.Store,
 	meta VersionBackupMeta,
@@ -3556,9 +3596,9 @@ func buildPayloadFromStore(
 			IsCraftable:         it.IsCraftable,
 			IsGatherable:        it.IsGatherable,
 			IsPurchasable:       it.IsPurchasable,
-			IsRetainerVenture:   boolPtr(it.IsRetainerVenture),
-			IsCollectableTurnIn: boolPtr(it.IsCollectableTurnIn),
-			IsCollectableReward: boolPtr(it.IsCollectableReward),
+			IsRetainerVenture:   it.IsRetainerVenture,
+			IsCollectableTurnIn: it.IsCollectableTurnIn,
+			IsCollectableReward: it.IsCollectableReward,
 			CollectableSummary:  summarizeCollectableTurnIns(lang, store.CollectableTurnInsByItem[it.ID]),
 		})
 	}
@@ -3571,7 +3611,6 @@ func buildPayloadFromStore(
 		} else if q.TomestoneItemID > 0 {
 			primaryItem = q.TomestoneItemID
 		}
-		cutCnt := len(q.Cutscenes)
 		quests = append(quests, compactQuestRecord{
 			ID:              q.ID,
 			NameCn:          q.NameCn,
@@ -3590,7 +3629,7 @@ func buildPayloadFromStore(
 			IsMSQ:           q.IsMSQ,
 			IsFeature:       q.IsFeature,
 			IsRepeatable:    q.IsRepeatable,
-			CutsceneCount:   &cutCnt,
+			CutsceneCount:   len(q.Cutscenes),
 			CutsceneSummary: gamedata.SummarizeQuestCutscenes(q.Cutscenes),
 		})
 	}

@@ -77,36 +77,43 @@ func FormatColumnType(colType uint16) string {
 	}
 }
 
+type schemaCacheKey struct {
+	readerPath string
+	sheetName  string
+}
+
 // SchemaManager 管理 EXDSchema YAML 结构文件并与 EXH 二进制列偏移动态对齐。
 type SchemaManager struct {
 	schemasFS fs.FS
 
 	mu            sync.RWMutex
-	schemaCache   map[string]*SheetSchemaMeta
-	allSheetNames []string
+	schemaCache   map[schemaCacheKey]*SheetSchemaMeta
+	allSheetNames map[string][]string
 }
 
 // NewSchemaManager 使用给定的只读文件系统（支持内置 embed.FS 或本地目录）创建 SchemaManager。
 func NewSchemaManager(schemasFS fs.FS) *SchemaManager {
 	return &SchemaManager{
-		schemasFS:   schemasFS,
-		schemaCache: make(map[string]*SheetSchemaMeta),
+		schemasFS:     schemasFS,
+		schemaCache:   make(map[schemaCacheKey]*SheetSchemaMeta),
+		allSheetNames: make(map[string][]string),
 	}
 }
 
 // GetAllSheetNames 从客户端 exd/root.exl 解析全量数据表名称列表（7,900+ 张表）。
 func (m *SchemaManager) GetAllSheetNames(reader *sqpack.GameReader) []string {
+	if reader == nil {
+		return append([]string(nil), CoreSheetNames...)
+	}
+	readerPath := reader.GamePath()
 	m.mu.RLock()
-	if len(m.allSheetNames) > 0 {
-		out := append([]string(nil), m.allSheetNames...)
+	if cached, ok := m.allSheetNames[readerPath]; ok && len(cached) > 0 {
+		out := append([]string(nil), cached...)
 		m.mu.RUnlock()
 		return out
 	}
 	m.mu.RUnlock()
 
-	if reader == nil {
-		return append([]string(nil), CoreSheetNames...)
-	}
 	exlRaw, err := reader.ReadFile("exd/root.exl")
 	if err != nil || exlRaw == nil {
 		return append([]string(nil), CoreSheetNames...)
@@ -123,15 +130,16 @@ func (m *SchemaManager) GetAllSheetNames(reader *sqpack.GameReader) []string {
 	}
 
 	m.mu.Lock()
-	m.allSheetNames = names
+	m.allSheetNames[readerPath] = names
 	m.mu.Unlock()
 	return append([]string(nil), names...)
 }
 
 // GetSheetSchema 获取指定表与 EXH 二进制结构精确对齐后的列定义。
 func (m *SchemaManager) GetSheetSchema(reader *sqpack.GameReader, sheetName string) (*SheetSchemaMeta, error) {
+	key := schemaCacheKey{readerPath: reader.GamePath(), sheetName: sheetName}
 	m.mu.RLock()
-	if cached, ok := m.schemaCache[sheetName]; ok {
+	if cached, ok := m.schemaCache[key]; ok {
 		m.mu.RUnlock()
 		return cached, nil
 	}
@@ -148,6 +156,18 @@ func (m *SchemaManager) GetSheetSchema(reader *sqpack.GameReader, sheetName stri
 	if err != nil {
 		return nil, err
 	}
+	return m.GetSheetSchemaWithEXH(reader.GamePath(), sheetName, exh)
+}
+
+// GetSheetSchemaWithEXH 基于已解析的 EXH 表头对齐并缓存列结构，避免导出同一张表时重复读盘解析 EXH。
+func (m *SchemaManager) GetSheetSchemaWithEXH(readerPath, sheetName string, exh *sqpack.EXHHeader) (*SheetSchemaMeta, error) {
+	key := schemaCacheKey{readerPath: readerPath, sheetName: sheetName}
+	m.mu.RLock()
+	if cached, ok := m.schemaCache[key]; ok {
+		m.mu.RUnlock()
+		return cached, nil
+	}
+	m.mu.RUnlock()
 
 	flatNames, _ := sqpack.LoadSchemaFieldNames(m.schemasFS, sheetName)
 	aligned, _ := sqpack.AlignEXHColumns(exh, flatNames)
@@ -169,7 +189,7 @@ func (m *SchemaManager) GetSheetSchema(reader *sqpack.GameReader, sheetName stri
 	}
 
 	m.mu.Lock()
-	m.schemaCache[sheetName] = meta
+	m.schemaCache[key] = meta
 	m.mu.Unlock()
 	return meta, nil
 }

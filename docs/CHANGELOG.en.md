@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [3.3.0] - 2026-12-21
+
+### Changed
+- **Major Performance & Memory Improvements**: Significantly sped up client data loading, item and global search, icon search, Version Diff pagination and filtering, glossary term matching, batch CSV/icon exports, and 3D model loading and rendering, while substantially reducing steady-state memory usage.
+- **Smoother UI & Safer Persistence**: Improved Text Search typing responsiveness (no longer interrupts IME input or loses focus), fast scrolling in the Icons grid, and UI smoothness during silent background updates; settings and history are now coalesced and saved atomically in the background.
+
+### Fixed
+- **3D Preview Modal Close Button**: Fixed the top-right close button in the enlarged 3D preview dialog not responding to clicks.
+- **Version Text Diff Stability & Export**: Fixed a crash when comparing certain very long multi-line texts and an issue where exported text diffs left the column name blank.
+- **AI Proxy & Dual-Region Export**: Fixed AI requests not honoring system proxy settings and a schema mismatch issue when exporting tables in dual-region mode.
+
 ## [3.2.0] - 2026-12-19
 
 ### Added

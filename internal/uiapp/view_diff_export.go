@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/InfSein/xiv-explorer/internal/backup"
-	"github.com/InfSein/xiv-explorer/internal/config"
 	"github.com/InfSein/xiv-explorer/internal/exporter"
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -56,7 +55,7 @@ func (a *App) openDiffExportModal() {
 func (a *App) persistDiffExportDir(dir string) {
 	a.cfg.DiffExportOutputDir = strings.TrimSpace(dir)
 	if strings.TrimSpace(a.dataDir) != "" {
-		_ = config.SaveAppConfig(a.dataDir, a.cfg)
+		a.saveConfigAsync()
 	}
 }
 

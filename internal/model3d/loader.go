@@ -1,6 +1,7 @@
 package model3d
 
 import (
+	"container/list"
 	"fmt"
 	"strings"
 	"sync"
@@ -11,6 +12,22 @@ import (
 
 // globalTexID 为所有 Loader 实例共享的全局单调递增贴图 ID，防止切换客户端或重建 Loader 时与 GPU 贴图缓存发生 ID 冲突。
 var globalTexID atomic.Uint64
+
+const (
+	defaultMaxTexBytes = 256 << 20 // 贴图缓存按字节预算上限 256 MiB（避免 256 张 2K 贴图占用 4 GB）
+	defaultMaxMDLCache = 64
+)
+
+type cachedTexEntry struct {
+	key   string
+	tex   *TextureData // nil 表示已确认缺失的负缓存哨兵
+	bytes int64
+}
+
+type cachedMDLEntry struct {
+	key string
+	mdl *sqpack.MDLFile
+}
 
 // Loader 管理本地客户端 3D 模型、材质、贴图、染色模板与角色元数据的只读加载与有界缓存。
 type Loader struct {
@@ -23,26 +40,32 @@ type Loader struct {
 	stmGUD    *sqpack.STMFile
 	stmLegacy *sqpack.STMFile
 
-	mu        sync.Mutex
-	eqdpCache map[string]*sqpack.EQDPFile
-	imcCache  map[string]*sqpack.IMCFile
-	mtrlCache map[string]*sqpack.MTRLFile
-	poseCache map[uint16]map[string]sqpack.Mat3x4
-	texOrder  []string
-	texCache  map[string]*TextureData
-	maxTex    int
+	mu          sync.Mutex
+	eqdpCache   map[string]*sqpack.EQDPFile
+	imcCache    map[string]*sqpack.IMCFile
+	mtrlCache   map[string]*sqpack.MTRLFile
+	poseCache   map[uint16]map[string]sqpack.Mat3x4
+	mdlLRU      *list.List
+	mdlCache    map[string]*list.Element
+	texLRU      *list.List
+	texCache    map[string]*list.Element
+	texBytes    int64
+	maxTexBytes int64
 }
 
 // NewLoader 创建基于给定只读 GameReader 的 3D 模型资源加载器。
 func NewLoader(reader *sqpack.GameReader) *Loader {
 	return &Loader{
-		reader:    reader,
-		eqdpCache: make(map[string]*sqpack.EQDPFile),
-		imcCache:  make(map[string]*sqpack.IMCFile),
-		mtrlCache: make(map[string]*sqpack.MTRLFile),
-		poseCache: make(map[uint16]map[string]sqpack.Mat3x4),
-		texCache:  make(map[string]*TextureData, 256),
-		maxTex:    256,
+		reader:      reader,
+		eqdpCache:   make(map[string]*sqpack.EQDPFile),
+		imcCache:    make(map[string]*sqpack.IMCFile),
+		mtrlCache:   make(map[string]*sqpack.MTRLFile),
+		poseCache:   make(map[uint16]map[string]sqpack.Mat3x4),
+		mdlLRU:      list.New(),
+		mdlCache:    make(map[string]*list.Element, defaultMaxMDLCache),
+		texLRU:      list.New(),
+		texCache:    make(map[string]*list.Element, 256),
+		maxTexBytes: defaultMaxTexBytes,
 	}
 }
 
@@ -59,21 +82,39 @@ func (l *Loader) ensureMeta() {
 		return
 	}
 	l.metaOnce.Do(func() {
-		if raw, err := l.reader.ReadFile(sqpack.PBDHumanPath); err == nil && len(raw) > 0 {
-			l.pbd, _ = sqpack.ParsePBD(raw)
-		}
-		if raw, err := l.reader.ReadFile(sqpack.CMPHumanPath); err == nil && len(raw) > 0 {
-			l.cmp, _ = sqpack.ParseCMP(raw)
-		}
-		if raw, err := l.reader.ReadFile(sqpack.EQPFilePath); err == nil && len(raw) > 0 {
-			l.eqp, _ = sqpack.ParseEQP(raw)
-		}
-		if raw, err := l.reader.ReadFile(sqpack.STMPathGUD); err == nil && len(raw) > 0 {
-			l.stmGUD, _ = sqpack.ParseSTM(raw)
-		}
-		if raw, err := l.reader.ReadFile(sqpack.STMPathLegacy); err == nil && len(raw) > 0 {
-			l.stmLegacy, _ = sqpack.ParseSTM(raw)
-		}
+		var wg sync.WaitGroup
+		wg.Add(5)
+		go func() {
+			defer wg.Done()
+			if raw, err := l.reader.ReadFile(sqpack.PBDHumanPath); err == nil && len(raw) > 0 {
+				l.pbd, _ = sqpack.ParsePBD(raw)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			if raw, err := l.reader.ReadFile(sqpack.CMPHumanPath); err == nil && len(raw) > 0 {
+				l.cmp, _ = sqpack.ParseCMP(raw)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			if raw, err := l.reader.ReadFile(sqpack.EQPFilePath); err == nil && len(raw) > 0 {
+				l.eqp, _ = sqpack.ParseEQP(raw)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			if raw, err := l.reader.ReadFile(sqpack.STMPathGUD); err == nil && len(raw) > 0 {
+				l.stmGUD, _ = sqpack.ParseSTM(raw)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			if raw, err := l.reader.ReadFile(sqpack.STMPathLegacy); err == nil && len(raw) > 0 {
+				l.stmLegacy, _ = sqpack.ParseSTM(raw)
+			}
+		}()
+		wg.Wait()
 	})
 }
 
@@ -172,72 +213,99 @@ func (l *Loader) loadTexture(path string) *TextureData {
 	}
 
 	l.mu.Lock()
-	if tex, ok := l.texCache[key]; ok {
-		l.touchTexOrderLocked(key)
+	if el, ok := l.texCache[key]; ok {
+		l.texLRU.MoveToFront(el)
+		tex := el.Value.(*cachedTexEntry).tex
 		l.mu.Unlock()
 		return tex
 	}
 	l.mu.Unlock()
 
-	raw, err := l.reader.ReadFile(key)
-	if err != nil || len(raw) == 0 {
-		return nil
+	var tex *TextureData
+	if raw, err := l.reader.ReadFile(key); err == nil && len(raw) > 0 {
+		if img, decErr := sqpack.DecodeTexToNRGBA(raw); decErr == nil && img != nil {
+			tex = &TextureData{
+				ID:     globalTexID.Add(1),
+				Path:   key,
+				Width:  img.Rect.Dx(),
+				Height: img.Rect.Dy(),
+				Pix:    img.Pix,
+			}
+		}
 	}
-	img, err := sqpack.DecodeTexToNRGBA(raw)
-	if err != nil || img == nil {
-		return nil
-	}
-	tex := &TextureData{
-		ID:     globalTexID.Add(1),
-		Path:   key,
-		Width:  img.Rect.Dx(),
-		Height: img.Rect.Dy(),
-		Pix:    img.Pix,
+
+	var entryBytes int64
+	if tex != nil {
+		entryBytes = int64(len(tex.Pix))
 	}
 
 	l.mu.Lock()
-	if existing, exists := l.texCache[key]; exists {
-		l.touchTexOrderLocked(key)
+	if el, exists := l.texCache[key]; exists {
+		l.texLRU.MoveToFront(el)
+		existing := el.Value.(*cachedTexEntry).tex
 		l.mu.Unlock()
 		return existing
 	}
-	if len(l.texOrder) >= l.maxTex {
-		oldest := l.texOrder[0]
-		l.texOrder = l.texOrder[1:]
-		delete(l.texCache, oldest)
+	for l.texLRU.Len() > 0 && (l.texBytes+entryBytes > l.maxTexBytes || l.texLRU.Len() >= 512) {
+		oldest := l.texLRU.Back()
+		if oldest == nil {
+			break
+		}
+		l.texLRU.Remove(oldest)
+		ev := oldest.Value.(*cachedTexEntry)
+		l.texBytes -= ev.bytes
+		delete(l.texCache, ev.key)
 	}
-	l.texOrder = append(l.texOrder, key)
-	l.texCache[key] = tex
+	el := l.texLRU.PushFront(&cachedTexEntry{key: key, tex: tex, bytes: entryBytes})
+	l.texCache[key] = el
+	l.texBytes += entryBytes
 	l.mu.Unlock()
 	return tex
-}
-
-func (l *Loader) touchTexOrderLocked(key string) {
-	n := len(l.texOrder)
-	if n <= 1 || l.texOrder[n-1] == key {
-		return
-	}
-	for i := 0; i < n-1; i++ {
-		if l.texOrder[i] == key {
-			copy(l.texOrder[i:], l.texOrder[i+1:])
-			l.texOrder[n-1] = key
-			return
-		}
-	}
 }
 
 func (l *Loader) readMDL(path string) (*sqpack.MDLFile, error) {
 	if l == nil || l.reader == nil {
 		return nil, fmt.Errorf("未挂载客户端读取器")
 	}
-	raw, err := l.reader.ReadFile(strings.ToLower(path))
+	key := strings.ToLower(path)
+	l.mu.Lock()
+	if el, ok := l.mdlCache[key]; ok {
+		l.mdlLRU.MoveToFront(el)
+		mdl := el.Value.(*cachedMDLEntry).mdl
+		l.mu.Unlock()
+		return mdl, nil
+	}
+	l.mu.Unlock()
+
+	raw, err := l.reader.ReadFile(key)
 	if err != nil {
 		return nil, err
 	}
 	if len(raw) == 0 {
 		return nil, fmt.Errorf("未找到模型文件: %s", path)
 	}
-	return sqpack.ParseMDL(raw)
+	mdl, err := sqpack.ParseMDL(raw)
+	if err != nil {
+		return nil, err
+	}
+
+	l.mu.Lock()
+	if el, exists := l.mdlCache[key]; exists {
+		l.mdlLRU.MoveToFront(el)
+		mdl = el.Value.(*cachedMDLEntry).mdl
+		l.mu.Unlock()
+		return mdl, nil
+	}
+	if l.mdlLRU.Len() >= defaultMaxMDLCache {
+		if oldest := l.mdlLRU.Back(); oldest != nil {
+			l.mdlLRU.Remove(oldest)
+			delete(l.mdlCache, oldest.Value.(*cachedMDLEntry).key)
+		}
+	}
+	el := l.mdlLRU.PushFront(&cachedMDLEntry{key: key, mdl: mdl})
+	l.mdlCache[key] = el
+	l.mu.Unlock()
+	return mdl, nil
 }
 
 func (l *Loader) hasFile(path string) bool {

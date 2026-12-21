@@ -232,10 +232,10 @@ func diffIcons(lang i18n.Lang, fromSnap, toSnap *snapshotPayload, summary *DiffS
 	noneStr := i18n.T(lang, "common.none")
 
 	for _, toIc := range toSnap.Icons {
-		code := fmt.Sprintf("%06d", toIc.ID)
-		groupCode := sqpack.IconGroupCode(toIc.ID)
 		fromIc, exists := fromMap[toIc.ID]
 		if !exists {
+			code := fmt.Sprintf("%06d", toIc.ID)
+			groupCode := sqpack.IconGroupCode(toIc.ID)
 			summary.AddedIcons++
 			entries = append(entries, DiffItemEntry{
 				ID:                 toIc.ID,
@@ -260,6 +260,8 @@ func diffIcons(lang i18n.Lang, fromSnap, toSnap *snapshotPayload, summary *DiffS
 		}
 
 		if fromIc.Digest != toIc.Digest || fromIc.Variants != toIc.Variants {
+			code := fmt.Sprintf("%06d", toIc.ID)
+			groupCode := sqpack.IconGroupCode(toIc.ID)
 			summary.ModifiedIcons++
 			var changes []ItemFieldChange
 			if fromIc.Variants != toIc.Variants {

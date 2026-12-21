@@ -8,7 +8,6 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"image"
 	"image/draw"
 	"image/png"
@@ -64,26 +63,26 @@ func ComputeIconDigests(sources []IconDigestSource) ([]IconSnapshotRecord, []Ico
 		file       IconFileEntry
 	}
 
-	seenKey := make(map[string]bool, 200000)
+	seenKey := make(map[uint64]struct{}, 200000)
 	var allTasks []locatedTask
 	for _, src := range sources {
 		if src.Reader == nil || len(src.Files) == 0 {
 			continue
 		}
 		for _, f := range src.Files {
-			k := fmt.Sprintf("%d|%s|%v", f.IconID, f.Variant, f.HR1)
-			if seenKey[k] {
+			vIdx := variantOrder[f.Variant]
+			k := (uint64(f.IconID) << 8) | (uint64(vIdx) << 1)
+			if f.HR1 {
+				k |= 1
+			}
+			if _, dup := seenKey[k]; dup {
 				continue
 			}
-			ar, normPath, err := src.Reader.locate(f.Path)
+			ar, entry, _, err := src.Reader.locateEntry(f.Path)
 			if err != nil || ar == nil {
 				continue
 			}
-			entry, ok := ar.lookup(normPath)
-			if !ok {
-				continue
-			}
-			seenKey[k] = true
+			seenKey[k] = struct{}{}
 			allTasks = append(allTasks, locatedTask{
 				ar:         ar,
 				dataFileID: entry.dataFileID,
@@ -119,56 +118,134 @@ func ComputeIconDigests(sources []IconDigestSource) ([]IconSnapshotRecord, []Ico
 		fileHash string
 		taskIdx  int
 	}
-	byIconID := make(map[int][]fileDigestInfo, 75000)
+	// 按 (ar, dataFileID) 分组并发采样哈希（优先走只读 mmap 零拷贝，复用 md5 实例，消除 20 万次单线程 ReadAt 与堆分配）
+	type taskGroup struct {
+		start int
+		end   int
+	}
+	var groups []taskGroup
+	for start := 0; start < len(allTasks); {
+		end := start + 1
+		ar0 := allTasks[start].ar
+		d0 := allTasks[start].dataFileID
+		for end < len(allTasks) && allTasks[end].ar == ar0 && allTasks[end].dataFileID == d0 {
+			end++
+		}
+		groups = append(groups, taskGroup{start: start, end: end})
+		start = end
+	}
 
-	const sampleCap = 4096
-	scratch := make([]byte, sampleCap)
-
-	for idx, t := range allTasks {
-		f, err := t.ar.getDataFile(t.dataFileID)
+	groupDigests := make([][]fileDigestInfo, len(groups))
+	processGroup := func(g taskGroup) []fileDigestInfo {
+		ds, err := allTasks[g.start].ar.getDataSource(allTasks[g.start].dataFileID)
 		if err != nil {
-			continue
+			return nil
 		}
-		n, rErr := f.ReadAt(scratch, int64(t.offset))
-		if n < 24 || (rErr != nil && !errors.Is(rErr, io.EOF)) {
-			continue
-		}
-		fiSize := int(binary.LittleEndian.Uint32(scratch[0:4]))
-		fileType := binary.LittleEndian.Uint32(scratch[4:8])
-		rawSize := binary.LittleEndian.Uint32(scratch[8:12])
-		if fileType != fileTypeTexture || rawSize == 0 || fiSize < 24 {
-			continue
-		}
-
-		sample := scratch[:n]
-		if fiSize+80 > len(sample) && fiSize+80 <= 256*1024 {
-			bigger := make([]byte, fiSize+2048)
-			bn, brErr := f.ReadAt(bigger, int64(t.offset))
-			if bn >= 24 && (brErr == nil || errors.Is(brErr, io.EOF)) {
-				sample = bigger[:bn]
-			}
-		}
-
+		const sampleCap = 4096
+		scratch := make([]byte, sampleCap)
+		var bigger []byte
 		h := md5.New()
-		h.Write([]byte(t.file.Variant))
-		if t.file.HR1 {
-			h.Write([]byte{1})
-		} else {
-			h.Write([]byte{0})
-		}
+		var sumBuf [md5.Size]byte
 		var meta [12]byte
-		binary.LittleEndian.PutUint32(meta[0:4], fileType)
-		binary.LittleEndian.PutUint32(meta[4:8], rawSize)
-		binary.LittleEndian.PutUint32(meta[8:12], uint32(len(sample)))
-		h.Write(meta[:])
-		h.Write(sample)
-		fHash := hex.EncodeToString(h.Sum(nil)[:8])
+		var hrByte [1]byte
+		local := make([]fileDigestInfo, 0, g.end-g.start)
 
-		byIconID[t.file.IconID] = append(byIconID[t.file.IconID], fileDigestInfo{
-			file:     t.file,
-			fileHash: fHash,
-			taskIdx:  idx,
-		})
+		for idx := g.start; idx < g.end; idx++ {
+			t := allTasks[idx]
+			var sample []byte
+			if ds.mm != nil {
+				off := int64(t.offset)
+				avail := int64(len(ds.mm.data)) - off
+				if avail < 24 {
+					continue
+				}
+				n := min(int(avail), sampleCap)
+				sample = ds.mm.data[off : off+int64(n)]
+			} else {
+				n, rErr := ds.readAt(scratch, int64(t.offset))
+				if n < 24 || (rErr != nil && !errors.Is(rErr, io.EOF)) {
+					continue
+				}
+				sample = scratch[:n]
+			}
+			fiSize := int(binary.LittleEndian.Uint32(sample[0:4]))
+			fileType := binary.LittleEndian.Uint32(sample[4:8])
+			rawSize := binary.LittleEndian.Uint32(sample[8:12])
+			if fileType != fileTypeTexture || rawSize == 0 || fiSize < 24 {
+				continue
+			}
+
+			if fiSize+80 > len(sample) && fiSize+80 <= 256*1024 {
+				want := fiSize + 2048
+				if ds.mm != nil {
+					off := int64(t.offset)
+					avail := int64(len(ds.mm.data)) - off
+					if bn := min(int(avail), want); bn >= 24 {
+						sample = ds.mm.data[off : off+int64(bn)]
+					}
+				} else {
+					if cap(bigger) < want {
+						bigger = make([]byte, want)
+					}
+					bn, brErr := ds.readAt(bigger[:want], int64(t.offset))
+					if bn >= 24 && (brErr == nil || errors.Is(brErr, io.EOF)) {
+						sample = bigger[:bn]
+					}
+				}
+			}
+
+			h.Reset()
+			_, _ = io.WriteString(h, t.file.Variant)
+			if t.file.HR1 {
+				hrByte[0] = 1
+			} else {
+				hrByte[0] = 0
+			}
+			h.Write(hrByte[:])
+			binary.LittleEndian.PutUint32(meta[0:4], fileType)
+			binary.LittleEndian.PutUint32(meta[4:8], rawSize)
+			binary.LittleEndian.PutUint32(meta[8:12], uint32(len(sample)))
+			h.Write(meta[:])
+			h.Write(sample)
+			sum := h.Sum(sumBuf[:0])
+			fHash := hex.EncodeToString(sum[:8])
+
+			local = append(local, fileDigestInfo{
+				file:     t.file,
+				fileHash: fHash,
+				taskIdx:  idx,
+			})
+		}
+		return local
+	}
+
+	if len(groups) == 1 {
+		groupDigests[0] = processGroup(groups[0])
+	} else {
+		workers := min(len(groups), max(2, runtime.NumCPU()))
+		jobCh := make(chan int, len(groups))
+		for i := range groups {
+			jobCh <- i
+		}
+		close(jobCh)
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				for gi := range jobCh {
+					groupDigests[gi] = processGroup(groups[gi])
+				}
+			}()
+		}
+		wg.Wait()
+	}
+
+	byIconID := make(map[int][]fileDigestInfo, 75000)
+	for _, gd := range groupDigests {
+		for _, item := range gd {
+			byIconID[item.file.IconID] = append(byIconID[item.file.IconID], item)
+		}
 	}
 
 	if len(byIconID) == 0 {

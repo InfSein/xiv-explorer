@@ -3,7 +3,6 @@ package uiapp
 import (
 	"slices"
 
-	"github.com/InfSein/xiv-explorer/internal/config"
 	"github.com/InfSein/xiv-explorer/internal/gamedata"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -137,7 +136,7 @@ func (a *App) saveItemDetailSectionOrder(order []string) {
 		a.cfg.ItemDetailSectionOrder = norm
 	}
 	if a.dataDir != "" {
-		_ = config.SaveAppConfig(a.dataDir, a.cfg)
+		a.saveConfigAsync()
 	}
 	a.markContentDirty()
 	a.markModalDirty()

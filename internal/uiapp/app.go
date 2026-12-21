@@ -112,6 +112,8 @@ type langSessionCache struct {
 // App 维护 FFXIV Explorer 纯 Go 原生客户端的全部运行态与界面状态。
 type App struct {
 	rx         reactiveState
+	appCtx     context.Context
+	appCancel  context.CancelFunc
 	win        *mygo.Window
 	vibrancy   bool
 	appVersion string
@@ -152,29 +154,17 @@ type App struct {
 	sharedCNReader     *sqpack.GameReader
 	sharedGlobalReader *sqpack.GameReader
 
-	// 串行异步配置落盘队列（避免点击切语言/主题时阻塞主 UI 帧）
-	saveMu      sync.Mutex
-	saveNextCfg config.AppConfig
-	savePending bool
-	saveRunning bool
-	saveDone    chan struct{}
+	// 串行防抖异步配置落盘队列（避免点击切语言/主题或拖拽音量时阻塞主 UI 帧）
+	cfgSaver debouncedSaver[config.AppConfig]
 
-	// 最近浏览（上限 500 条）与收藏名单及异步落盘队列
-	records        config.UserRecords
-	favSet         map[recordKey]bool
-	saveRecMu      sync.Mutex
-	saveRecNext    config.UserRecords
-	saveRecPending bool
-	saveRecRunning bool
-	saveRecDone    chan struct{}
+	// 最近浏览（上限 500 条）与收藏名单及防抖异步落盘队列
+	records  config.UserRecords
+	favSet   map[recordKey]bool
+	recSaver debouncedSaver[config.UserRecords]
 
-	// AI 术语偏好记忆、翻译记录与智能助手会话历史及其异步落盘队列
-	aiHistory            config.AIHistoryStore
-	saveAIHistoryMu      sync.Mutex
-	saveAIHistoryNext    config.AIHistoryStore
-	saveAIHistoryPending bool
-	saveAIHistoryRunning bool
-	saveAIHistoryDone    chan struct{}
+	// AI 术语偏好记忆、翻译记录与智能助手会话历史及其防抖异步落盘队列
+	aiHistory      config.AIHistoryStore
+	aiHistorySaver debouncedSaver[config.AIHistoryStore]
 
 	// 配置与引导/设置表单草稿
 	cfg              config.AppConfig
@@ -759,7 +749,10 @@ func NewApp(appVersion, dataDir string, schemasFS fs.FS) *App {
 		}
 		initVol = float64(v)
 	}
+	appCtx, appCancel := context.WithCancel(context.Background())
 	a := &App{
+		appCtx:          appCtx,
+		appCancel:       appCancel,
 		appVersion:      appVersion,
 		dataDir:         dataDir,
 		schemasFS:       schemasFS,
@@ -1001,44 +994,14 @@ func clientPathSig(cnPath, globalPath string) string {
 
 func (a *App) saveConfigAsync() {
 	cfgCopy := a.cfg
-	if a.win == nil {
-		_ = config.SaveAppConfig(a.dataDir, cfgCopy)
-		return
-	}
-	a.saveMu.Lock()
-	a.saveNextCfg = cfgCopy
-	a.savePending = true
-	if !a.saveRunning {
-		a.saveRunning = true
-		done := make(chan struct{})
-		a.saveDone = done
-		go func() {
-			defer close(done)
-			for {
-				a.saveMu.Lock()
-				if !a.savePending {
-					a.saveRunning = false
-					a.saveMu.Unlock()
-					return
-				}
-				c := a.saveNextCfg
-				a.savePending = false
-				a.saveMu.Unlock()
-				_ = config.SaveAppConfig(a.dataDir, c)
-			}
-		}()
-	}
-	a.saveMu.Unlock()
+	dataDir := a.dataDir
+	a.cfgSaver.Schedule(cfgCopy, a.win == nil, func(c config.AppConfig) {
+		_ = config.SaveAppConfig(dataDir, c)
+	})
 }
 
 func (a *App) flushConfigSave() {
-	a.saveMu.Lock()
-	done := a.saveDone
-	running := a.saveRunning
-	a.saveMu.Unlock()
-	if running && done != nil {
-		<-done
-	}
+	a.cfgSaver.Flush()
 }
 
 func (a *App) rebuildFavIndex() {
@@ -1051,86 +1014,26 @@ func (a *App) rebuildFavIndex() {
 
 func (a *App) saveRecordsAsync() {
 	recCopy := a.records.Clone()
-	if a.win == nil {
-		_ = config.SaveUserRecords(a.dataDir, recCopy)
-		return
-	}
-	a.saveRecMu.Lock()
-	a.saveRecNext = recCopy
-	a.saveRecPending = true
-	if !a.saveRecRunning {
-		a.saveRecRunning = true
-		done := make(chan struct{})
-		a.saveRecDone = done
-		go func() {
-			defer close(done)
-			for {
-				a.saveRecMu.Lock()
-				if !a.saveRecPending {
-					a.saveRecRunning = false
-					a.saveRecMu.Unlock()
-					return
-				}
-				r := a.saveRecNext
-				a.saveRecPending = false
-				a.saveRecMu.Unlock()
-				_ = config.SaveUserRecords(a.dataDir, r)
-			}
-		}()
-	}
-	a.saveRecMu.Unlock()
+	dataDir := a.dataDir
+	a.recSaver.Schedule(recCopy, a.win == nil, func(r config.UserRecords) {
+		_ = config.SaveUserRecords(dataDir, r)
+	})
 }
 
 func (a *App) flushRecordsSave() {
-	a.saveRecMu.Lock()
-	done := a.saveRecDone
-	running := a.saveRecRunning
-	a.saveRecMu.Unlock()
-	if running && done != nil {
-		<-done
-	}
+	a.recSaver.Flush()
 }
 
 func (a *App) saveAIHistoryAsync() {
 	histCopy := a.aiHistory.Clone()
-	if a.win == nil {
-		_ = config.SaveAIHistory(a.dataDir, histCopy)
-		return
-	}
-	a.saveAIHistoryMu.Lock()
-	a.saveAIHistoryNext = histCopy
-	a.saveAIHistoryPending = true
-	if !a.saveAIHistoryRunning {
-		a.saveAIHistoryRunning = true
-		done := make(chan struct{})
-		a.saveAIHistoryDone = done
-		go func() {
-			defer close(done)
-			for {
-				a.saveAIHistoryMu.Lock()
-				if !a.saveAIHistoryPending {
-					a.saveAIHistoryRunning = false
-					a.saveAIHistoryMu.Unlock()
-					return
-				}
-				h := a.saveAIHistoryNext
-				a.saveAIHistoryPending = false
-				a.saveAIHistoryMu.Unlock()
-				_ = config.SaveAIHistory(a.dataDir, h)
-			}
-		}()
-	}
-	a.saveAIHistoryMu.Unlock()
+	dataDir := a.dataDir
+	a.aiHistorySaver.Schedule(histCopy, a.win == nil, func(h config.AIHistoryStore) {
+		_ = config.SaveAIHistory(dataDir, h)
+	})
 }
 
 func (a *App) flushAIHistorySave() {
-	a.saveAIHistoryMu.Lock()
-	done := a.saveAIHistoryDone
-	running := a.saveAIHistoryRunning
-	a.saveAIHistoryMu.Unlock()
-	if running && done != nil {
-		<-done
-	}
+	a.aiHistorySaver.Flush()
 }
 
 func (a *App) setMusicVolume(vol float64) {
@@ -1509,8 +1412,19 @@ func (a *App) AttachWindow(win *mygo.Window, vibrancy bool) {
 	}
 }
 
+// appContext 返回与应用生命周期绑定的上下文；测试场景未通过 NewApp 初始化时安全回退到 Background。
+func (a *App) appContext() context.Context {
+	if a != nil && a.appCtx != nil {
+		return a.appCtx
+	}
+	return context.Background()
+}
+
 // Close 释放应用持有的全部本地文件句柄与后台任务。
 func (a *App) Close() {
+	if a.appCancel != nil {
+		a.appCancel()
+	}
 	if a.updateCancel != nil {
 		a.updateCancel()
 		a.updateCancel = nil
@@ -4171,7 +4085,11 @@ func (a *App) StartStartupUpdateCheck() {
 					a.updateDownTotal = res.Release.AssetSize
 					ch <- true
 				})
-				claimed = <-ch
+				select {
+				case claimed = <-ch:
+				case <-a.appContext().Done():
+					return
+				}
 			} else {
 				if a.updateState == updateReady || a.updateManualActive || a.updateState == updateChecking || a.updateState == updateDownloading {
 					claimed = false
@@ -4199,13 +4117,18 @@ func (a *App) StartStartupUpdateCheck() {
 
 			installErr := client.DownloadAndInstall(dlCtx, *res.Release, func(p updater.Progress) {
 				cp := p
-				a.dispatchUI(func() {
+				// 静默下载进度仅在更新弹窗打开时推进局部弹窗信号，绝不触发全窗口 5 信号重建打断用户浏览
+				a.postUIScoped(func() {
 					if a.updateSeq != seq {
 						return
 					}
 					a.updatePhase = cp.Phase
 					a.updateDownBytes = cp.Downloaded
 					a.updateDownTotal = cp.Total
+				}, func() {
+					if a.updateModalOpen {
+						a.markModalDirty()
+					}
 				})
 			})
 

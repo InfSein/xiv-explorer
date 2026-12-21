@@ -177,20 +177,12 @@ func SaveAIHistory(dataDir string, store AIHistoryStore) error {
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		return fmt.Errorf("创建 AI 历史记录目录失败: %w", err)
 	}
-	cp := store.Clone()
-	data, err := json.MarshalIndent(cp, "", "  ")
+	data, err := json.Marshal(store)
 	if err != nil {
 		return fmt.Errorf("序列化 AI 历史记录失败: %w", err)
 	}
 	p := AIHistoryFilePath(dataDir)
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err == nil {
-		if renameErr := os.Rename(tmp, p); renameErr == nil {
-			return nil
-		}
-		_ = os.Remove(tmp)
-	}
-	if err := os.WriteFile(p, data, 0o644); err != nil {
+	if err := writeFileAtomic(dataDir, p, "ai_history-*.json.tmp", data); err != nil {
 		return fmt.Errorf("写入 AI 历史记录失败: %w", err)
 	}
 	return nil

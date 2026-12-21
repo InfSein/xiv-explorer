@@ -15,7 +15,7 @@
 | `internal/i18n/` | 内嵌中文/日语/英语 JSON 词条表与 `{key}` 占位符格式化，提供跨平台非阻塞系统语言自动探测、MyGo BCP 47 映射及副语言展示规则。 |
 | `internal/changelog/` | Keep a Changelog 格式 Markdown 结构化解析器，提取版本号、发布日期、中/英/日语义分类、加粗标题/正文、二级子条目及行内代码与链接。 |
 | `internal/sqpack/hash.go` | 实现 FF14 SqPack 使用的 JamCRC32 哈希、`.index` / `.index2` 路径哈希及材质着色器常量名称 (`ShaderCRC32`) 哈希计算。 |
-| `internal/sqpack/sqpack.go` | 纯 Go 并发安全只读 SqPack 归档读取器，支持 `.index` / `.index2` 查表、`.dat0..N` 标准/贴图文件流式解压及按压缩分块跨度快速计算资源 MD5 摘要。 |
+| `internal/sqpack/sqpack.go` / `mmap_windows.go` / `mmap_other.go` | 纯 Go 并发安全只读 SqPack 归档读取器，采用无指针排序切片二分查表、Windows 只读 `mmap` 映射（失败回退 `ReadAt`）、无锁 `.dat0..N` 句柄数组与 `klauspost/flate` 池化解压，支持标准/贴图文件合并跨度流式读取及快速计算资源 MD5 摘要。 |
 | `internal/sqpack/excel.go` | 纯 Go EXH / EXD / EXL 解析器，支持普通表（Variant=1）与子行表（Variant=2）按分页并发读取及全数据类型解包。 |
 | `internal/sqpack/schema.go` | 基于 `schemas/*.yml`（`xivdev/EXDSchema`）将 EXH 原始列按 byte offset 升序动态对齐字段名，支持按需列裁剪读取 `SchemaSheet` / `SchemaSubrowSheet`。 |
 | `internal/sqpack/sestring.go` | 纯 Go FF14 SeString 字节码解析与纯文本格式化器（支持换行、软连字符、表引用展开、按目标语言格式化玩家称谓与占位符及私用区字形清理）。 |
@@ -45,16 +45,16 @@
 | `internal/gamedata/model_info.go` | 解析 `ModelChara`、`HousingFurniture`、`HousingYardObject`、`Stain`、`Race`、`Tribe` 等表，为装备、武器、家具、庭具、坐骑与宠物生成 `ModelPreviewSpec` 模型规格及染色/种族元数据（不计入版本对比）。 |
 | `internal/gamedata/item_extra_loader.go` | 预建装备同模型检索索引（区分模型完全相同、副模型相同与主模型相同），并解析魔晶石镶嵌上限、套装/区域专属效果、套装幻影化双向关联、收藏柜分类、性别/种族装备限制、魔晶石属性、飞空艇/潜水艇配件性能、部队合建与图纸用途、特殊商店兑换用途、稀有品军票、家具挂画、时尚配饰与面部配饰。 |
 | `internal/model3d/` | 纯 Go 3D 场景与角色试穿装配引擎（`types.go`、`loader.go`、`assembly.go`、`chara_dat.go`）：负责装备/武器/家具/庭具/坐骑/宠物网格与贴图加载、有界贴图缓存、种族模型回退与 `.pbd` 骨骼变形及 `.sklb`/`.pap` 原生站姿蒙皮、`.eqp` 装备遮挡裁剪、面部特征 `atr_fv_*` 过滤、眼睑遮蔽与双遍透明头发分拆、面妆贴花/唇彩/异色瞳/丝袜刺青通道处理、1/2 通道染色应用，以及游戏原生外观预设文件（`FFXIV_CHARA_*.dat`）只读导入解析。 |
-| `internal/render3d/` | 纯 Go 零 cgo 双后端 PBR 3D 离屏渲染引擎（`camera.go`、`pbr_shader.hlsl`、`d3d11_windows.go`、`d3d11_other.go`、`software.go`）：Windows 默认经 Direct3D 11（HLSL 5.0 着色器、`R16G16B16A16_FLOAT` 线性 HDR 8x MSAA + 1024×1024 3×3 PCF 实时投影贴图、乘算混合与动态由远及近半透明三角面排序、16x 各向异性过滤、完整 GPU Mipmap 与显存缓存）硬件加速，其余平台自动回退多核并行 CPU 软光栅，实现皮肤/虹膜/头发各向异性/半透明渲染、Karis Split-Sum EnvBRDF、Khronos PBR Neutral 色调映射与 IEC sRGB 编码。 |
+| `internal/render3d/` | 纯 Go 零 cgo 双后端 PBR 3D 离屏渲染引擎（`camera.go`、`pbr_shader.hlsl`、`d3d11_windows.go`、`d3d11_other.go`、`software.go`）：Windows 默认经 Direct3D 11（并行编译 HLSL 5.0 着色器、`R16G16B16A16_FLOAT` 线性 HDR 4x MSAA + 1024×1024 3×3 PCF 实时投影贴图、GPU 着色器直出不透明 Alpha、乘算混合与动态由远及近半透明三角面排序、16x 各向异性过滤、完整 GPU Mipmap 与显存缓存）硬件加速，其余平台自动回退带增量边步进与 sRGB 查找表的多核并行 CPU 软光栅，实现皮肤/虹膜/头发各向异性/半透明渲染、Karis Split-Sum EnvBRDF、Khronos PBR Neutral 色调映射与 IEC sRGB 编码。 |
 | `internal/gamedata/text_search.go` | 面向全量 EXD 文本的纯内存高性能检索引擎：采用无指针连续字节 Arena、独立 SoA 64 位字符位图、BMP 直寻址高频裁剪倒排索引、多核并行匹配与 64 位整数打包排序及翻页缓存，支持顺序模糊检索（如 `AD` 匹配 `ABCD`）与英文双引号连贯精确检索（如 `"AB"`）、范围/数据表筛选及实体详情反查。 |
 | `internal/gamedata/ai_query.go` | 面向 AI 功能的只读数据支撑层：基于原文 2-gram 反向预筛与子串覆盖去噪实现中/日/英跨表官方术语表匹配，并提供食品/装备属性词条筛选、PvE/PvP 技能说明效果筛选以及 7,900+ 张任意原始 EXD 表 Schema 列出与只读查询能力。 |
 | `internal/ai/` | 纯 Go 零外部依赖 AI 能力引擎（`client.go`、`translator.go`、`tools.go`、`assistant.go`）：实现 OpenAI 兼容协议客户端（地址规范化、模型拉取、连通性测试、SSE 流式输出与 Function Calling）、保格式（Markdown/BBCode）官方术语翻译器以及内置 11 项全权只读游戏数据工具的多轮智能助手 Agent。 |
 | `internal/gamedata/loader.go` | 并发加载全量核心游戏表与 Schema 对齐扩展表并构建内存正反向索引，支持从本地只读客户端与历史 `.xivsnap` 快照复用同一套解析引擎，支持按目标语言 (`zh`/`ja`/`en`) 动态切换主语言数据源，兼容**仅国服**、**仅国际服**与**双服联查**三种运行模式。 |
-| `internal/gamedata/service.go` | 核心查询业务层：跨模块名称包含检索与多模块均衡排序 (`SearchGlobal`)、分页定位、中/日/英三语联合搜索与筛选、装备/HQ/自动攻击/药效计算、递归配方树、3D→2D 地图坐标换算、任务/理符、成就、副本、坐骑、宠物、九宫幻卡与音乐试听查询。 |
+| `internal/gamedata/service.go` / `search_index.go` | 核心查询业务层与预折叠无指针检索 Arena：基于连续字节名称索引与 `O(N log k)` 堆 Top-K 局部排序实现极速物品/跨模块名称检索 (`SearchItems` / `SearchGlobal`)、分页定位、装备/HQ/自动攻击/药效计算、递归配方树、3D→2D 地图坐标换算、任务/理符、成就、副本、坐骑、宠物、九宫幻卡与音乐试听查询。 |
 | `internal/snapshot/` | 分块固实 zstd `.xivsnap` 原始数据快照归档读写器（内嵌全量 EXD 表、配套 `EXDSchema`、BGM 音频指纹、图标指纹与变动旧图标缩略图）、维护者本地去重图标缓存、只读客户端快照打包器及直连 GitHub（走系统代理）的目录拉取与 SHA256 校验下载客户端。 |
 | `cmd/pack-snapshot/main.go` | 维护者专用只读快照打包命令行工具，读取本地 `.env` 客户端目录生成国服或国际服（日英双语合一）`.xivsnap` 快照与 `SHA256SUMS` / 目录条目清单。 |
 | `cmd/pack-installer/` | 纯 Go Windows NSIS 安装包构建工具，自动读取 `mygo.json` 与图标生成多尺寸 `.ico` 及支持 11 种系统语言的 Unicode NSIS 脚本（优先覆盖旧安装路径，全新安装默认 `D:\Program Files\FFXIV Explorer`，无可用 D 盘回退 `C:\Program Files\FFXIV Explorer`）。 |
-| `internal/backup/backup.go` / `icon_diff.go` / `text_diff.go` / `latest_additions.go` | 管理 GitHub 快照目录（`InfSein/xiv-data-snapshots`）与本地下载缓存（`snapshots/`，不再在本地自建备份），按需复用 `gamedata` 解析引擎动态读取历史 `.xivsnap` 与当前本地客户端计算实体、音乐、独立图标分区及独立全量文本分区（基于词元级 Myers 多段差异算法）的本地化字段级 Diff，并自动识别本地「上一版本」基线以快速计算各模块最新版本新增条目集合。 |
+| `internal/backup/backup.go` / `diff_cache.go` / `icon_diff.go` / `text_diff.go` / `latest_additions.go` | 管理 GitHub 快照目录（`InfSein/xiv-data-snapshots`）与本地下载缓存（`snapshots/`，不再在本地自建备份），按需复用 `gamedata` 解析引擎动态读取历史 `.xivsnap` 与当前本地客户端计算实体、音乐、独立图标分区及独立全量文本分区（基于词元级 Myers 多段差异算法）的本地化字段级 Diff，并通过 `diff_cache.go` 缓存已排序差异切片与预小写检索键实现微秒级翻页与筛选，同时自动识别本地「上一版本」基线以快速计算各模块最新版本新增条目集合。 |
 | `internal/exporter/schema.go` | 复用 `sqpack` 的 EXDSchema YAML 对齐能力，并从 `exd/root.exl` 读取 7,900+ 全量表清单。 |
 | `internal/exporter/exporter.go` | 生成带 UTF-8 BOM 的 RFC 4180 / SaintCoinach 三行表头 CSV，支持本地目录清理重解包与 Zip 打包导出（含实时进度与中断）。 |
 | `internal/exporter/icon_exporter.go` | 按 SaintCoinach 路径分布（`ui/icon/000000/[chs/hq/]000000[_hr1].png`）提供多线程无损 PNG 解码到本地目录与流式 Zip 压缩包导出器。 |
@@ -63,11 +63,11 @@
 | `internal/updater/updater.go` | 基于 GitHub Release（含限流重定向回退与 `SHA256SUMS.txt` 校验）的应用内置自更新客户端，支持静默后台下载、可回滚原子文件替换与旧版备份清理。 |
 | `internal/uiapp/fonts.go` | 使用 `//go:embed` 内嵌 Google Sans (`Regular`/`Medium`/`Bold`) 与 FF14 游戏特殊字符图标字体（`FFXIV_Lodestone_SSF.ttf`，用于 HQ 与金币等游戏内字形），并在应用初始化时通过 `ui.RegisterFont` 注册。 |
 | `internal/uiapp/tokens.go` | 参考 Godwit 客户端构建 Tailwind v4 OKLCH 中性浅色/深色主题体系、按界面语言切换的字体回退栈、浮起面板 (`kitPanel`)、卡片、侧栏项、分段滑块、拖拽分隔条及统一矢量图标库。 |
-| `internal/uiapp/icons.go` | 游戏图标与地图贴图的后台异步解码及 MyGo GPU `*ui.Bitmap` 有界缓存。 |
+| `internal/uiapp/icons.go` | 游戏图标与地图贴图的固定 Worker 池（LIFO 有界任务栈，优先解码最新视口）后台异步解码及带代际防污染校验的 O(1) LRU GPU `*ui.Bitmap` 有界缓存。 |
 | `internal/uiapp/context_menu.go` | 统一列表项右键上下文菜单与多站点外部链接生成器（支持物品、任务、理符、成就、副本、坐骑、宠物、九宫幻卡、技能与特性、音乐与图标的名称/多语言/ID/检索宏复制、收藏切换，以及按类型与当前语言自动适配的灰机维基、花环数据库、Teamcraft、Gamer Escape、Universalis、FFXIV Collect、BestCraft、饥饿的猫与鱼糕外链直达）。 |
 | `internal/uiapp/model_viewer.go` | 交互式 3D 模型预览组件与放大弹窗：通过独立后台渲染工作协程与 `ui.Bitmap.Update` 零拷贝刷新，支持拖拽旋转、平移、滚轮/双指缩放、双击复位、影棚明暗切换、双通道染色试色，点击「配置角色」直接复用放大预览弹窗进行角色外观配置与游戏 `.dat` 预设导入，内嵌复用于物品、坐骑与宠物详情页。 |
 | `internal/uiapp/reactive.go` | MyGo 1.0 保留式响应式状态桥接层：维护分层刷新信号（模式/页签/主题/顶栏/侧栏/主内容/页内搜索/全局搜索/弹窗/轻量定时）、持久化受控字段信号表、输入框焦点引用、滚动状态初始化及无头测试同步入口 (`SyncUI`)。 |
-| `internal/uiapp/app.go` / `reveal_windows.go` / `reveal_other.go` | 客户端顶层状态机与跨平台文件定位层：协调首次启动系统语言探测、语言切换与数据源热重载、`modeSetup` 引导、异步加载 (`modeLoading`)、主题持久化、GitHub Release 启动静默/主动更新流程、主工作台 (`modeReady`)，以及基于 Windows 原生 `SHOpenFolderAndSelectItems` + `IShellWindows`（非 Windows 复用 Finder / FileManager1）的文件定位与已有目录窗口前置复用能力。 |
+| `internal/uiapp/app.go` / `saver.go` / `reveal_windows.go` / `reveal_other.go` | 客户端顶层状态机、泛型防抖异步配置落盘器（`debouncedSaver`，300ms 合并并支持退出前 Flush）与跨平台文件定位层：协调首次启动系统语言探测、语言切换与数据源热重载、`modeSetup` 引导、异步加载 (`modeLoading`)、主题持久化、GitHub Release 启动静默/主动更新流程、主工作台 (`modeReady`)，以及基于 Windows 原生 `SHOpenFolderAndSelectItems` + `IShellWindows`（非 Windows 复用 Finder / FileManager1）的文件定位与已有目录窗口前置复用能力。 |
 | `internal/uiapp/view_setup.go` | 单画布聚焦式首次引导选目录页（含欢迎页三语实时切换、区服模式切换、拖拽路径识别与纠错）、三阶段实时加载进度页及居中「设置」中心（含语言切换、主题、路径配置、CSV 导出入口与「导出后自动打开资源管理器」开关）。 |
 | `internal/uiapp/view_workbench.go` | 双层顶栏（第一行融合可拖拽标题栏含品牌菜单、折叠侧栏与全局跨模块名称检索浮层；第二行靠右全局控制栏含悬停展开详情面板的条件迷你音乐播放器并接入列表播放切歌与模式切换、浅色/深色主题一键切换、「文A」精简语言切换与项目 GitHub 入口）、左侧导航（【数据】物品/任务/理符/成就/副本/坐骑/宠物/幻卡、【资源】音乐/图标、【历史】最近/收藏、【工具】版本对比/文本检索/列表播放、更新日志、【设置】及左下角更新就绪重启提醒）及带页内搜索栏的物品双浮起面板。 |
 | `internal/uiapp/view_changelog.go` | 结构化多语言更新日志页面，按版本卡、发布状态徽章、变更分类标签、标题/正文分层与行内代码高亮展示 `CHANGELOG.md` 及 `docs/CHANGELOG.{en,ja}.md`，支持版本筛选、分类过滤、页内搜索与版本折叠。 |
@@ -176,6 +176,10 @@
    - 用户下载快照时仅面向统一版本号（如 `7.58`、`7.55`），客户端根据已配置的国服/国际服路径自动拉取对应子包（双服模式一次下载自动补齐两服）；同时配置双服时版本对比顶部同时识别国服与国际服当前版本并提供一键切换，底层严格执行国服对国服、国际服对国际服的同服对比。
 10. **纯 Go 零 cgo 3D 模型解析、角色试穿与双后端 PBR 渲染管线**：
     - 保持项目零 cgo / 无 WebView2 依赖与严格只读客户端的原则：`internal/sqpack` 直接解包 SqPack Type 3 模型块、`.mdl`（含 `UV1` 与 `BINORMAL0`）/ `.mtrl`（含 `ShaderKeys` 与 `ShaderCRC32` 材质常量）/ `.stm`/`.imc`/`.pbd`/`.eqdp`/`.eqp`/`.cmp`/`.sgb` 与 Havok Binary Tagfile v3（`.sklb` 骨架与 `.pap` `idle` 站姿动画第 0 帧 `POLAR32` 旋转解码）二进制资源；`internal/model3d` 仅在用户查看具体条目时按需装配网格并缓存贴图，处理自然站姿蒙皮、眼睑遮蔽、双遍头发排序、面妆/唇彩/异色瞳等角色材质细节，且因 3D 模型资产体积庞大，明确不纳入 `.xivsnap` 版本快照与版本对比。
-    - `internal/render3d` 在 Windows 上通过 `golang.org/x/sys/windows` COM vtable 直接驱动 Direct3D 11（HLSL 5.0 编译着色器、`R16G16B16A16_FLOAT` 线性 HDR 8x MSAA 缓冲、1024×1024 3×3 PCF 实时投影贴图、乘算混合、动态由远及近半透明三角面排序、16x 各向异性过滤、完整 GPU Mipmap 链与按视口实际尺寸 2x 超采样渲染），区分皮肤/虹膜/头发/旧版着色模型并应用相机联动三点柔光箱布光、Karis Split-Sum EnvBRDF、Khronos PBR Neutral 色调映射与 IEC sRGB 输出，在非 Windows 或无 GPU 硬件环境无缝回退至多核并行 CPU 软光栅渲染器；UI 层通过单渲染工作协程合并拖拽事件并以 `ui.Bitmap.Update` 原地复用纹理，保证视口交互顺滑不阻塞主线程。
+    - `internal/render3d` 在 Windows 上通过 `golang.org/x/sys/windows` COM vtable 直接驱动 Direct3D 11（并行编译 HLSL 5.0 着色器、`R16G16B16A16_FLOAT` 线性 HDR 4x MSAA 缓冲、1024×1024 3×3 PCF 实时投影贴图、乘算混合、动态由远及近半透明三角面排序、16x 各向异性过滤、完整 GPU Mipmap 链与 GPU 着色器直出不透明 Alpha，免去逐像素 CPU Alpha 扫描），区分皮肤/虹膜/头发/旧版着色模型并应用相机联动三点柔光箱布光、Karis Split-Sum EnvBRDF、Khronos PBR Neutral 色调映射与 IEC sRGB 输出，在非 Windows 或无 GPU 硬件环境无缝回退至带增量边步进与 sRGB 查找表的多核并行 CPU 软光栅渲染器；`internal/model3d` 配套 64 条目模型 LRU、256 MiB 字节预算贴图 LRU 与每网格预展开扁平骨骼调色板；UI 层通过单渲染工作协程合并拖拽事件并以 `ui.Bitmap.Update` 原地复用纹理，保证视口交互顺滑不阻塞主线程。
 11. **独立多语言 Windows NSIS 安装程序（`cmd/pack-installer`）**：
     - `mygo` 默认生成的 NSIS 脚本仅在配置 MyGo i18n 代码生成时嵌入多语言、写死 `RequestExecutionLevel user` 与 `%LOCALAPPDATA%\Programs` 路径且部分弹窗提示硬编码英文。现改为 `mygo build -skip-installer` 编译二进制后交由 `cmd/pack-installer` 生成完整 Unicode NSIS 脚本：内置 11 种界面语言自动跟随系统 UI 语言（精确区分简繁中文与葡语地区变体，未命中回退英语），启用管理员权限以兼容 `C:\Program Files\` 写入，按“命令行 `/D=` > `HKLM`/`HKCU` 历史安装路径原地覆盖 > 本地固定磁盘 `D:\Program Files\FFXIV Explorer` > `C:\Program Files\FFXIV Explorer`”决定安装目录，并自动清理旧版 per-user 重复卸载项与快捷方式、以非提权桌面用户权限启动完成页应用。
+12. **全链路高性能 I/O、内存瘦身与低延迟交互设计**：
+    - **底层存储与解压**：`internal/sqpack` 使用排序无指针索引切片（消除百万级 Go map 指针 GC 扫描）、无锁 `.dat` 句柄数组、Windows 只读 `mmap` 映射、压缩跨度合并读与 `klauspost/flate` 池化解压；`internal/snapshot` 复用 zstd 解码器并采用单块 Arena 零堆切片解码图标索引与缩略图清单。
+    - **内存常驻与检索加速**：`gamedata.Loader` 加载完毕后即释放原始装箱 EXD 缓存并并行构建 19 项物品扩展索引；物品/全局检索改用预折叠无指针字节 Arena 与堆 Top-K 局部排序；文本检索与术语翻译引入 2-gram 倒排与有序表双指针求交；版本对比引入有界 LRU `diffCache` 缓存已排序差异与预小写检索键；CSV 与图标批量导出改用多核并发与 `bufio.Writer` 缓冲 Zip 输出。
+    - **UI 与状态持久化**：图标解码采用固定并发 Worker 池 + 有界 LIFO 栈与 O(1) LRU（带代际号防切服/重载污染）；`i18n` 在启动期预合并三语回退表并单趟扫描替换占位符；配置与历史记录统一经 `debouncedSaver` 异步合并后以临时文件原子重命名落盘，杜绝热路径阻塞与断电损坏。

@@ -23,8 +23,27 @@ const (
 	archiveMagic        = "XIVSNAP1"
 	archiveTrailerSize  = 8 + 8 + len(archiveMagic)
 	defaultBlockMaxRaw  = 4 << 20 // 每个固实压缩块目标 4 MiB，兼顾高压缩率与随机寻址速度
-	defaultBlockCacheSz = 16      // 最多常驻 16 个解压块（约 64 MiB）
+	defaultBlockCacheSz = 32      // 最多常驻 32 个解压块（约 128 MiB），避免全量加载并发颠簸
 )
+
+var (
+	// sharedMetaDecOnce 复用单并发 zstd 解码器用于 ReadArchiveMeta，避免遍历本地快照时反复分配多 MB 解码状态。
+	sharedMetaDecOnce sync.Once
+	sharedMetaDec     *zstd.Decoder
+
+	// snapCompBufPool 复用块读取压缩缓冲，降低 4 MiB 固实块冷读取时的堆分配压力。
+	snapCompBufPool sync.Pool
+)
+
+func getSharedMetaDecoder() *zstd.Decoder {
+	sharedMetaDecOnce.Do(func() {
+		dec, err := zstd.NewReader(nil, zstd.WithDecoderConcurrency(1))
+		if err == nil {
+			sharedMetaDec = dec
+		}
+	})
+	return sharedMetaDec
+}
 
 type blockDesc struct {
 	offset   int64
@@ -329,6 +348,9 @@ type Archive struct {
 	exactFiles map[string]fileLoc
 	lowerFiles map[string]fileLoc
 
+	closeMu sync.RWMutex
+	closed  bool
+
 	cacheMu    sync.Mutex
 	blockCache map[uint32]*cachedBlock
 	cacheSeq   uint64
@@ -381,10 +403,7 @@ func ReadArchiveMeta(archivePath string) (SnapshotMeta, int64, error) {
 	if err != nil {
 		return SnapshotMeta{}, 0, err
 	}
-	meta, _, _, dec, err := openAndDecodeFooter(f)
-	if dec != nil {
-		dec.Close()
-	}
+	meta, _, _, err := decodeFooterWithDecoder(f, getSharedMetaDecoder())
 	if err != nil {
 		return SnapshotMeta{}, 0, err
 	}
@@ -392,56 +411,71 @@ func ReadArchiveMeta(archivePath string) (SnapshotMeta, int64, error) {
 }
 
 func openAndDecodeFooter(f *os.File) (SnapshotMeta, []blockDesc, []dirEntry, *zstd.Decoder, error) {
-	st, err := f.Stat()
-	if err != nil {
-		return SnapshotMeta{}, nil, nil, nil, err
-	}
-	minSize := int64(len(archiveMagic) + archiveTrailerSize)
-	if st.Size() < minSize {
-		return SnapshotMeta{}, nil, nil, nil, errors.New("快照文件体积过小或已损坏")
-	}
-
-	var head [len(archiveMagic)]byte
-	if _, err := f.ReadAt(head[:], 0); err != nil {
-		return SnapshotMeta{}, nil, nil, nil, err
-	}
-	if string(head[:]) != archiveMagic {
-		return SnapshotMeta{}, nil, nil, nil, fmt.Errorf("无效的快照文件魔数: %q", string(head[:]))
-	}
-
-	var trailer [archiveTrailerSize]byte
-	if _, err := f.ReadAt(trailer[:], st.Size()-int64(archiveTrailerSize)); err != nil {
-		return SnapshotMeta{}, nil, nil, nil, err
-	}
-	if string(trailer[16:]) != archiveMagic {
-		return SnapshotMeta{}, nil, nil, nil, errors.New("快照文件尾部校验失败（文件可能未完整下载）")
-	}
-	footerOff := int64(binary.LittleEndian.Uint64(trailer[0:8]))
-	footerCompSize := int64(binary.LittleEndian.Uint64(trailer[8:16]))
-	if footerOff < int64(len(archiveMagic)) || footerCompSize <= 0 || footerOff+footerCompSize > st.Size()-int64(archiveTrailerSize) {
-		return SnapshotMeta{}, nil, nil, nil, errors.New("快照目录偏移越界")
-	}
-
-	footerComp := make([]byte, footerCompSize)
-	if _, err := io.ReadFull(io.NewSectionReader(f, footerOff, footerCompSize), footerComp); err != nil {
-		return SnapshotMeta{}, nil, nil, nil, err
-	}
-
 	dec, err := zstd.NewReader(nil)
 	if err != nil {
 		return SnapshotMeta{}, nil, nil, nil, err
 	}
-	footerRaw, err := dec.DecodeAll(footerComp, nil)
-	if err != nil {
-		dec.Close()
-		return SnapshotMeta{}, nil, nil, nil, fmt.Errorf("解压快照目录失败: %w", err)
-	}
-	meta, blocks, entries, err := decodeFooter(footerRaw)
+	meta, blocks, entries, err := decodeFooterWithDecoder(f, dec)
 	if err != nil {
 		dec.Close()
 		return SnapshotMeta{}, nil, nil, nil, err
 	}
 	return meta, blocks, entries, dec, nil
+}
+
+func decodeFooterWithDecoder(f *os.File, dec *zstd.Decoder) (SnapshotMeta, []blockDesc, []dirEntry, error) {
+	if dec == nil {
+		var err error
+		dec, err = zstd.NewReader(nil, zstd.WithDecoderConcurrency(1))
+		if err != nil {
+			return SnapshotMeta{}, nil, nil, err
+		}
+		defer dec.Close()
+	}
+	st, err := f.Stat()
+	if err != nil {
+		return SnapshotMeta{}, nil, nil, err
+	}
+	minSize := int64(len(archiveMagic) + archiveTrailerSize)
+	if st.Size() < minSize {
+		return SnapshotMeta{}, nil, nil, errors.New("快照文件体积过小或已损坏")
+	}
+
+	var head [len(archiveMagic)]byte
+	if _, err := f.ReadAt(head[:], 0); err != nil {
+		return SnapshotMeta{}, nil, nil, err
+	}
+	if string(head[:]) != archiveMagic {
+		return SnapshotMeta{}, nil, nil, fmt.Errorf("无效的快照文件魔数: %q", string(head[:]))
+	}
+
+	var trailer [archiveTrailerSize]byte
+	if _, err := f.ReadAt(trailer[:], st.Size()-int64(archiveTrailerSize)); err != nil {
+		return SnapshotMeta{}, nil, nil, err
+	}
+	if string(trailer[16:]) != archiveMagic {
+		return SnapshotMeta{}, nil, nil, errors.New("快照文件尾部校验失败（文件可能未完整下载）")
+	}
+	footerOff := int64(binary.LittleEndian.Uint64(trailer[0:8]))
+	footerCompSize := int64(binary.LittleEndian.Uint64(trailer[8:16]))
+	if footerOff < int64(len(archiveMagic)) || footerCompSize <= 0 || footerOff+footerCompSize > st.Size()-int64(archiveTrailerSize) {
+		return SnapshotMeta{}, nil, nil, errors.New("快照目录偏移越界")
+	}
+
+	footerComp := make([]byte, footerCompSize)
+	if _, err := io.ReadFull(io.NewSectionReader(f, footerOff, footerCompSize), footerComp); err != nil {
+		return SnapshotMeta{}, nil, nil, err
+	}
+
+	footerRaw, err := dec.DecodeAll(footerComp, nil)
+	if err != nil {
+		return SnapshotMeta{}, nil, nil, fmt.Errorf("解压快照目录失败: %w", err)
+	}
+	meta, blocks, entries, err := decodeFooter(footerRaw)
+	if err != nil {
+		return SnapshotMeta{}, nil, nil, err
+	}
+	return meta, blocks, entries, nil
 }
 
 // Meta 返回快照元信息。
@@ -460,20 +494,29 @@ func (a *Archive) Path() string {
 	return a.path
 }
 
-// Close 释放快照打开的文件句柄、解码器与块缓存。
+// Close 释放快照打开的文件句柄、解码器与块缓存，并等待正在进行的并发读取安全完成。
 func (a *Archive) Close() error {
 	if a == nil {
 		return nil
 	}
+	a.closeMu.Lock()
+	defer a.closeMu.Unlock()
+	if a.closed {
+		return nil
+	}
+	a.closed = true
 	a.cacheMu.Lock()
 	a.blockCache = nil
 	a.blockLocks = nil
 	a.cacheMu.Unlock()
 	if a.dec != nil {
 		a.dec.Close()
+		a.dec = nil
 	}
 	if a.f != nil {
-		return a.f.Close()
+		err := a.f.Close()
+		a.f = nil
+		return err
 	}
 	return nil
 }
@@ -524,8 +567,17 @@ func (a *Archive) getBlock(idx uint32) ([]byte, error) {
 	if int(idx) >= len(a.blocks) {
 		return nil, fmt.Errorf("快照块索引越界: %d", idx)
 	}
+	a.closeMu.RLock()
+	defer a.closeMu.RUnlock()
+	if a.closed || a.f == nil || a.dec == nil {
+		return nil, errors.New("快照归档已关闭")
+	}
 
 	a.cacheMu.Lock()
+	if a.blockCache == nil || a.blockLocks == nil {
+		a.cacheMu.Unlock()
+		return nil, errors.New("快照归档已关闭")
+	}
 	if cb, ok := a.blockCache[idx]; ok {
 		a.cacheSeq++
 		cb.seq = a.cacheSeq
@@ -554,11 +606,23 @@ func (a *Archive) getBlock(idx uint32) ([]byte, error) {
 	a.cacheMu.Unlock()
 
 	bd := a.blocks[idx]
-	comp := make([]byte, bd.compSize)
-	if _, err := io.ReadFull(io.NewSectionReader(a.f, bd.offset, int64(bd.compSize)), comp); err != nil {
-		return nil, fmt.Errorf("读取快照压缩块 %d 失败: %w", idx, err)
+	var compHolder *[]byte
+	if v := snapCompBufPool.Get(); v != nil {
+		compHolder = v.(*[]byte)
+	} else {
+		compHolder = new([]byte)
+	}
+	if cap(*compHolder) < int(bd.compSize) {
+		*compHolder = make([]byte, bd.compSize)
+	}
+	comp := (*compHolder)[:bd.compSize]
+	_, readErr := io.ReadFull(io.NewSectionReader(a.f, bd.offset, int64(bd.compSize)), comp)
+	if readErr != nil {
+		snapCompBufPool.Put(compHolder)
+		return nil, fmt.Errorf("读取快照压缩块 %d 失败: %w", idx, readErr)
 	}
 	raw, err := a.dec.DecodeAll(comp, make([]byte, 0, bd.rawSize))
+	snapCompBufPool.Put(compHolder)
 	if err != nil {
 		return nil, fmt.Errorf("解压快照块 %d 失败: %w", idx, err)
 	}

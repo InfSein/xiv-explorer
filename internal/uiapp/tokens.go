@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/InfSein/xiv-explorer/internal/i18n"
@@ -437,20 +438,44 @@ func themePreviewColors(dark bool) (winBg, panelBg, lineCol, lineSub style.Color
 	return pSlate100.color(), pWhite.color(), pSlate300.color(), pSlate200.color()
 }
 
-// themeOf 获取当前生效的语义色彩令牌（通过 ui.Untrack 避免在视图构建期触发未追踪信号警告）。
+type lastThemeSlot struct {
+	th  *ui.Theme
+	tok uiTokens
+}
+
+var (
+	lastThemeAtom atomic.Pointer[lastThemeSlot]
+	fallbackOnce  sync.Once
+	fallbackLight uiTokens
+	fallbackDark  uiTokens
+)
+
+func cachedFallbackTokens(dark bool) uiTokens {
+	fallbackOnce.Do(func() {
+		fallbackLight = lightTokens()
+		fallbackDark = darkTokens()
+	})
+	if dark {
+		return fallbackDark
+	}
+	return fallbackLight
+}
+
+// themeOf 无锁快速路径获取当前生效的语义色彩令牌（通过 ui.Untrack 避免在视图构建期触发未追踪信号警告）。
 func themeOf() uiTokens {
 	c := ui.Current()
 	th := ui.Untrack(func() *ui.Theme { return c.Theme() })
+	if slot := lastThemeAtom.Load(); slot != nil && slot.th == th {
+		return slot.tok
+	}
 	themeMu.Lock()
 	t, ok := tokByTheme[th]
 	themeMu.Unlock()
 	if ok {
+		lastThemeAtom.Store(&lastThemeSlot{th: th, tok: t})
 		return t
 	}
-	if th.Dark {
-		return darkTokens()
-	}
-	return lightTokens()
+	return cachedFallbackTokens(th.Dark)
 }
 
 // ---------------------------------------------------------------------------

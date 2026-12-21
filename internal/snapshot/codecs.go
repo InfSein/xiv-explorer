@@ -85,7 +85,7 @@ func EncodeIconDigests(records []IconDigestRecord) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// DecodeIconDigests 从紧凑二进制格式解码全量图标指纹清单。
+// DecodeIconDigests 从紧凑二进制格式零碎片分配解码全量图标指纹清单（共享单一字符串底层缓冲）。
 func DecodeIconDigests(raw []byte) ([]IconDigestRecord, error) {
 	if len(raw) == 0 {
 		return nil, nil
@@ -93,41 +93,50 @@ func DecodeIconDigests(raw []byte) ([]IconDigestRecord, error) {
 	if len(raw) < len(iconDigestMagic) || string(raw[:len(iconDigestMagic)]) != iconDigestMagic {
 		return nil, errors.New("无效的图标指纹清单魔数")
 	}
-	br := bytes.NewReader(raw[len(iconDigestMagic):])
+	// 将整段原始字节一次性转为不可变 string，所有字符串字段直接子切片引用，消除 ~60 万次堆分配
+	arena := string(raw)
+	pos := len(iconDigestMagic)
+	readUvarint := func() (uint64, error) {
+		v, n := binary.Uvarint(raw[pos:])
+		if n <= 0 {
+			return 0, io.ErrUnexpectedEOF
+		}
+		pos += n
+		return v, nil
+	}
 	readStr := func() (string, error) {
-		n, err := binary.ReadUvarint(br)
+		n, err := readUvarint()
 		if err != nil {
 			return "", err
 		}
 		if n == 0 {
 			return "", nil
 		}
-		if n > uint64(br.Len()) {
+		if n > uint64(len(raw)-pos) {
 			return "", io.ErrUnexpectedEOF
 		}
-		b := make([]byte, n)
-		if _, err := io.ReadFull(br, b); err != nil {
-			return "", err
-		}
-		return string(b), nil
+		s := arena[pos : pos+int(n)]
+		pos += int(n)
+		return s, nil
 	}
 
-	count, err := binary.ReadUvarint(br)
+	count, err := readUvarint()
 	if err != nil {
 		return nil, fmt.Errorf("读取图标指纹总数失败: %w", err)
 	}
 	out := make([]IconDigestRecord, count)
 	prevID := 0
 	for i := uint64(0); i < count; i++ {
-		delta, err := binary.ReadUvarint(br)
+		delta, err := readUvarint()
 		if err != nil {
 			return nil, fmt.Errorf("读取图标编号增量失败: %w", err)
 		}
 		prevID += int(delta)
-		flags, err := br.ReadByte()
-		if err != nil {
-			return nil, fmt.Errorf("读取图标标志失败: %w", err)
+		if pos >= len(raw) {
+			return nil, fmt.Errorf("读取图标标志失败: %w", io.ErrUnexpectedEOF)
 		}
+		flags := raw[pos]
+		pos++
 		digest, err := readStr()
 		if err != nil {
 			return nil, fmt.Errorf("读取图标摘要失败: %w", err)
@@ -201,6 +210,8 @@ func DecodeIconThumbs(raw []byte) (map[string][]byte, error) {
 	count := int(binary.LittleEndian.Uint32(raw[pos : pos+4]))
 	pos += 4
 
+	// 键与值直接共享原始切片，避免按条分配拷贝数千份小切片
+	arena := string(raw)
 	out := make(map[string][]byte, count)
 	for i := 0; i < count; i++ {
 		if pos+2 > len(raw) {
@@ -211,17 +222,15 @@ func DecodeIconThumbs(raw []byte) (map[string][]byte, error) {
 		if pos+kLen+4 > len(raw) {
 			return nil, io.ErrUnexpectedEOF
 		}
-		key := string(raw[pos : pos+kLen])
+		key := arena[pos : pos+kLen]
 		pos += kLen
 		vLen := int(binary.LittleEndian.Uint32(raw[pos : pos+4]))
 		pos += 4
 		if pos+vLen > len(raw) {
 			return nil, io.ErrUnexpectedEOF
 		}
-		data := make([]byte, vLen)
-		copy(data, raw[pos:pos+vLen])
+		out[key] = raw[pos : pos+vLen : pos+vLen]
 		pos += vLen
-		out[key] = data
 	}
 	return out, nil
 }

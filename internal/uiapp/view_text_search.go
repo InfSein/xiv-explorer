@@ -320,7 +320,7 @@ func (a *App) runTextSearch(pagingOnly bool) {
 			a.textSearchPageStr = strconv.Itoa(res.Page)
 			resetScroll(a.textSearchScroll)
 		}
-		a.markContentDirty()
+		a.markSearchDirty()
 		return
 	}
 
@@ -330,7 +330,7 @@ func (a *App) runTextSearch(pagingOnly bool) {
 
 	go func() {
 		res, err := svc.SearchTexts(ctx, query)
-		a.dispatchUI(func() {
+		a.postUIScoped(func() {
 			cancel()
 			if a.textSearchRunSeq != seq {
 				return
@@ -344,7 +344,7 @@ func (a *App) runTextSearch(pagingOnly bool) {
 			a.textSearchPage = res.Page
 			a.textSearchPageStr = strconv.Itoa(res.Page)
 			resetScroll(a.textSearchScroll)
-		})
+		}, a.markSearchDirty)
 	}()
 }
 
@@ -428,7 +428,6 @@ func (a *App) renderTextSearchView() {
 	if a.service != nil && !pending {
 		idxStats = a.service.CombinedTextIndexStats()
 	}
-	parsed := gamedata.ParseTextSearchQuery(a.textSearchQ)
 
 	kitPanel(a.panelRadius()).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		// 1. 页头、主搜索框、匹配模式指示与范围/表筛选控制区
@@ -495,99 +494,106 @@ func (a *App) renderTextSearchView() {
 							a.textSearchPageStr = "1"
 							clear(a.textSearchExpanded)
 							a.runTextSearch(false)
-							a.markContentDirty()
+							a.markSearchDirty()
 						}
 						inp.OnChange(triggerSearch).OnSubmit(triggerSearch)
 					})
 				})
 
-				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
-					if a.textSearchBusy {
-						ui.Spinner().Style(s.FontSize(iconSm), s.TextColor(t.primary))
-					}
-					if !parsed.Empty && idxStats.TotalTexts > 0 && !pending {
-						msStr := formatElapsedMs(a.textSearchRes.ElapsedMs)
-						numText(a.tf("text_search.result_stats",
-							"count", formatInt(a.textSearchRes.Total),
-							"ms", msStr,
-						)).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
-					}
+				ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+					curParsed := gamedata.ParseTextSearchQuery(a.textSearchQ)
+					ui.Row().Style(s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+						if a.textSearchBusy {
+							ui.Spinner().Style(s.FontSize(iconSm), s.TextColor(t.primary))
+						}
+						if !curParsed.Empty && idxStats.TotalTexts > 0 && !pending {
+							msStr := formatElapsedMs(a.textSearchRes.ElapsedMs)
+							numText(a.tf("text_search.result_stats",
+								"count", formatInt(a.textSearchRes.Total),
+								"ms", msStr,
+							)).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
+						}
+					})
 				})
 			})
 
 			// 第三行：数据范围分段切换 + 动态数据表下钻筛选
-			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Wrap(true), s.Gap(8)).Children(func() {
-				curScopeIdx := 0
-				for i, sc := range textSearchScopeModes {
-					if sc == a.textSearchScope {
-						curScopeIdx = i
-						break
+			ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Wrap(true), s.Gap(8)).Children(func() {
+					curScopeIdx := 0
+					for i, sc := range textSearchScopeModes {
+						if sc == a.textSearchScope {
+							curScopeIdx = i
+							break
+						}
 					}
-				}
-				kitSegmentedTabs("ts-scope", curScopeIdx, a.textSearchScopeLabels(), func(nextIdx int) {
-					a.textSearchScope = textSearchScopeModes[nextIdx]
-					a.textSearchSheet = ""
-					a.textSearchPage = 1
-					a.textSearchPageStr = "1"
-					clear(a.textSearchExpanded)
-					a.runTextSearch(false)
-					a.markDirty()
-				})
-
-				// 若有结果表分布或已锁定某张表，提供快捷下拉按表过滤
-				if len(a.textSearchRes.TopSheets) > 0 || a.textSearchSheet != "" {
-					sheetOpts := a.buildTextSearchSheetOptions()
-					kitSelect("ts-sheet-select", &a.textSearchSheet, sheetOpts, 200, 280, true, func() {
+					kitSegmentedTabs("ts-scope", curScopeIdx, a.textSearchScopeLabels(), func(nextIdx int) {
+						a.textSearchScope = textSearchScopeModes[nextIdx]
+						a.textSearchSheet = ""
 						a.textSearchPage = 1
 						a.textSearchPageStr = "1"
 						clear(a.textSearchExpanded)
 						a.runTextSearch(false)
-						a.markDirty()
+						a.markSearchDirty()
 					})
-				}
+
+					// 若有结果表分布或已锁定某张表，提供快捷下拉按表过滤
+					if len(a.textSearchRes.TopSheets) > 0 || a.textSearchSheet != "" {
+						sheetOpts := a.buildTextSearchSheetOptions()
+						kitSelect("ts-sheet-select", &a.textSearchSheet, sheetOpts, 200, 280, true, func() {
+							a.textSearchPage = 1
+							a.textSearchPageStr = "1"
+							clear(a.textSearchExpanded)
+							a.runTextSearch(false)
+							a.markSearchDirty()
+						})
+					}
+				})
 			})
 		})
 
-		// 2. 主内容区：索引构建态 / 失败态 / 引导态 / 空结果 / 匹配列表
-		switch {
-		case pending:
-			ui.DynamicOn(a.rx.tickRev.Get, func(uint64) {
-				a.renderTextSearchIndexingState()
-			})
-		case a.textSearchIdxErr != "":
-			kitEmpty(icoAlertCircle, a.t("text_search.title"), a.textSearchIdxErr, func() {
-				kitButton("ts-idx-retry", a.t("text_search.retry"), btnOpts{variant: btnOutline, size: btnSizeSm, icon: icoRefresh}).OnClick(func() {
-					a.textSearchIdxErr = ""
-					a.ensureTextSearchReady()
-					a.markDirty()
+		// 2. 主内容区：索引构建态 / 失败态 / 引导态 / 空结果 / 匹配列表（绑定 searchRev，打字不重建上方输入框）
+		ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
+			curParsed := gamedata.ParseTextSearchQuery(a.textSearchQ)
+			switch {
+			case pending:
+				ui.DynamicOn(a.rx.tickRev.Get, func(uint64) {
+					a.renderTextSearchIndexingState()
 				})
-			})
-		case parsed.Empty:
-			kitEmpty(icoTextSearch, a.t("text_search.empty_prompt_title"), a.t("text_search.empty_prompt_desc"), nil)
-		case len(a.textSearchRes.Items) == 0 && !a.textSearchBusy:
-			kitEmpty(icoSearch, a.t("text_search.empty_no_result_title"), a.t("text_search.empty_no_result_desc"), func() {
-				kitButton("ts-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
-					a.resetTextSearchFilters()
-					a.markDirty()
+			case a.textSearchIdxErr != "":
+				kitEmpty(icoAlertCircle, a.t("text_search.title"), a.textSearchIdxErr, func() {
+					kitButton("ts-idx-retry", a.t("text_search.retry"), btnOpts{variant: btnOutline, size: btnSizeSm, icon: icoRefresh}).OnClick(func() {
+						a.textSearchIdxErr = ""
+						a.ensureTextSearchReady()
+						a.markDirty()
+					})
 				})
-			})
-		default:
-			showCompare := hasAnyHitTranslation(a.textSearchRes.Items)
-			showActions := hasAnyHitJump(a.textSearchRes.Items)
-			a.renderTextSearchTableHeader(showCompare, showActions)
-			a.renderTextSearchRows(showCompare, showActions)
-			a.renderWidePaginationBar(
-
-				"ts-pg",
-				a.textSearchRes.Page,
-				a.textSearchRes.TotalPages,
-				&a.textSearchPageStr,
-				func(next int) {
-					a.textSearchPage = next
-					a.runTextSearch(true)
-				},
-			)
-		}
+			case curParsed.Empty:
+				kitEmpty(icoTextSearch, a.t("text_search.empty_prompt_title"), a.t("text_search.empty_prompt_desc"), nil)
+			case len(a.textSearchRes.Items) == 0 && !a.textSearchBusy:
+				kitEmpty(icoSearch, a.t("text_search.empty_no_result_title"), a.t("text_search.empty_no_result_desc"), func() {
+					kitButton("ts-empty-reset", a.t("common.reset_filters"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
+						a.resetTextSearchFilters()
+						a.markDirty()
+					})
+				})
+			default:
+				showCompare := hasAnyHitTranslation(a.textSearchRes.Items)
+				showActions := hasAnyHitJump(a.textSearchRes.Items)
+				a.renderTextSearchTableHeader(showCompare, showActions)
+				a.renderTextSearchRows(showCompare, showActions)
+				a.renderWidePaginationBar(
+					"ts-pg",
+					a.textSearchRes.Page,
+					a.textSearchRes.TotalPages,
+					&a.textSearchPageStr,
+					func(next int) {
+						a.textSearchPage = next
+						a.runTextSearch(true)
+					},
+				)
+			}
+		})
 	})
 }
 

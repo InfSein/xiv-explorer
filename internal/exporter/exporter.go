@@ -2,14 +2,19 @@ package exporter
 
 import (
 	"archive/zip"
+	"bufio"
+	"compress/flate"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/InfSein/xiv-explorer/internal/i18n"
@@ -203,7 +208,7 @@ func (s *Service) ExportSheetToCSV(sheetName, langCode string) (string, error) {
 	}
 	langSuffix := sqpack.ResolveLanguageSuffix(exh, preferredLang)
 
-	meta, err := s.schemas.GetSheetSchema(reader, sheetName)
+	meta, err := s.schemas.GetSheetSchemaWithEXH(reader.GamePath(), sheetName, exh)
 	if err != nil {
 		return "", err
 	}
@@ -386,62 +391,107 @@ func (s *Service) StartUnpackToLocalDirectory(outputDir string, langs []string, 
 
 	go func() {
 		defer cancel()
-		processed := 0
-		errCount := 0
-		lastNotify := time.Now()
-
+		type csvJob struct {
+			sheet string
+			lang  string
+		}
+		jobs := make([]csvJob, 0, totalTasks)
+		dirSet := make(map[string]struct{}, 64)
 		for _, sheet := range targetSheets {
 			for _, lang := range validLangs {
-				if ctx.Err() != nil {
-					s.mu.Lock()
-					s.progress.IsRunning = false
-					s.progress.IsCancelled = true
-					s.progress.EndTime = time.Now()
-					snap := *s.progress
-					s.mu.Unlock()
-					if onUpdate != nil {
-						onUpdate(snap)
-					}
-					return
-				}
-
-				processed++
-				csvStr, err := s.ExportSheetToCSV(sheet, lang)
-				if err != nil {
-					errCount++
-				} else {
-					targetFile := filepath.Join(cleanDir, lang, filepath.FromSlash(sheet)+".csv")
-					if mkErr := os.MkdirAll(filepath.Dir(targetFile), 0o755); mkErr != nil {
-						errCount++
-					} else if wErr := os.WriteFile(targetFile, []byte(csvStr), 0o644); wErr != nil {
-						errCount++
-					}
-				}
-
-				pct := 0
-				if totalTasks > 0 {
-					pct = (processed * 100) / totalTasks
-				}
-				s.mu.Lock()
-				s.progress.CurrentSheet = sheet
-				s.progress.CurrentLang = lang
-				s.progress.ProcessedTasks = processed
-				s.progress.Percent = pct
-				s.progress.ErrorCount = errCount
-				snap := *s.progress
-				s.mu.Unlock()
-
-				if onUpdate != nil && (time.Since(lastNotify) >= 120*time.Millisecond || processed == totalTasks) {
-					lastNotify = time.Now()
-					onUpdate(snap)
+				jobs = append(jobs, csvJob{sheet: sheet, lang: lang})
+				dir := filepath.Dir(filepath.Join(cleanDir, lang, filepath.FromSlash(sheet)+".csv"))
+				if _, ok := dirSet[dir]; !ok {
+					dirSet[dir] = struct{}{}
+					_ = os.MkdirAll(dir, 0o755)
 				}
 			}
+		}
+
+		workers := min(max(1, totalTasks), max(2, runtime.NumCPU()))
+		jobCh := make(chan csvJob, min(max(1, totalTasks), workers*4))
+		var processed atomic.Int64
+		var errCount atomic.Int64
+		var lastNotifyNs atomic.Int64
+		lastNotifyNs.Store(time.Now().UnixNano())
+
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				for job := range jobCh {
+					if ctx.Err() != nil {
+						return
+					}
+					csvStr, err := s.ExportSheetToCSV(job.sheet, job.lang)
+					if err != nil {
+						errCount.Add(1)
+					} else {
+						targetFile := filepath.Join(cleanDir, job.lang, filepath.FromSlash(job.sheet)+".csv")
+						if wErr := os.WriteFile(targetFile, []byte(csvStr), 0o644); wErr != nil {
+							errCount.Add(1)
+						}
+					}
+					done := int(processed.Add(1))
+					nowNs := time.Now().UnixNano()
+					prevNs := lastNotifyNs.Load()
+					if done == totalTasks || (nowNs-prevNs >= int64(120*time.Millisecond) && lastNotifyNs.CompareAndSwap(prevNs, nowNs)) {
+						pct := 0
+						if totalTasks > 0 {
+							pct = (done * 100) / totalTasks
+						}
+						errs := int(errCount.Load())
+						s.mu.Lock()
+						if done >= s.progress.ProcessedTasks {
+							s.progress.CurrentSheet = job.sheet
+							s.progress.CurrentLang = job.lang
+							s.progress.ProcessedTasks = done
+							s.progress.Percent = pct
+						}
+						s.progress.ErrorCount = errs
+						snap := *s.progress
+						s.mu.Unlock()
+						if onUpdate != nil {
+							onUpdate(snap)
+						}
+					}
+				}
+			}()
+		}
+
+	feedDir:
+		for _, job := range jobs {
+			select {
+			case <-ctx.Done():
+				break feedDir
+			case jobCh <- job:
+			}
+		}
+		close(jobCh)
+		wg.Wait()
+
+		if ctx.Err() != nil {
+			s.mu.Lock()
+			s.progress.IsRunning = false
+			s.progress.IsCancelled = true
+			s.progress.ProcessedTasks = int(processed.Load())
+			s.progress.ErrorCount = int(errCount.Load())
+			s.progress.EndTime = time.Now()
+			snap := *s.progress
+			s.mu.Unlock()
+			if onUpdate != nil {
+				onUpdate(snap)
+			}
+			return
 		}
 
 		s.mu.Lock()
 		s.progress.IsRunning = false
 		s.progress.IsCompleted = true
+		s.progress.ProcessedTasks = totalTasks
 		s.progress.Percent = 100
+		s.progress.ErrorCount = int(errCount.Load())
 		s.progress.EndTime = time.Now()
 		snap := *s.progress
 		s.mu.Unlock()
@@ -512,64 +562,129 @@ func (s *Service) StartExportToZipFile(zipPath string, langs []string, sheets []
 			s.failProgress(err, onUpdate)
 			return
 		}
-		zw := zip.NewWriter(outFile)
+		bw := bufio.NewWriterSize(outFile, 512*1024)
+		zw := zip.NewWriter(bw)
+		zw.RegisterCompressor(zip.Deflate, func(out io.Writer) (io.WriteCloser, error) {
+			return flate.NewWriter(out, flate.BestSpeed)
+		})
+
+		type csvJob struct {
+			sheet string
+			lang  string
+		}
+		type csvResult struct {
+			sheet string
+			lang  string
+			data  string
+			err   error
+		}
+		workers := min(max(1, totalTasks), max(2, runtime.NumCPU()))
+		jobCh := make(chan csvJob, min(max(1, totalTasks), workers*4))
+		resCh := make(chan csvResult, min(max(1, totalTasks), workers*4))
+
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				for job := range jobCh {
+					if ctx.Err() != nil {
+						return
+					}
+					csvStr, expErr := s.ExportSheetToCSV(job.sheet, job.lang)
+					select {
+					case <-ctx.Done():
+						return
+					case resCh <- csvResult{sheet: job.sheet, lang: job.lang, data: csvStr, err: expErr}:
+					}
+				}
+			}()
+		}
+
+		go func() {
+		feedZip:
+			for _, sheet := range targetSheets {
+				for _, lang := range validLangs {
+					select {
+					case <-ctx.Done():
+						break feedZip
+					case jobCh <- csvJob{sheet: sheet, lang: lang}:
+					}
+				}
+			}
+			close(jobCh)
+			wg.Wait()
+			close(resCh)
+		}()
 
 		processed := 0
 		errCount := 0
 		lastNotify := time.Now()
 
-		for _, sheet := range targetSheets {
-			for _, lang := range validLangs {
-				if ctx.Err() != nil {
-					_ = zw.Close()
-					_ = outFile.Close()
-					_ = os.Remove(cleanPath)
-					s.mu.Lock()
-					s.progress.IsRunning = false
-					s.progress.IsCancelled = true
-					s.progress.EndTime = time.Now()
-					snap := *s.progress
-					s.mu.Unlock()
-					if onUpdate != nil {
-						onUpdate(snap)
-					}
-					return
-				}
-
-				processed++
-				csvStr, expErr := s.ExportSheetToCSV(sheet, lang)
-				if expErr != nil {
+		for res := range resCh {
+			if ctx.Err() != nil {
+				break
+			}
+			processed++
+			if res.err != nil {
+				errCount++
+			} else {
+				w, wErr := zw.Create(res.lang + "/" + res.sheet + ".csv")
+				if wErr != nil {
 					errCount++
-				} else {
-					w, wErr := zw.Create(fmt.Sprintf("%s/%s.csv", lang, sheet))
-					if wErr != nil {
-						errCount++
-					} else if _, writeErr := w.Write([]byte(csvStr)); writeErr != nil {
-						errCount++
-					}
+				} else if _, writeErr := io.WriteString(w, res.data); writeErr != nil {
+					errCount++
 				}
+			}
 
+			if processed == totalTasks || time.Since(lastNotify) >= 120*time.Millisecond {
+				lastNotify = time.Now()
 				pct := 0
 				if totalTasks > 0 {
 					pct = (processed * 100) / totalTasks
 				}
 				s.mu.Lock()
-				s.progress.CurrentSheet = sheet
-				s.progress.CurrentLang = lang
+				s.progress.CurrentSheet = res.sheet
+				s.progress.CurrentLang = res.lang
 				s.progress.ProcessedTasks = processed
 				s.progress.Percent = pct
 				s.progress.ErrorCount = errCount
 				snap := *s.progress
 				s.mu.Unlock()
-
-				if onUpdate != nil && (time.Since(lastNotify) >= 120*time.Millisecond || processed == totalTasks) {
-					lastNotify = time.Now()
+				if onUpdate != nil {
 					onUpdate(snap)
 				}
 			}
 		}
 
+		for range resCh {
+		}
+
+		if ctx.Err() != nil {
+			_ = zw.Close()
+			_ = bw.Flush()
+			_ = outFile.Close()
+			_ = os.Remove(cleanPath)
+			s.mu.Lock()
+			s.progress.IsRunning = false
+			s.progress.IsCancelled = true
+			s.progress.ProcessedTasks = processed
+			s.progress.ErrorCount = errCount
+			s.progress.EndTime = time.Now()
+			snap := *s.progress
+			s.mu.Unlock()
+			if onUpdate != nil {
+				onUpdate(snap)
+			}
+			return
+		}
+
 		if err := zw.Close(); err != nil {
+			_ = outFile.Close()
+			s.failProgress(err, onUpdate)
+			return
+		}
+		if err := bw.Flush(); err != nil {
 			_ = outFile.Close()
 			s.failProgress(err, onUpdate)
 			return
@@ -582,7 +697,9 @@ func (s *Service) StartExportToZipFile(zipPath string, langs []string, sheets []
 		s.mu.Lock()
 		s.progress.IsRunning = false
 		s.progress.IsCompleted = true
+		s.progress.ProcessedTasks = totalTasks
 		s.progress.Percent = 100
+		s.progress.ErrorCount = errCount
 		s.progress.EndTime = time.Now()
 		snap := *s.progress
 		s.mu.Unlock()

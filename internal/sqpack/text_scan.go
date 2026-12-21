@@ -2,7 +2,6 @@ package sqpack
 
 import (
 	"bytes"
-	"compress/flate"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -16,6 +15,8 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
+
+	"github.com/klauspost/compress/flate"
 )
 
 // EXDStringSheetMeta 描述包含文本列的 EXD 数据表元信息。
@@ -68,14 +69,87 @@ type EXDTextScanResult struct {
 	TotalRows int
 }
 
-// readStandardFileFast 使用复用的解压器与单次连续区间读取加速标准文件解压，
+// readStandardFileFast 使用复用的解压器与只读 mmap / 单次连续区间读取加速标准文件解压，
 // 显著降低扫描数万个 EXH/EXD 小文件时的系统调用与堆分配开销。
 func (a *ArchiveReader) readStandardFileFast(entry indexEntry, flatePool *sync.Pool, spanBuf, outBuf *[]byte) ([]byte, error) {
-	f, err := a.getDataFile(entry.dataFileID)
+	ds, err := a.getDataSource(entry.dataFileID)
 	if err != nil {
 		return nil, err
 	}
-	return readStandardFileAtOffset(f, int64(entry.offset), flatePool, spanBuf, outBuf)
+	if ds.mm != nil {
+		return readStandardFileFromMmap(ds.mm.data, int64(entry.offset), flatePool, outBuf)
+	}
+	return readStandardFileAtOffset(ds.f, int64(entry.offset), flatePool, spanBuf, outBuf)
+}
+
+func readStandardFileFromMmap(mm []byte, fileOffset int64, flatePool *sync.Pool, outBuf *[]byte) ([]byte, error) {
+	if fileOffset < 0 || fileOffset+24 > int64(len(mm)) {
+		return nil, errors.New("标准文件头偏移越界")
+	}
+	hdr := mm[fileOffset : fileOffset+24]
+	fiSize := binary.LittleEndian.Uint32(hdr[0:4])
+	fileType := binary.LittleEndian.Uint32(hdr[4:8])
+	rawFileSize := binary.LittleEndian.Uint32(hdr[8:12])
+	if fileType == fileTypeEmpty || rawFileSize == 0 || fileType != fileTypeStandard || fiSize < 24 {
+		return nil, nil
+	}
+	if fileOffset+int64(fiSize) > int64(len(mm)) {
+		return nil, errors.New("标准文件头越界")
+	}
+	fiBuf := mm[fileOffset : fileOffset+int64(fiSize)]
+	chunkCount := int(binary.LittleEndian.Uint32(fiBuf[20:24]))
+	pos := 24
+	if chunkCount == 0 || pos+chunkCount*8 > len(fiBuf) {
+		return nil, nil
+	}
+	baseOffset := fileOffset + int64(fiSize)
+	var out []byte
+	if outBuf != nil {
+		if cap(*outBuf) < int(rawFileSize) {
+			*outBuf = make([]byte, 0, rawFileSize)
+		}
+		out = (*outBuf)[:0]
+	} else {
+		out = make([]byte, 0, rawFileSize)
+	}
+	for i := 0; i < chunkCount; i++ {
+		ciOff := baseOffset + int64(binary.LittleEndian.Uint32(fiBuf[pos:pos+4]))
+		pos += 8
+		if ciOff+16 > int64(len(mm)) {
+			return nil, errors.New("标准分块头越界")
+		}
+		hdrSize := int64(binary.LittleEndian.Uint32(mm[ciOff : ciOff+4]))
+		compSize := int64(binary.LittleEndian.Uint32(mm[ciOff+8 : ciOff+12]))
+		uncompSize := int(binary.LittleEndian.Uint32(mm[ciOff+12 : ciOff+16]))
+		dataStart := ciOff + hdrSize
+		if compSize == uncompressedChunkSz {
+			if dataStart+int64(uncompSize) > int64(len(mm)) {
+				return nil, errors.New("未压缩分块越界")
+			}
+			out = append(out, mm[dataStart:dataStart+int64(uncompSize)]...)
+			continue
+		}
+		if dataStart+compSize > int64(len(mm)) {
+			return nil, errors.New("压缩分块越界")
+		}
+		curLen := len(out)
+		if cap(out)-curLen < uncompSize {
+			grown := make([]byte, curLen, curLen+uncompSize)
+			copy(grown, out)
+			out = grown
+		}
+		if err := inflatePooled(flatePool, mm[dataStart:dataStart+compSize], out[curLen:curLen+uncompSize]); err != nil {
+			return nil, err
+		}
+		out = out[:curLen+uncompSize]
+	}
+	if uint32(len(out)) != rawFileSize {
+		return nil, fmt.Errorf("文件解压大小不匹配: 期望 %d, 实际 %d", rawFileSize, len(out))
+	}
+	if outBuf != nil {
+		*outBuf = out
+	}
+	return out, nil
 }
 
 func readStandardFileAtOffset(f *os.File, fileOffset int64, flatePool *sync.Pool, spanBuf, outBuf *[]byte) ([]byte, error) {
@@ -200,29 +274,38 @@ func readStandardFileAtOffset(f *os.File, fileOffset int64, flatePool *sync.Pool
 	return readStandardFile(f, fileOffset, fi, fiBuf)
 }
 
+// pooledFlateState 将 klauspost/flate 解压器与 bytes.Reader 打包复用，实现分块解压零堆分配。
+type pooledFlateState struct {
+	br bytes.Reader
+	fr io.ReadCloser
+}
+
 func inflatePooled(pool *sync.Pool, compressed, dst []byte) error {
-	br := bytes.NewReader(compressed)
-	var fr io.ReadCloser
+	var st *pooledFlateState
 	if pool != nil {
 		if v := pool.Get(); v != nil {
-			fr = v.(io.ReadCloser)
-			if r, ok := fr.(flate.Resetter); ok {
-				if err := r.Reset(br, nil); err != nil {
-					fr = flate.NewReader(br)
-				}
-			} else {
-				fr = flate.NewReader(br)
-			}
+			st = v.(*pooledFlateState)
 		}
 	}
-	if fr == nil {
-		fr = flate.NewReader(br)
-	}
-	_, err := io.ReadFull(fr, dst)
-	if pool != nil {
-		pool.Put(fr)
+	if st == nil {
+		st = &pooledFlateState{}
+		st.br.Reset(compressed)
+		st.fr = flate.NewReader(&st.br)
 	} else {
-		_ = fr.Close()
+		st.br.Reset(compressed)
+		if r, ok := st.fr.(flate.Resetter); ok {
+			if err := r.Reset(&st.br, nil); err != nil {
+				st.fr = flate.NewReader(&st.br)
+			}
+		} else {
+			st.fr = flate.NewReader(&st.br)
+		}
+	}
+	_, err := io.ReadFull(st.fr, dst)
+	if pool != nil {
+		pool.Put(st)
+	} else {
+		_ = st.fr.Close()
 	}
 	return err
 }
