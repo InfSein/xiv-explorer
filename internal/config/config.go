@@ -45,6 +45,30 @@ type AIConfig struct {
 	Model   string `json:"model,omitempty"`
 }
 
+// Windows 窗口材质可选值（仅 Windows 11 22H2 及以上系统原生支持 DWM 系统材质）。
+const (
+	WindowMaterialMica    = "mica"
+	WindowMaterialTabbed  = "tabbed"
+	WindowMaterialAcrylic = "acrylic"
+	WindowMaterialNone    = "none"
+)
+
+// NormalizeWindowMaterial 将窗口材质配置规范化为受支持的值；空值或非法值统一回退为默认 "mica"。
+func NormalizeWindowMaterial(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case WindowMaterialNone:
+		return WindowMaterialNone
+	case WindowMaterialMica:
+		return WindowMaterialMica
+	case WindowMaterialTabbed:
+		return WindowMaterialTabbed
+	case WindowMaterialAcrylic:
+		return WindowMaterialAcrylic
+	default:
+		return WindowMaterialMica
+	}
+}
+
 // AppConfig 存储客户端持久化用户配置（保存在应用数据目录的 config.json）。
 type AppConfig struct {
 	CNPath                 string                 `json:"cnPath"`
@@ -54,12 +78,19 @@ type AppConfig struct {
 	DiffExportOutputDir    string                 `json:"diffExportOutputDir,omitempty"`
 	ActionExportOutputDir  string                 `json:"actionExportOutputDir,omitempty"`
 	Theme                  string                 `json:"theme,omitempty"`             // "system" | "light" | "dark"，空值默认跟随系统
+	WindowMaterial         string                 `json:"windowMaterial,omitempty"`    // Windows 窗口材质："mica" | "tabbed" | "acrylic" | "none"，空值默认 "mica"
 	Language               string                 `json:"language,omitempty"`          // "zh" | "ja" | "en"，空值表示自动跟随系统语言
 	RevealAfterExport      *bool                  `json:"revealAfterExport,omitempty"` // 导出完成后是否自动打开资源管理器并定位文件，未设置时默认开启
+	AutoUpdate             *bool                  `json:"autoUpdate,omitempty"`        // 启动时是否自动检查并静默下载更新，未设置时默认开启
 	MusicVolume            *int                   `json:"music_volume,omitempty"`
 	CharacterPreset        *CharacterPresetConfig `json:"characterPreset,omitempty"`
 	AI                     AIConfig               `json:"ai,omitempty"`
 	ItemDetailSectionOrder []string               `json:"itemDetailSectionOrder,omitempty"`
+}
+
+// EffectiveWindowMaterial 返回规范化后的当前 Windows 窗口材质配置（空值默认返回 "mica"）。
+func (c AppConfig) EffectiveWindowMaterial() string {
+	return NormalizeWindowMaterial(c.WindowMaterial)
 }
 
 // ShouldRevealAfterExport 返回导出完成后是否自动在资源管理器中定位目标文件或目录（未配置时默认开启）。
@@ -68,6 +99,14 @@ func (c AppConfig) ShouldRevealAfterExport() bool {
 		return true
 	}
 	return *c.RevealAfterExport
+}
+
+// ShouldAutoUpdate 返回启动时是否自动检查并静默下载更新（未配置时默认开启）。
+func (c AppConfig) ShouldAutoUpdate() bool {
+	if c.AutoUpdate == nil {
+		return true
+	}
+	return *c.AutoUpdate
 }
 
 // ClientInfo 表示经过只读校验后的单个服务器客户端目录信息。
@@ -132,6 +171,11 @@ func normalizeConfigFields(cfg *AppConfig) {
 		cfg.Language = string(lang)
 	} else {
 		cfg.Language = ""
+	}
+	if strings.TrimSpace(cfg.WindowMaterial) != "" {
+		cfg.WindowMaterial = NormalizeWindowMaterial(cfg.WindowMaterial)
+	} else {
+		cfg.WindowMaterial = ""
 	}
 	if cfg.MusicVolume != nil {
 		v := *cfg.MusicVolume

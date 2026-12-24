@@ -200,13 +200,13 @@ func (a *App) renderAchievementsView() {
 					})
 
 					kindOpts := a.buildAchievementKindOptions()
-					kitSelect("ach-kind-select", &a.achQuery.KindID, kindOpts, 152, 204, true, func() {
+					kitSelect("ach-kind-select", &a.achQuery.KindID, kindOpts, 152, 204, func() {
 						a.onAchievementKindChanged()
 						a.markDirty()
 					})
 
 					catOpts := a.buildAchievementCategoryOptions()
-					kitSelect("ach-cat-select", &a.achQuery.CategoryID, catOpts, 176, 244, true, func() {
+					kitSelect("ach-cat-select", &a.achQuery.CategoryID, catOpts, 176, 244, func() {
 						a.onAchievementCategoryChanged()
 						a.markDirty()
 					})

@@ -7,12 +7,6 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-type themeLangKey struct {
-	mode string
-	lang i18n.Lang
-	dark bool
-}
-
 // reactiveState 维护 MyGo 1.0 保留式 UI 的分层响应式信号与输入控件双向绑定缓存。
 // 通过将外壳、侧栏、标题栏、内容区、弹窗与轻量定时刷新拆分为独立信号，
 // 既确保任意交互与后台回调即时刷新界面，又避免打字时重建输入框而丢失焦点或中断输入法。
@@ -21,6 +15,7 @@ type reactiveState struct {
 
 	modeSig         *ui.Signal[appMode]
 	tabSig          *ui.Signal[activeTab]
+	vibrancySig     *ui.Signal[bool]
 	themeRev        *ui.Signal[uint64]
 	headerRev       *ui.Signal[uint64]
 	sidebarRev      *ui.Signal[uint64]
@@ -62,6 +57,7 @@ func (a *App) ensureReactive() {
 	}
 	a.rx.modeSig = ui.NewSignal(a.mode)
 	a.rx.tabSig = ui.NewSignal(a.tab)
+	a.rx.vibrancySig = ui.NewSignal(a.vibrancy)
 	a.rx.themeRev = ui.NewSignal(uint64(0))
 	a.rx.headerRev = ui.NewSignal(uint64(0))
 	a.rx.sidebarRev = ui.NewSignal(uint64(0))
@@ -143,6 +139,9 @@ func (a *App) syncBoundSignals() {
 	}
 	if a.rx.tabSig.Peek() != a.tab {
 		a.rx.tabSig.Set(a.tab)
+	}
+	if a.rx.vibrancySig.Peek() != a.vibrancy {
+		a.rx.vibrancySig.Set(a.vibrancy)
 	}
 	curLang := a.Language()
 	if a.rx.lastThemeMode != a.cfg.Theme || a.rx.lastLang != curLang {

@@ -461,7 +461,7 @@ func (a *App) renderTextSearchView() {
 							label: a.tf("text_search.page_size_opt", "size", strconv.Itoa(sz)),
 						})
 					}
-					kitSelect("ts-pagesize-select", &a.textSearchPageSize, psOpts, 102, 118, true, func() {
+					kitSelect("ts-pagesize-select", &a.textSearchPageSize, psOpts, 102, 118, func() {
 						a.textSearchPage = 1
 						a.textSearchPageStr = "1"
 						a.runTextSearch(true)
@@ -540,7 +540,7 @@ func (a *App) renderTextSearchView() {
 					// 若有结果表分布或已锁定某张表，提供快捷下拉按表过滤
 					if len(a.textSearchRes.TopSheets) > 0 || a.textSearchSheet != "" {
 						sheetOpts := a.buildTextSearchSheetOptions()
-						kitSelect("ts-sheet-select", &a.textSearchSheet, sheetOpts, 200, 280, true, func() {
+						kitSelect("ts-sheet-select", &a.textSearchSheet, sheetOpts, 200, 280, func() {
 							a.textSearchPage = 1
 							a.textSearchPageStr = "1"
 							clear(a.textSearchExpanded)

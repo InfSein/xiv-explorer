@@ -557,7 +557,7 @@ func (a *App) renderTranslatorHeader() {
 			// 源语言 ⇄ 目标语言组合控件
 			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 				prevSrc := a.transSrcLang
-				kitSelect("trans-src-lang", &a.transSrcLang, langOpts, 96, 120, false, func() {
+				kitSelect("trans-src-lang", &a.transSrcLang, langOpts, 96, 120, func() {
 					if a.transSrcLang == a.transDstLang {
 						a.transDstLang = prevSrc
 					}
@@ -572,7 +572,7 @@ func (a *App) renderTranslatorHeader() {
 					a.markDirty()
 				})
 				prevDst := a.transDstLang
-				kitSelect("trans-dst-lang", &a.transDstLang, langOpts, 96, 120, false, func() {
+				kitSelect("trans-dst-lang", &a.transDstLang, langOpts, 96, 120, func() {
 					if a.transDstLang == a.transSrcLang {
 						a.transSrcLang = prevDst
 					}

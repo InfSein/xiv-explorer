@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/InfSein/xiv-explorer/internal/gamedata"
+	"github.com/InfSein/xiv-explorer/internal/sqpack"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/audio"
 	_ "github.com/egoist/mygo/audio/vorbis"
@@ -37,7 +38,7 @@ func (s musicPlayerSnapshot) Active() bool {
 	return s.HasTrack && (s.Playing || s.Paused)
 }
 
-// musicPlayer 封装基于 mygo/audio 的纯 Go Ogg Vorbis 音频流播放器。
+// musicPlayer 封装基于 mygo/audio 的纯 Go Ogg Vorbis / CRI HCA 音频流播放器。
 type musicPlayer struct {
 	mu         sync.Mutex
 	playSeq    uint64
@@ -83,6 +84,33 @@ func safeOpenOggStream(oggData []byte) (player *audio.Player, err error) {
 	return audio.OpenStream(bytes.NewReader(oggData))
 }
 
+func safeOpenHCAStream(hcaData []byte) (player *audio.Player, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			player = nil
+			err = fmt.Errorf("%w: %v", errAudioStreamDecode, r)
+		}
+	}()
+	stream, err := sqpack.NewHCAStream(hcaData)
+	if err != nil {
+		return nil, err
+	}
+	return audio.NewPlayer(stream), nil
+}
+
+func safeOpenMusicStream(detail *gamedata.MusicAudioDetail) (*audio.Player, error) {
+	if detail == nil || !detail.Playable {
+		return nil, errAudioTrackUnplayable
+	}
+	if detail.Format == sqpack.ScdFormatHCA && len(detail.HCAData) > 0 {
+		return safeOpenHCAStream(detail.HCAData)
+	}
+	if len(detail.OggData) > 0 {
+		return safeOpenOggStream(detail.OggData)
+	}
+	return nil, errAudioTrackUnplayable
+}
+
 func applyMusicLoop(p *audio.Player, loop bool, detail *gamedata.MusicAudioDetail) {
 	if p == nil {
 		return
@@ -115,9 +143,9 @@ func (mp *musicPlayer) effectiveVolumeLocked() float64 {
 	return mp.volume
 }
 
-// PlayDetail 加载并从头播放指定曲目的 Ogg Vorbis 音频流。
+// PlayDetail 加载并从头播放指定曲目的 Ogg Vorbis 或 CRI HCA 音频流。
 func (mp *musicPlayer) PlayDetail(trackKey string, detail *gamedata.MusicAudioDetail, win *mygo.Window) error {
-	if mp == nil || detail == nil || !detail.Playable || len(detail.OggData) == 0 {
+	if mp == nil || detail == nil || !detail.Playable || (len(detail.OggData) == 0 && len(detail.HCAData) == 0) {
 		return errAudioTrackUnplayable
 	}
 
@@ -140,7 +168,7 @@ func (mp *musicPlayer) PlayDetail(trackKey string, detail *gamedata.MusicAudioDe
 		oldPlayer.Close()
 	}
 
-	p, err := safeOpenOggStream(detail.OggData)
+	p, err := safeOpenMusicStream(detail)
 	if err != nil {
 		mp.mu.Lock()
 		if mp.playSeq == seq {

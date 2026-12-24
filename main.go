@@ -27,7 +27,7 @@ func getChangelogFS() fs.FS {
 }
 
 // appVersion 默认版本号，正式构建时也可通过 -ldflags "-X main.appVersion=x.y.z" 覆盖。
-var appVersion = "3.3.0"
+var appVersion = "3.3.1"
 
 const (
 	// userDataDirName 是应用持久化用户数据（配置、版本快照、窗口状态等）的目录名。
@@ -129,12 +129,14 @@ func copyMissingFile(srcPath, dstPath string) error {
 	return out.Close()
 }
 
-func windowOptions(goos string) mygo.WindowOptions {
+func windowOptions(goos, windowMaterial string) (mygo.WindowOptions, mygo.Vibrancy, bool) {
 	major, build := windowsOSVersion()
-	return windowOptionsForPlatform(goos, major, build)
+	return windowOptionsForPlatform(goos, major, build, windowMaterial)
 }
 
-func windowOptionsForPlatform(goos string, winMajor, winBuild uint32) mygo.WindowOptions {
+// windowOptionsForPlatform 按平台、Windows 版本与用户窗口材质偏好构建窗口选项，
+// 并返回窗口展示前应生效的目标材质与当前系统是否支持 Windows 原生窗口材质。
+func windowOptionsForPlatform(goos string, winMajor, winBuild uint32, windowMaterial string) (mygo.WindowOptions, mygo.Vibrancy, bool) {
 	opts := mygo.WindowOptions{
 		Title:         "FFXIV Explorer",
 		Width:         1502,
@@ -151,14 +153,24 @@ func windowOptionsForPlatform(goos string, winMajor, winBuild uint32) mygo.Windo
 		opts.TitleBarStyle = mygo.TitleBarHidden
 		opts.Transparent = true
 		opts.TrafficLightPosition = &mygo.Point{X: 16, Y: 15}
+		return opts, mygo.VibrancySidebar, false
 	case "windows":
-		// 仅 Windows 11 22H2 (Build 22621+) 启用 Mica 材质；Windows 10 回退为纯色实体背景
-		if supportsWindowsMica(winMajor, winBuild) {
-			opts.Vibrancy = mygo.VibrancyMica
-		}
 		opts.TitleBarHeight = 40
+		// 仅 Windows 11 22H2 (Build 22621+) 支持系统级 DWM 窗口材质；Windows 10 回退为纯色实体背景
+		if supportsWindowsMica(winMajor, winBuild) {
+			desired := uiapp.WindowsVibrancyForMaterial(windowMaterial)
+			if desired == mygo.VibrancyNone {
+				// MyGo 在 Windows 上仅对创建时声明了材质的窗口启用无重定向合成层，
+				// 因此先以隐藏窗口初始化合成层，再在展示前立即切回无材质，确保运行期可无缝切换材质而无需重启。
+				opts.Vibrancy = mygo.VibrancyMica
+				opts.Hidden = true
+			} else {
+				opts.Vibrancy = desired
+			}
+			return opts, desired, true
+		}
 	}
-	return opts
+	return opts, mygo.VibrancyNone, false
 }
 
 func main() {
@@ -185,13 +197,19 @@ func main() {
 		if runtime.GOOS == "darwin" {
 			_ = mygo.App.Dock.SetIcon(resources.IconPNG)
 		}
-		opts := windowOptions(runtime.GOOS)
+		opts, activeVibrancy, winBackdropSupported := windowOptions(runtime.GOOS, app.WindowMaterial())
 		opts.Content = ui.View(app.View)
 		win := mygo.NewWindow(opts)
+		if opts.Vibrancy != activeVibrancy {
+			win.SetVibrancy(activeVibrancy)
+		}
 		if err := win.SetIcon(resources.IconPNG); err != nil {
 			log.Printf("设置窗口图标失败: %v", err)
 		}
-		app.AttachWindow(win, opts.Vibrancy != mygo.VibrancyNone)
+		app.AttachWindow(win, activeVibrancy != mygo.VibrancyNone, winBackdropSupported)
+		if opts.Hidden {
+			win.Show()
+		}
 	})
 
 	mygo.App.OnQuit(func() {

@@ -213,7 +213,7 @@ func (a *App) renderChangelogView() {
 						}
 						verOpts = append(verOpts, selectOption[string]{value: rel.Version, label: lbl})
 					}
-					kitSelect("cl-ver-select", &a.changelogVerFilter, verOpts, 186, 236, true, func() {
+					kitSelect("cl-ver-select", &a.changelogVerFilter, verOpts, 186, 236, func() {
 						resetScroll(a.changelogScroll)
 						a.markDirty()
 					})

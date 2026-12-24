@@ -653,15 +653,16 @@ func (a *App) renderModelPreviewSection(keyPrefix, targetKey, title string, spec
 			}
 			kitIconButton(keyPrefix+"-studio-bg", studioIco, a.t("model3d.toggle_backdrop"), btnOpts{variant: btnOutline, size: btnSizeSm}).OnClick(func() {
 				mv.mu.Lock()
-				if studioOverride == 0 {
+				switch studioOverride {
+				case 0:
 					if darkStudio {
 						mv.studioOverride = 2
 					} else {
 						mv.studioOverride = 1
 					}
-				} else if studioOverride == 1 {
+				case 1:
 					mv.studioOverride = 2
-				} else {
+				default:
 					mv.studioOverride = 1
 				}
 				mv.mu.Unlock()
@@ -902,7 +903,7 @@ func (a *App) renderModelDyeBar(keyPrefix string, dyeCount int) {
 		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 			ui.Text(a.t("model3d.dye_slot1")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
 			drawSwatch(s1)
-			kitSelect(keyPrefix+"-s1", &s1, opts, 148, 220, true, func() {
+			kitSelect(keyPrefix+"-s1", &s1, opts, 148, 220, func() {
 				mv.mu.Lock()
 				mv.stain1 = s1
 				mv.mu.Unlock()
@@ -915,7 +916,7 @@ func (a *App) renderModelDyeBar(keyPrefix string, dyeCount int) {
 			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 				ui.Text(a.t("model3d.dye_slot2")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
 				drawSwatch(s2)
-				kitSelect(keyPrefix+"-s2", &s2, opts, 148, 220, true, func() {
+				kitSelect(keyPrefix+"-s2", &s2, opts, 148, 220, func() {
 					mv.mu.Lock()
 					mv.stain2 = s2
 					mv.mu.Unlock()
@@ -1021,7 +1022,7 @@ func (a *App) renderCharacterConfigControls(keyPrefix string, vertical bool) {
 		// 种族
 		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 			ui.Text(a.t("model3d.char_race")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
-			kitSelect(keyPrefix+"-race", &ch.RaceID, raceOpts, selectW, 190, true, func() {
+			kitSelect(keyPrefix+"-race", &ch.RaceID, raceOpts, selectW, 190, func() {
 				ch.TribeID = (ch.RaceID-1)*2 + 1
 				ch.FaceID = 1
 				ch.HairID = 1
@@ -1032,7 +1033,7 @@ func (a *App) renderCharacterConfigControls(keyPrefix string, vertical bool) {
 		// 部族
 		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 			ui.Text(a.t("model3d.char_tribe")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
-			kitSelect(keyPrefix+"-tribe", &ch.TribeID, tribeOpts, selectW, 190, true, func() {
+			kitSelect(keyPrefix+"-tribe", &ch.TribeID, tribeOpts, selectW, 190, func() {
 				applyChange(ch, true)
 			})
 		})
@@ -1040,7 +1041,7 @@ func (a *App) renderCharacterConfigControls(keyPrefix string, vertical bool) {
 		// 脸型
 		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 			ui.Text(a.t("model3d.char_face")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
-			kitSelect(keyPrefix+"-face", &ch.FaceID, faceOpts, 96, 150, true, func() {
+			kitSelect(keyPrefix+"-face", &ch.FaceID, faceOpts, 96, 150, func() {
 				applyChange(ch, false)
 			})
 		})
@@ -1048,7 +1049,7 @@ func (a *App) renderCharacterConfigControls(keyPrefix string, vertical bool) {
 		// 发型
 		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 			ui.Text(a.t("model3d.char_hair")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
-			kitSelect(keyPrefix+"-hair", &ch.HairID, hairOpts, 108, 170, true, func() {
+			kitSelect(keyPrefix+"-hair", &ch.HairID, hairOpts, 108, 170, func() {
 				applyChange(ch, false)
 			})
 		})
@@ -1067,7 +1068,7 @@ func (a *App) renderCharacterConfigControls(keyPrefix string, vertical bool) {
 			}
 			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 				ui.Text(lbl).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.SingleLine(true))
-				kitSelect(keyPrefix+"-tail", &ch.TailID, tailOpts, 96, 140, true, func() {
+				kitSelect(keyPrefix+"-tail", &ch.TailID, tailOpts, 96, 140, func() {
 					applyChange(ch, false)
 				})
 			})

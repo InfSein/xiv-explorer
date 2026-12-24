@@ -101,7 +101,7 @@ func TestActionParserAndSearch(t *testing.T) {
 			},
 		}),
 		pvpBaseParamValues: makeSchemaSheet(map[int]map[string]any{
-			5: {"Unknown2": 96},
+			5: {"ActionSpeedPercentModifier": 96},
 		}),
 		craftActionsPrimary: makeSchemaSheet(map[int]map[string]any{
 			100001: {"Name": "制作", "Description": "推动作业进展", "Icon": 1501, "ClassJob": 8, "ClassJobLevel": 1, "Cost": 0},
@@ -236,7 +236,7 @@ func TestActionRealClientBardVerification(t *testing.T) {
 		classJobActionUI:    loadSub("ClassJobActionUI"),
 		replaceActions:      loadSub("ReplaceAction"),
 		pvpActionSort:       loadSub("PvPActionSort"),
-		pvpBaseParamValues:  load("PvPBaseParamValue", []string{"Unknown2"}),
+		pvpBaseParamValues:  load("PvPBaseParamValue", pvpBaseParamValueNeededFields),
 		traitsPrimary:       load("Trait", traitNeededFields),
 		traitTransients:     load("TraitTransient", []string{"Description"}),
 		craftActionsPrimary: load("CraftAction", craftActionNeededFields),

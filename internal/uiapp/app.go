@@ -111,14 +111,17 @@ type langSessionCache struct {
 
 // App 维护 FFXIV Explorer 纯 Go 原生客户端的全部运行态与界面状态。
 type App struct {
-	rx         reactiveState
-	appCtx     context.Context
-	appCancel  context.CancelFunc
-	win        *mygo.Window
-	vibrancy   bool
-	appVersion string
-	dataDir    string
-	schemasFS  fs.FS
+	rx                   reactiveState
+	appCtx               context.Context
+	appCancel            context.CancelFunc
+	win                  *mygo.Window
+	platformGOOS         string
+	winBackdropSupported bool
+	vibrancy             bool
+	setVibrancyHook      func(mygo.Vibrancy) // 仅供测试拦截窗口材质变更调用
+	appVersion           string
+	dataDir              string
+	schemasFS            fs.FS
 
 	mode appMode
 	tab  activeTab
@@ -640,6 +643,7 @@ type App struct {
 	exportTotalShts   int
 
 	// 应用内置更新状态（GitHub Release）
+	autoUpdate          bool
 	updaterClient       *updater.Client
 	startupUpdateOnce   sync.Once
 	updateCancel        context.CancelFunc
@@ -758,6 +762,7 @@ func NewApp(appVersion, dataDir string, schemasFS fs.FS) *App {
 		schemasFS:       schemasFS,
 		sidebarW:        sidebarDefWidth,
 		listW:           itemListDefWidth,
+		platformGOOS:    runtime.GOOS,
 		cfg:             cfg,
 		records:         records,
 		aiHistory:       aiHistory,
@@ -898,6 +903,7 @@ func NewApp(appVersion, dataDir string, schemasFS fs.FS) *App {
 			"fr":  true,
 		},
 		revealAfterExport:     cfg.ShouldRevealAfterExport(),
+		autoUpdate:            cfg.ShouldAutoUpdate(),
 		exportDirDraft:        cfg.ExportOutputDir,
 		pendingInspectIconID:  -1,
 		iconGroupListW:        iconGroupListDefWidth,
@@ -1060,6 +1066,30 @@ func (a *App) SetRevealAfterExport(enabled bool) {
 	if a.cfg.RevealAfterExport == nil || *a.cfg.RevealAfterExport != v {
 		a.cfg.RevealAfterExport = &v
 		a.saveConfigAsync()
+	}
+	a.SyncUI()
+}
+
+// SetAutoUpdate 切换启动时是否自动检查并静默下载更新，并持久化到配置；
+// 若关闭时正处于后台静默更新且用户未主动查看更新弹窗，则立即取消本次静默任务。
+func (a *App) SetAutoUpdate(enabled bool) {
+	a.autoUpdate = enabled
+	v := enabled
+	if a.cfg.AutoUpdate == nil || *a.cfg.AutoUpdate != v {
+		a.cfg.AutoUpdate = &v
+		a.saveConfigAsync()
+	}
+	if !enabled && a.updateSilentRunning && !a.updateManualActive {
+		if a.updateCancel != nil {
+			a.updateCancel()
+			a.updateCancel = nil
+		}
+		a.updateSeq++
+		a.updateSilentRunning = false
+		a.updateState = updateIdle
+		a.updateRelease = nil
+		a.updateDownBytes = 0
+		a.updateDownTotal = 0
 	}
 	a.SyncUI()
 }
@@ -1398,10 +1428,59 @@ func (a *App) SetThemeMode(mode string) {
 	a.SyncUI()
 }
 
-// AttachWindow 绑定主窗口实例与窗口材质状态，触发启动静默更新并在已有有效路径配置时启动异步加载。
-func (a *App) AttachWindow(win *mygo.Window, vibrancy bool) {
+// WindowMaterial 返回当前配置生效的 Windows 窗口材质标识（"mica" / "tabbed" / "acrylic" / "none"）。
+func (a *App) WindowMaterial() string {
+	return a.cfg.EffectiveWindowMaterial()
+}
+
+// WindowsVibrancyForMaterial 将配置中的 Windows 窗口材质标识映射为 MyGo 材质常量。
+func WindowsVibrancyForMaterial(material string) mygo.Vibrancy {
+	switch config.NormalizeWindowMaterial(material) {
+	case config.WindowMaterialNone:
+		return mygo.VibrancyNone
+	case config.WindowMaterialTabbed:
+		return mygo.VibrancyTabbed
+	case config.WindowMaterialAcrylic:
+		return mygo.VibrancyAcrylic
+	default:
+		return mygo.VibrancyMica
+	}
+}
+
+// showWindowMaterialSetting 返回设置页是否应展示「窗口材质」选项（仅在 Windows 平台显示）。
+func (a *App) showWindowMaterialSetting() bool {
+	return a.platformGOOS == "windows"
+}
+
+// SetWindowMaterial 切换 Windows 窗口材质（mica / tabbed / acrylic / none），立即生效并持久化到配置。
+func (a *App) SetWindowMaterial(material string) {
+	if !a.showWindowMaterialSetting() || !a.winBackdropSupported {
+		return
+	}
+	norm := config.NormalizeWindowMaterial(material)
+	if a.cfg.EffectiveWindowMaterial() == norm {
+		return
+	}
+	a.cfg.WindowMaterial = norm
+	v := WindowsVibrancyForMaterial(norm)
+	a.vibrancy = v != mygo.VibrancyNone
+	if a.setVibrancyHook != nil {
+		a.setVibrancyHook(v)
+	} else if a.win != nil {
+		a.win.SetVibrancy(v)
+	}
+	a.saveConfigAsync()
+	a.markContentDirty()
+}
+
+// AttachWindow 绑定主窗口实例、当前窗口材质状态与 Windows 系统材质支持能力，触发启动静默更新并在已有有效路径配置时启动异步加载。
+func (a *App) AttachWindow(win *mygo.Window, vibrancy, winBackdropSupported bool) {
 	a.win = win
 	a.vibrancy = vibrancy
+	a.winBackdropSupported = winBackdropSupported
+	if a.rx.vibrancySig != nil {
+		a.rx.vibrancySig.Set(vibrancy)
+	}
 	if win != nil {
 		a.StartStartupUpdateCheck()
 	}
@@ -1528,13 +1607,10 @@ func (a *App) panelRadius() float32 {
 	return t.radius.xl
 }
 
-// windowBackground 返回根窗口画布色（启用 Mica/Vibrancy 时保持通透，否则回退中性底色）。
-func (a *App) windowBackground(t uiTokens) style.Color {
-	if a.vibrancy && !a.mapOpen && !a.exportOpen && !a.iconExportOpen && !a.iconLightboxOpen && !a.updateModalOpen && !a.snapMgrOpen && !a.diffExportOpen && !a.actionExportOpen && !a.itemOrderModalOpen {
-		if t.dark {
-			return style.Transparent
-		}
-		return t.window.Alpha(materialTint)
+// windowBackground 返回根窗口画布色（启用系统窗口材质时保持透明以透出 DWM/macOS 材质，否则回退中性纯色底）。
+func (a *App) windowBackground(t uiTokens, vibrant bool) style.Color {
+	if vibrant {
+		return style.Transparent
 	}
 	return t.window
 }
@@ -1667,6 +1743,17 @@ func (a *App) View() {
 
 	a.startViewTicker(c)
 
+	// 同步窗口根元素背景：启用系统窗口材质时将根画布设为透明以透出 DWM/macOS 原生材质，否则绘制不透明窗口底色
+	vibrant := c.Vibrancy()
+	c.Root().Style(style.Dynamic(func() style.Attr {
+		_ = a.rx.themeRev.Get()
+		if a.rx.vibrancySig.Get() && vibrant.Get() {
+			return style.Background(style.Transparent)
+		}
+		_, t := buildAppThemeWithLang(c.Theme().Dark, a.cfg.Theme, a.Language())
+		return style.Background(t.window)
+	}))
+
 	// 顶层 Themed 容器自动跟随系统暗色状态与应用主题/语言切换，避免覆写窗口主题
 	themed := ui.Themed(func() *ui.Theme {
 		_ = a.rx.themeRev.Get()
@@ -1679,7 +1766,7 @@ func (a *App) View() {
 		style.Background(func() style.Color {
 			_ = a.rx.themeRev.Get()
 			_, t := buildAppThemeWithLang(c.Theme().Dark, a.cfg.Theme, a.Language())
-			return a.windowBackground(t)
+			return a.windowBackground(t, a.rx.vibrancySig.Get() && vibrant.Get())
 		}),
 	)
 
@@ -1697,11 +1784,9 @@ func (a *App) View() {
 			}
 		}, func(k rootShellKey) {
 			t := themeOf()
-			rootBg := a.windowBackground(t)
 			ui.Column().Style(
 				style.Width(style.Fill),
 				style.Height(style.Fill),
-				style.Background(rootBg),
 				style.Font(t.font),
 				style.FontSize(t.text.sm),
 				style.TextColor(t.foreground),
@@ -3614,9 +3699,10 @@ func (a *App) refreshDiff() {
 		a.diffFilter = "all"
 	}
 	pageSize := 25
-	if a.diffEntity == "icon" {
+	switch a.diffEntity {
+	case "icon":
 		pageSize = 120
-	} else if a.diffEntity == "text" {
+	case "text":
 		pageSize = 30
 	}
 	query := backup.VersionDiffQuery{
@@ -4047,6 +4133,7 @@ func (a *App) dispatchUI(fn func()) {
 }
 
 // StartStartupUpdateCheck 在应用启动时于后台静默检查 GitHub Release 更新；
+// 若用户已关闭自动更新则仅清理上次更新残留文件而不发起网络请求；
 // 若存在新版则静默下载、校验并原子替换文件，完成后仅在左下角提示用户重启；任意失败均静默回滚，不打扰用户。
 func (a *App) StartStartupUpdateCheck() {
 	a.startupUpdateOnce.Do(func() {
@@ -4054,8 +4141,12 @@ func (a *App) StartStartupUpdateCheck() {
 		if client == nil {
 			return
 		}
+		autoEnabled := a.autoUpdate
 		run := func() {
 			updater.CleanupLeftovers("")
+			if !autoEnabled {
+				return
+			}
 			if ok, _ := client.CanSelfUpdate(); !ok {
 				return
 			}
@@ -4072,7 +4163,7 @@ func (a *App) StartStartupUpdateCheck() {
 			if a.win != nil {
 				ch := make(chan bool, 1)
 				a.dispatchUI(func() {
-					if a.updateState == updateReady || a.updateManualActive || a.updateState == updateChecking || a.updateState == updateDownloading {
+					if !a.autoUpdate || a.updateState == updateReady || a.updateManualActive || a.updateState == updateChecking || a.updateState == updateDownloading {
 						ch <- false
 						return
 					}
@@ -4091,7 +4182,7 @@ func (a *App) StartStartupUpdateCheck() {
 					return
 				}
 			} else {
-				if a.updateState == updateReady || a.updateManualActive || a.updateState == updateChecking || a.updateState == updateDownloading {
+				if !a.autoUpdate || a.updateState == updateReady || a.updateManualActive || a.updateState == updateChecking || a.updateState == updateDownloading {
 					claimed = false
 				} else {
 					a.updateSeq++

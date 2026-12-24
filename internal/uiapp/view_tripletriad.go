@@ -73,7 +73,7 @@ func (a *App) renderTripleTriadListPane() {
 							label: a.tf("tripletriad.rarity_val", "stars", fmt.Sprintf("%d", r)),
 						})
 					}
-					kitSelect("tt-rarity-select", &a.ttQuery.Rarity, rarityOpts, 108, 160, true, func() {
+					kitSelect("tt-rarity-select", &a.ttQuery.Rarity, rarityOpts, 108, 160, func() {
 						a.ttQuery.Page = 1
 						a.refreshTripleTriad()
 						a.markDirty()
@@ -108,7 +108,7 @@ func (a *App) renderTripleTriadListPane() {
 						})
 					}
 				}
-				kitSelect("tt-type-select", &a.ttQuery.CardTypeID, typeOpts, 112, 180, true, func() {
+				kitSelect("tt-type-select", &a.ttQuery.CardTypeID, typeOpts, 112, 180, func() {
 					a.ttQuery.Page = 1
 					a.refreshTripleTriad()
 					a.markDirty()

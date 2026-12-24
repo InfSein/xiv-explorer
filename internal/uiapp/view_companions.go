@@ -75,7 +75,7 @@ func (a *App) renderCompanionListPane() {
 							})
 						}
 					}
-					kitSelect("comp-race-select", &a.companionQuery.RaceID, raceOpts, 118, 200, true, func() {
+					kitSelect("comp-race-select", &a.companionQuery.RaceID, raceOpts, 118, 200, func() {
 						a.companionQuery.Page = 1
 						a.refreshCompanions()
 						a.markDirty()
@@ -106,7 +106,7 @@ func (a *App) renderCompanionListPane() {
 							label: fmt.Sprintf("%s (%d)", b.Name, b.Count),
 						})
 					}
-					kitSelect("comp-beh-select", &a.companionQuery.BehaviorID, behOpts, 110, 180, true, func() {
+					kitSelect("comp-beh-select", &a.companionQuery.BehaviorID, behOpts, 110, 180, func() {
 						a.companionQuery.Page = 1
 						a.refreshCompanions()
 						a.markDirty()

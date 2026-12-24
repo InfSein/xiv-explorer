@@ -354,28 +354,87 @@ func (a *App) inspectBGMFromOtherTab(bgmID int) {
 	a.inspectMusicFromOtherTab(gamedata.MusicKindBGM, bgmID)
 }
 
+type musicExportMode uint8
+
+const (
+	musicExportPlayable musicExportMode = iota // Ogg Vorbis 导出 .ogg；CRI HCA 解码导出 .wav
+	musicExportHCA                             // CRI HCA 解密音频流 (.hca)
+	musicExportSCD                             // 原始 FF14 容器 (.scd)
+)
+
+func (a *App) musicExportMeta(detail *gamedata.MusicAudioDetail, mode musicExportMode) (ext, filterName, title string, ok bool) {
+	if detail == nil {
+		return "", "", "", false
+	}
+	switch mode {
+	case musicExportPlayable:
+		if !detail.Playable {
+			return "", "", "", false
+		}
+		if detail.Format == sqpack.ScdFormatHCA && len(detail.HCAData) > 0 {
+			return "wav", a.t("music.filter_wav"), a.t("music.save_wav_title"), true
+		}
+		if len(detail.OggData) > 0 {
+			return "ogg", a.t("music.filter_ogg"), a.t("music.save_ogg_title"), true
+		}
+		return "", "", "", false
+	case musicExportHCA:
+		if detail.Format == sqpack.ScdFormatHCA && len(detail.HCAData) > 0 {
+			return "hca", a.t("music.filter_hca"), a.t("music.save_hca_title"), true
+		}
+		return "", "", "", false
+	default:
+		if len(detail.RawSCD) == 0 {
+			return "", "", "", false
+		}
+		return "scd", a.t("music.filter_scd"), a.t("music.save_scd_title"), true
+	}
+}
+
+func buildMusicExportPayload(detail *gamedata.MusicAudioDetail, mode musicExportMode, errDecode, errUnplayable string) ([]byte, error) {
+	if detail == nil {
+		return nil, fmt.Errorf("%s", errDecode)
+	}
+	switch mode {
+	case musicExportPlayable:
+		if !detail.Playable {
+			return nil, fmt.Errorf("%s", errUnplayable)
+		}
+		if detail.Format == sqpack.ScdFormatHCA && len(detail.HCAData) > 0 {
+			return sqpack.DecodeHCAToWAV(detail.HCAData)
+		}
+		if len(detail.OggData) > 0 {
+			return append([]byte(nil), detail.OggData...), nil
+		}
+		return nil, fmt.Errorf("%s", errUnplayable)
+	case musicExportHCA:
+		if detail.Format != sqpack.ScdFormatHCA || len(detail.HCAData) == 0 {
+			return nil, fmt.Errorf("%s", errUnplayable)
+		}
+		return append([]byte(nil), detail.HCAData...), nil
+	default:
+		if len(detail.RawSCD) == 0 {
+			return nil, fmt.Errorf("%s", errDecode)
+		}
+		return append([]byte(nil), detail.RawSCD...), nil
+	}
+}
+
 func (a *App) exportMusicSlotAudio(slot *musicAudioSlot, entry *gamedata.MusicEntry, asOGG bool, isStillSelected func() bool) {
+	mode := musicExportSCD
+	if asOGG {
+		mode = musicExportPlayable
+	}
+	a.exportMusicSlotAudioMode(slot, entry, mode, isStillSelected)
+}
+
+func (a *App) exportMusicSlotAudioMode(slot *musicAudioSlot, entry *gamedata.MusicEntry, mode musicExportMode, isStillSelected func() bool) {
 	if slot == nil || entry == nil || slot.detail == nil || a.win == nil {
 		return
 	}
-	var data []byte
-	var ext, filterName, title string
-	if asOGG {
-		if !slot.detail.Playable || len(slot.detail.OggData) == 0 {
-			return
-		}
-		data = slot.detail.OggData
-		ext = "ogg"
-		filterName = a.t("music.filter_ogg")
-		title = a.t("music.save_ogg_title")
-	} else {
-		if len(slot.detail.RawSCD) == 0 {
-			return
-		}
-		data = slot.detail.RawSCD
-		ext = "scd"
-		filterName = a.t("music.filter_scd")
-		title = a.t("music.save_scd_title")
+	ext, filterName, title, ok := a.musicExportMeta(slot.detail, mode)
+	if !ok {
+		return
 	}
 
 	stem := strings.TrimSpace(entry.FileStem)
@@ -383,7 +442,9 @@ func (a *App) exportMusicSlotAudio(slot *musicAudioSlot, entry *gamedata.MusicEn
 		stem = fmt.Sprintf("music_%d", entry.ID)
 	}
 	defaultName := stem + "." + ext
-	payload := append([]byte(nil), data...)
+	detail := slot.detail
+	errDecode := a.t("music.err_stream_decode")
+	errUnplayable := a.t("music.err_track_unplayable")
 
 	go func() {
 		outPath, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
@@ -412,6 +473,16 @@ func (a *App) exportMusicSlotAudio(slot *musicAudioSlot, entry *gamedata.MusicEn
 		if filepath.Ext(outPath) == "" {
 			outPath += "." + ext
 		}
+		payload, buildErr := buildMusicExportPayload(detail, mode, errDecode, errUnplayable)
+		if buildErr != nil {
+			a.dispatchUI(func() {
+				if isStillSelected == nil || isStillSelected() {
+					slot.exportMsg = a.tf("music.export_fail", "err", buildErr.Error())
+					slot.exportIsErr = true
+				}
+			})
+			return
+		}
 		writeErr := os.WriteFile(outPath, payload, 0o644)
 		a.dispatchUI(func() {
 			if writeErr == nil {
@@ -432,22 +503,21 @@ func (a *App) exportMusicSlotAudio(slot *musicAudioSlot, entry *gamedata.MusicEn
 }
 
 func (a *App) exportMusicEntryAudio(entry gamedata.MusicEntry, asOGG bool) {
+	mode := musicExportSCD
+	if asOGG {
+		mode = musicExportPlayable
+	}
+	a.exportMusicEntryAudioMode(entry, mode)
+}
+
+func (a *App) exportMusicEntryAudioMode(entry gamedata.MusicEntry, mode musicExportMode) {
 	if a.service == nil || entry.ID <= 0 {
 		return
-	}
-	ext := "ogg"
-	filterName := a.t("music.filter_ogg")
-	title := a.t("music.save_ogg_title")
-	if !asOGG {
-		ext = "scd"
-		filterName = a.t("music.filter_scd")
-		title = a.t("music.save_scd_title")
 	}
 	stem := strings.TrimSpace(entry.FileStem)
 	if stem == "" {
 		stem = fmt.Sprintf("music_%d", entry.ID)
 	}
-	defaultName := stem + "." + ext
 
 	svc := a.service
 	win := a.win
@@ -455,34 +525,28 @@ func (a *App) exportMusicEntryAudio(entry gamedata.MusicEntry, asOGG bool) {
 	errDecode := a.t("music.err_stream_decode")
 	errUnplayable := a.t("music.err_track_unplayable")
 
-	loadPayload := func() ([]byte, error) {
-		detail := cachedDetail
-		if detail == nil {
-			var err error
-			detail, err = svc.LoadMusicAudio(entry.Kind, entry.ID)
-			if err != nil {
-				return nil, err
-			}
+	loadDetail := func() (*gamedata.MusicAudioDetail, error) {
+		if cachedDetail != nil {
+			return cachedDetail, nil
+		}
+		detail, err := svc.LoadMusicAudio(entry.Kind, entry.ID)
+		if err != nil {
+			return nil, err
 		}
 		if detail == nil {
 			return nil, fmt.Errorf("%s", errDecode)
 		}
-		if asOGG {
-			if !detail.Playable || len(detail.OggData) == 0 {
-				return nil, fmt.Errorf("%s", errUnplayable)
-			}
-			return append([]byte(nil), detail.OggData...), nil
-		}
-		if len(detail.RawSCD) == 0 {
-			return nil, fmt.Errorf("%s", errDecode)
-		}
-		return append([]byte(nil), detail.RawSCD...), nil
+		return detail, nil
 	}
 
 	if a.musicExportHook != nil {
-		payload, err := loadPayload()
+		detail, err := loadDetail()
+		if err != nil {
+			return
+		}
+		payload, err := buildMusicExportPayload(detail, mode, errDecode, errUnplayable)
 		if err == nil {
-			a.musicExportHook(entry, asOGG, payload)
+			a.musicExportHook(entry, mode != musicExportSCD, payload)
 		}
 		return
 	}
@@ -491,7 +555,7 @@ func (a *App) exportMusicEntryAudio(entry gamedata.MusicEntry, asOGG bool) {
 	}
 
 	go func() {
-		payload, err := loadPayload()
+		detail, err := loadDetail()
 		if err != nil {
 			a.dispatchUI(func() {
 				if a.musicAudioSlot.key == entry.Key {
@@ -501,10 +565,20 @@ func (a *App) exportMusicEntryAudio(entry gamedata.MusicEntry, asOGG bool) {
 			})
 			return
 		}
+		ext, filterName, title, ok := a.musicExportMeta(detail, mode)
+		if !ok {
+			a.dispatchUI(func() {
+				if a.musicAudioSlot.key == entry.Key {
+					a.musicAudioSlot.exportMsg = a.tf("music.export_fail", "err", errUnplayable)
+					a.musicAudioSlot.exportIsErr = true
+				}
+			})
+			return
+		}
 		outPath, dlgErr := mygo.Dialog.Save(mygo.SaveDialogOptions{
 			Parent:            win,
 			Title:             title,
-			DefaultPath:       defaultName,
+			DefaultPath:       stem + "." + ext,
 			CreateDirectories: true,
 			Filters: []mygo.FileFilter{{
 				Name:       filterName,
@@ -526,6 +600,16 @@ func (a *App) exportMusicEntryAudio(entry gamedata.MusicEntry, asOGG bool) {
 		}
 		if filepath.Ext(outPath) == "" {
 			outPath += "." + ext
+		}
+		payload, buildErr := buildMusicExportPayload(detail, mode, errDecode, errUnplayable)
+		if buildErr != nil {
+			a.dispatchUI(func() {
+				if a.musicAudioSlot.key == entry.Key {
+					a.musicAudioSlot.exportMsg = a.tf("music.export_fail", "err", buildErr.Error())
+					a.musicAudioSlot.exportIsErr = true
+				}
+			})
+			return
 		}
 		writeErr := os.WriteFile(outPath, payload, 0o644)
 		a.dispatchUI(func() {
@@ -588,7 +672,7 @@ func (a *App) renderMusicListPane() {
 							expOpts = append(expOpts, selectOption[int]{value: exp.ID, label: exp.Name})
 						}
 					}
-					kitSelect("music-exp-sel", &a.musicQuery.ExpansionID, expOpts, 128, 180, true, func() {
+					kitSelect("music-exp-sel", &a.musicQuery.ExpansionID, expOpts, 128, 180, func() {
 						a.musicQuery.Page = 1
 						a.refreshMusicList()
 						a.markDirty()
@@ -647,7 +731,7 @@ func (a *App) renderMusicListPane() {
 					for _, cat := range a.status.MusicCategories {
 						catOpts = append(catOpts, selectOption[int]{value: cat.ID, label: cat.Name})
 					}
-					kitSelect("music-cat-sel", &a.musicQuery.CategoryID, catOpts, 128, 190, true, func() {
+					kitSelect("music-cat-sel", &a.musicQuery.CategoryID, catOpts, 128, 190, func() {
 						if a.musicQuery.CategoryID > 0 {
 							a.musicQuery.Kind = gamedata.MusicKindOrchestrion
 						}
@@ -1028,23 +1112,43 @@ func (a *App) renderMusicPlayerSection(keyPrefix string, slot *musicAudioSlot, m
 					}
 				})
 
-				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-					kitButton(keyPrefix+"-export-ogg", a.t("music.export_ogg"), btnOpts{
-						variant:  btnOutline,
-						size:     btnSizeSm,
-						icon:     icoDownload,
-						disabled: !audioReady || !slot.detail.Playable,
-					}).OnClick(func() {
-						a.exportMusicSlotAudio(slot, m, true, isStillSelected)
-						a.markDirty()
-					})
+				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
+					isHCA := audioReady && slot.detail.Format == sqpack.ScdFormatHCA && len(slot.detail.HCAData) > 0
+					if isHCA {
+						kitButton(keyPrefix+"-export-wav", a.t("music.export_wav"), btnOpts{
+							variant: btnOutline,
+							size:    btnSizeSm,
+							icon:    icoDownload,
+						}).OnClick(func() {
+							a.exportMusicSlotAudioMode(slot, m, musicExportPlayable, isStillSelected)
+							a.markDirty()
+						})
+						kitButton(keyPrefix+"-export-hca", a.t("music.export_hca"), btnOpts{
+							variant: btnOutline,
+							size:    btnSizeSm,
+							icon:    icoDownload,
+						}).OnClick(func() {
+							a.exportMusicSlotAudioMode(slot, m, musicExportHCA, isStillSelected)
+							a.markDirty()
+						})
+					} else {
+						kitButton(keyPrefix+"-export-ogg", a.t("music.export_ogg"), btnOpts{
+							variant:  btnOutline,
+							size:     btnSizeSm,
+							icon:     icoDownload,
+							disabled: !audioReady || !slot.detail.Playable,
+						}).OnClick(func() {
+							a.exportMusicSlotAudioMode(slot, m, musicExportPlayable, isStillSelected)
+							a.markDirty()
+						})
+					}
 					kitButton(keyPrefix+"-export-scd", a.t("music.export_scd"), btnOpts{
 						variant:  btnOutline,
 						size:     btnSizeSm,
 						icon:     icoDownload,
 						disabled: !audioReady || len(slot.detail.RawSCD) == 0,
 					}).OnClick(func() {
-						a.exportMusicSlotAudio(slot, m, false, isStillSelected)
+						a.exportMusicSlotAudioMode(slot, m, musicExportSCD, isStillSelected)
 						a.markDirty()
 					})
 				})

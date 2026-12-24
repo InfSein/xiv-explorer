@@ -195,7 +195,7 @@ func (a *App) renderItemDetailWithOpts(opts itemDetailPaneOpts) {
 							}
 						case itemSecCollectableRewards:
 							if hasColReward {
-								a.renderCollectableRewardsSection(opts.keyPrefix, item.ID, contentW, item.NameCn, item.CollectableRewards, onJumpItem)
+								a.renderCollectableRewardsSection(opts.keyPrefix, item.ID, contentW, item.CollectableRewards, onJumpItem)
 							}
 						case itemSecAchievements:
 							if hasAch {
@@ -1323,7 +1323,7 @@ func (a *App) renderCollectableTurnInsSection(keyPrefix string, itemID int, item
 	})
 }
 
-func (a *App) renderCollectableRewardsSection(keyPrefix string, itemID int, contentW float32, itemName string, list []gamedata.CollectableRewardSource, onJumpItem func(int)) {
+func (a *App) renderCollectableRewardsSection(keyPrefix string, itemID int, contentW float32, list []gamedata.CollectableRewardSource, onJumpItem func(int)) {
 	t := themeOf()
 	a.renderItemMaybeCollapsibleSection(keyPrefix, itemID, "col-rewards", a.t("detail.col_reward_title"), a.tf("common.items_count", "count", fmt.Sprintf("%d", len(list))), len(list), func() {
 		renderAlignedCardGrid(keyPrefix+"-colrew-grid", contentW, len(list), 250, 8, 2, func(idx int) {

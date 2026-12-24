@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [3.3.1] - 2026-12-24
+
+### Added
+- **CRI HCA Music Playback & Export**: Added built-in playback support for CRI HCA audio tracks in the Music view (including seeking, volume control, seamless built-in loop points, playlists, and the mini player), along with exporting as universal `.wav` or standard `.hca` files; Version Diff batch audio export now also decodes CRI HCA tracks directly to `.wav`.
+- **Windows Window Material Setting**: Added a Windows-only "Window Material" option under **Settings → Appearance & Language**, allowing Windows 11 22H2+ users to switch between Solid, Mica, Mica Alt, and Acrylic backdrops in real time with automatic persistence.
+- **Automatic Updates Toggle**: Added an "Automatic Updates" toggle under **Settings → App Updates** to disable background update checks and downloads on startup (manual checks remain available from the top-left menu).
+
 ## [3.3.0] - 2026-12-21
 
 ### Changed

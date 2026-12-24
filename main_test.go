@@ -228,25 +228,45 @@ func TestSupportsWindowsMica(t *testing.T) {
 }
 
 func TestWindowOptionsForPlatform(t *testing.T) {
-	win10 := windowOptionsForPlatform("windows", 10, 19045)
-	if win10.Vibrancy != mygo.VibrancyNone {
-		t.Fatalf("Windows 10 不应启用 Mica 材质，实际 = %q", win10.Vibrancy)
+	win10, win10Active, win10Supported := windowOptionsForPlatform("windows", 10, 19045, "mica")
+	if win10.Vibrancy != mygo.VibrancyNone || win10Active != mygo.VibrancyNone || win10Supported {
+		t.Fatalf("Windows 10 不应启用系统材质: opts=%q active=%q supported=%v", win10.Vibrancy, win10Active, win10Supported)
 	}
-	if win10.TitleBarHeight != 40 {
-		t.Fatalf("Windows 10 TitleBarHeight = %d, want 40", win10.TitleBarHeight)
-	}
-
-	win11 := windowOptionsForPlatform("windows", 10, 22621)
-	if win11.Vibrancy != mygo.VibrancyMica {
-		t.Fatalf("Windows 11 22H2 应启用 Mica 材质，实际 = %q", win11.Vibrancy)
-	}
-	if win11.TitleBarHeight != 40 {
-		t.Fatalf("Windows 11 TitleBarHeight = %d, want 40", win11.TitleBarHeight)
+	if win10.TitleBarHeight != 40 || win10.Hidden {
+		t.Fatalf("Windows 10 窗口参数异常: titleBar=%d hidden=%v", win10.TitleBarHeight, win10.Hidden)
 	}
 
-	mac := windowOptionsForPlatform("darwin", 0, 0)
-	if mac.Vibrancy != mygo.VibrancySidebar || !mac.Transparent {
-		t.Fatalf("macOS 窗口材质配置异常: vibrancy=%q transparent=%v", mac.Vibrancy, mac.Transparent)
+	win11Default, win11DefaultActive, win11Supported := windowOptionsForPlatform("windows", 10, 22621, "")
+	if win11Default.Vibrancy != mygo.VibrancyMica || win11DefaultActive != mygo.VibrancyMica || !win11Supported || win11Default.Hidden {
+		t.Fatalf("Windows 11 22H2 默认应启用 Mica 材质: opts=%q active=%q supported=%v hidden=%v", win11Default.Vibrancy, win11DefaultActive, win11Supported, win11Default.Hidden)
+	}
+	if win11Default.TitleBarHeight != 40 {
+		t.Fatalf("Windows 11 TitleBarHeight = %d, want 40", win11Default.TitleBarHeight)
+	}
+
+	win11Tabbed, win11TabbedActive, _ := windowOptionsForPlatform("windows", 10, 22621, "tabbed")
+	if win11Tabbed.Vibrancy != mygo.VibrancyTabbed || win11TabbedActive != mygo.VibrancyTabbed || win11Tabbed.Hidden {
+		t.Fatalf("Windows 11 22H2 Tabbed 材质配置异常: opts=%q active=%q hidden=%v", win11Tabbed.Vibrancy, win11TabbedActive, win11Tabbed.Hidden)
+	}
+
+	win11Acrylic, win11AcrylicActive, _ := windowOptionsForPlatform("windows", 10, 22621, "acrylic")
+	if win11Acrylic.Vibrancy != mygo.VibrancyAcrylic || win11AcrylicActive != mygo.VibrancyAcrylic || win11Acrylic.Hidden {
+		t.Fatalf("Windows 11 22H2 Acrylic 材质配置异常: opts=%q active=%q hidden=%v", win11Acrylic.Vibrancy, win11AcrylicActive, win11Acrylic.Hidden)
+	}
+
+	win11None, win11NoneActive, win11NoneSupported := windowOptionsForPlatform("windows", 10, 22621, "none")
+	if win11None.Vibrancy != mygo.VibrancyMica || win11NoneActive != mygo.VibrancyNone || !win11None.Hidden || !win11NoneSupported {
+		t.Fatalf("Windows 11 22H2 纯色模式应先隐式初始化合成层并切换无材质: opts=%q active=%q hidden=%v supported=%v", win11None.Vibrancy, win11NoneActive, win11None.Hidden, win11NoneSupported)
+	}
+
+	mac, macActive, macSupported := windowOptionsForPlatform("darwin", 0, 0, "none")
+	if mac.Vibrancy != mygo.VibrancySidebar || macActive != mygo.VibrancySidebar || !mac.Transparent || macSupported {
+		t.Fatalf("macOS 窗口材质配置异常: vibrancy=%q active=%q transparent=%v winSupported=%v", mac.Vibrancy, macActive, mac.Transparent, macSupported)
+	}
+
+	linux, linuxActive, linuxSupported := windowOptionsForPlatform("linux", 0, 0, "acrylic")
+	if linux.Vibrancy != mygo.VibrancyNone || linuxActive != mygo.VibrancyNone || linuxSupported {
+		t.Fatalf("Linux 窗口材质配置异常: vibrancy=%q active=%q winSupported=%v", linux.Vibrancy, linuxActive, linuxSupported)
 	}
 }
 

@@ -141,7 +141,8 @@ func TestFirstRunSetupAndSettingsFlow(t *testing.T) {
 		t.Fatalf("切换浅色外观失败: %v", err)
 	}
 
-	// 从设置页打开 CSV 导出弹窗并关闭
+	// 向下滚动设置页以露出「数据工具」区块，随后打开 CSV 导出弹窗并关闭
+	tt.Scroll(ui.Point{X: 700, Y: 400}, 0, 260)
 	if err := tt.Click("导出游戏 CSV"); err != nil {
 		t.Fatalf("点击导出游戏 CSV 失败: %v", err)
 	}

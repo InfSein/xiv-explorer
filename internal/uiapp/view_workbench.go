@@ -1520,7 +1520,7 @@ func (a *App) renderItemListPane() {
 						}
 					})
 
-					kitSelect("wb-sort-select", &a.itemQuery.Sort, a.itemSortOptions(), 126, 184, true, func() {
+					kitSelect("wb-sort-select", &a.itemQuery.Sort, a.itemSortOptions(), 126, 184, func() {
 						a.itemQuery.Page = 1
 						a.refreshItemList()
 						a.markDirty()
@@ -1714,7 +1714,7 @@ func (a *App) renderAdvancedFilterDrawer() {
 		}
 		ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Text(a.t("items.category_label")).Style(s.FontSize(t.text.xs), s.TextColor(t.muted), s.NoShrink(true))
-			kitSelect("wb-cat-select", &a.itemQuery.CategoryID, catOpts, 200, 240, true, func() {
+			kitSelect("wb-cat-select", &a.itemQuery.CategoryID, catOpts, 200, 240, func() {
 				a.itemQuery.Page = 1
 				a.refreshItemList()
 				a.markDirty()

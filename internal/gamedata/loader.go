@@ -1231,7 +1231,7 @@ func loadGameDataStoreCore(in coreStoreLoadInput) (*Store, error) {
 			loadSchemaSubOptional(primaryEXD, "ClassJobActionUI", sqpack.LangNone, &classJobActionUI)
 			loadSchemaSubOptional(primaryEXD, "ReplaceAction", sqpack.LangNone, &replaceActions)
 			loadSchemaSubOptional(primaryEXD, "PvPActionSort", sqpack.LangNone, &pvpActionSort)
-			loadSchemaOptional(primaryEXD, "PvPBaseParamValue", sqpack.LangNone, []string{"Unknown2"}, &pvpBaseParamValues)
+			loadSchemaOptional(primaryEXD, "PvPBaseParamValue", sqpack.LangNone, pvpBaseParamValueNeededFields, &pvpBaseParamValues)
 			loadSchemaOptional(primaryEXD, "AozAction", sqpack.LangNone, aozActionNeededFields, &aozActions)
 			loadSchemaOptional(primaryEXD, "Cabinet", sqpack.LangNone, []string{"Item", "Category", "SubCategory"}, &cabinetSchema)
 			loadSchemaOptional(primaryEXD, "CabinetCategory", sqpack.LangNone, []string{"Category"}, &cabinetCategories)

@@ -641,11 +641,25 @@ func (a *App) attachEntityContextMenu(target ui.Element, buildSpec func() *entit
 			}).Icon(ctxMenuIcoPlaylist)
 
 			m.Submenu(a.t("ctxmenu.export_file"), func(sub *ui.Menu) {
-				sub.Item(a.t("music.export_ogg")).OnClick(func() {
-					a.exportMusicEntryAudio(me, true)
-				})
+				cached := a.findCachedMusicAudioDetail(me.Key)
+				if cached != nil && cached.Format == sqpack.ScdFormatHCA && len(cached.HCAData) > 0 {
+					sub.Item(a.t("music.export_wav")).OnClick(func() {
+						a.exportMusicEntryAudioMode(me, musicExportPlayable)
+					})
+					sub.Item(a.t("music.export_hca")).OnClick(func() {
+						a.exportMusicEntryAudioMode(me, musicExportHCA)
+					})
+				} else if cached != nil && cached.Format == sqpack.ScdFormatOggVorbis {
+					sub.Item(a.t("music.export_ogg")).OnClick(func() {
+						a.exportMusicEntryAudioMode(me, musicExportPlayable)
+					})
+				} else {
+					sub.Item(a.t("music.export_audio")).OnClick(func() {
+						a.exportMusicEntryAudioMode(me, musicExportPlayable)
+					})
+				}
 				sub.Item(a.t("music.export_scd")).OnClick(func() {
-					a.exportMusicEntryAudio(me, false)
+					a.exportMusicEntryAudioMode(me, musicExportSCD)
 				})
 			}).Icon(ctxMenuIcoDownload)
 			hasSection = true

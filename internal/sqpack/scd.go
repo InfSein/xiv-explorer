@@ -73,6 +73,7 @@ type ScdAudioInfo struct {
 	VorbisTitle     string
 	VorbisComments  map[string]string
 	OggData         []byte // 解密重组后的标准 Ogg Vorbis 字节流（仅 OggVorbis 时非空）
+	HCAData         []byte // 解密重组后的标准 CRI HCA 字节流（仅 HCA 时非空）
 }
 
 // oggXorTable 为 FF14 苍穹之禁城起引入的 Ogg Vorbis v3 字节流固定 256 字节异或表（同 Lumina / vgmstream）。
@@ -205,6 +206,13 @@ func ParseSCD(data []byte) (*ScdAudioInfo, error) {
 		return nil, errors.New("SCD 音频数据区块越界")
 	}
 
+	if format == ScdFormatHCA {
+		if err := parseSCDHCATrack(data, bo, extraPos, subInfoStart+subInfoSize, streamStart, streamSize, info); err != nil {
+			return nil, err
+		}
+		return info, nil
+	}
+
 	if format != ScdFormatOggVorbis {
 		return info, nil
 	}
@@ -289,6 +297,53 @@ func ParseSCD(data []byte) (*ScdAudioInfo, error) {
 	}
 
 	return info, nil
+}
+
+// parseSCDHCATrack 从 SCD 容器的 codec 0x1A 音轨提取 HCA 头部、解密帧数据并填充播放参数。
+func parseSCDHCATrack(data []byte, bo binary.ByteOrder, extraPos, subInfoEnd, streamStart int, streamSize uint32, info *ScdAudioInfo) error {
+	if extraPos+0x18 > subInfoEnd {
+		return errors.New("SCD HCA 扩展头缺失")
+	}
+	headerStart := int(data[extraPos+0x01])
+	headerSize := int(bo.Uint16(data[extraPos+0x02 : extraPos+0x04]))
+	hdrPos := extraPos + headerStart
+	if headerStart < 0x04 || headerSize < 0x18 || hdrPos+headerSize > subInfoEnd {
+		return fmt.Errorf("无效的 SCD HCA 头部范围: start=0x%X size=%d", headerStart, headerSize)
+	}
+
+	hcaData := make([]byte, headerSize+int(streamSize))
+	copy(hcaData[:headerSize], data[hdrPos:hdrPos+headerSize])
+	streamPart := hcaData[headerSize:]
+	copy(streamPart, data[streamStart:streamStart+int(streamSize)])
+
+	// FF14 SCD 内的 HCA 仅对帧数据区做固定表 XOR（规则与 vgmstream sqex_scd 0x1A 一致）
+	keyXor := byte(streamSize & 0x7F)
+	keyStart := byte((streamSize & 0x3F) + uint32(headerSize))
+	for i := range streamPart {
+		streamPart[i] ^= oggXorTable[(int(keyStart)+i)&0xFF] ^ keyXor
+	}
+
+	hcaInfo, err := ParseHCAHeader(hcaData)
+	if err != nil {
+		return err
+	}
+	info.HCAData = hcaData
+	if hcaInfo.SampleRate > 0 {
+		info.SampleRate = hcaInfo.SampleRate
+	}
+	if hcaInfo.Channels > 0 {
+		info.Channels = hcaInfo.Channels
+	}
+	if hcaInfo.SampleCount > 0 && info.SampleRate > 0 {
+		info.TotalSamples = hcaInfo.SampleCount
+		info.Duration = time.Duration(float64(hcaInfo.SampleCount) / float64(info.SampleRate) * float64(time.Second))
+	}
+	if hcaInfo.LoopEnabled && hcaInfo.LoopEndSample > hcaInfo.LoopStartSample {
+		info.HasLoop = true
+		info.LoopStartSample = hcaInfo.LoopStartSample
+		info.LoopEndSample = hcaInfo.LoopEndSample
+	}
+	return nil
 }
 
 func safeProbeOggVorbis(oggData []byte) (sampleRate, channels int, length int64, ok bool) {

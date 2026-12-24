@@ -652,7 +652,7 @@ func TestMusicVolumePersistPlaylistIconsSettingsAndPopovers(t *testing.T) {
 	app2.openPathHook = func(path string, isFile bool) {
 		openedPaths = append(openedPaths, fmt.Sprintf("%t:%s", isFile, path))
 	}
-	tt2.Scroll(ui.Point{X: 680, Y: 400}, 0, 800)
+	tt2.Scroll(ui.Point{X: 680, Y: 400}, 0, 1200)
 	if err := tt2.Click("打开"); err != nil {
 		t.Fatalf("点击设置页「打开」按钮失败: %v", err)
 	}

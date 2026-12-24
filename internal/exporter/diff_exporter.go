@@ -652,8 +652,15 @@ func (s *DiffService) runAudioBatchExport(
 			return task.baseName + ".ogg", nil, err
 		}
 		if task.audioFormat == DiffAudioOGG {
-			if info, pErr := sqpack.ParseSCD(raw); pErr == nil && info.Format == sqpack.ScdFormatOggVorbis && len(info.OggData) > 0 {
-				return allocName(task.baseName, ".ogg"), info.OggData, nil
+			if info, pErr := sqpack.ParseSCD(raw); pErr == nil {
+				if info.Format == sqpack.ScdFormatOggVorbis && len(info.OggData) > 0 {
+					return allocName(task.baseName, ".ogg"), info.OggData, nil
+				}
+				if info.Format == sqpack.ScdFormatHCA && len(info.HCAData) > 0 {
+					if wav, wErr := sqpack.DecodeHCAToWAV(info.HCAData); wErr == nil && len(wav) > 0 {
+						return allocName(task.baseName, ".wav"), wav, nil
+					}
+				}
 			}
 		}
 		return allocName(task.baseName, ".scd"), raw, nil

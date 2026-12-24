@@ -339,13 +339,14 @@ func (a *App) renderDiffView() {
 		// 3 & 4 & 5. 对比结果主体与底部分页栏（随 searchRev 局部刷新，保持顶部搜索框焦点）
 		ui.DynamicOn(a.rx.searchRev.Get, func(uint64) {
 			ui.Column().Style(s.Grow(1), s.Shrink(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
-				if a.diffEntity == "icon" {
+				switch a.diffEntity {
+				case "icon":
 					a.renderIconDiffPartition()
-				} else if a.diffEntity == "text" {
+				case "text":
 					a.renderTextDiffPartition()
-				} else if a.diffEntity == "achievement" {
+				case "achievement":
 					a.renderAchievementDiffTable()
-				} else {
+				default:
 					ui.Row().Style(s.Width(s.Fill), s.Padding(8, 16), s.Background(t.card), s.BorderColor(t.border), s.Gap(diffColGap), s.BorderWidth(0, 0, hairline, 0)).Children(func() {
 						ui.Text(a.t("diff.col_id")).Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(t.muted), s.Width(diffColIDW), s.NoShrink(true))
 						ui.Text(a.t("diff.col_name")).Style(s.FontSize(t.text.xs), s.FontWeight(500), s.TextColor(t.muted), s.Width(diffColNameW), s.NoShrink(true))

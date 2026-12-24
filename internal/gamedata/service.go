@@ -3807,13 +3807,15 @@ func (s *Service) LoadMusicAudio(kind string, id int) (*MusicAudioDetail, error)
 	if err != nil {
 		return nil, err
 	}
+	playable := (info.Format == sqpack.ScdFormatOggVorbis && len(info.OggData) > 0) ||
+		(info.Format == sqpack.ScdFormatHCA && len(info.HCAData) > 0)
 	return &MusicAudioDetail{
 		File:            entry.File,
 		FileSize:        len(raw),
 		SCDVersion:      info.SCDVersion,
 		Format:          info.Format,
 		FormatName:      info.FormatName,
-		Playable:        info.Format == sqpack.ScdFormatOggVorbis && len(info.OggData) > 0,
+		Playable:        playable,
 		Channels:        info.Channels,
 		SampleRate:      info.SampleRate,
 		DurationSec:     info.Duration.Seconds(),
@@ -3823,6 +3825,7 @@ func (s *Service) LoadMusicAudio(kind string, id int) (*MusicAudioDetail, error)
 		LoopEndSample:   info.LoopEndSample,
 		VorbisTitle:     info.VorbisTitle,
 		OggData:         info.OggData,
+		HCAData:         info.HCAData,
 		RawSCD:          raw,
 	}, nil
 }

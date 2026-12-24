@@ -21,7 +21,7 @@
 | `internal/sqpack/sestring.go` | 纯 Go FF14 SeString 字节码解析与纯文本格式化器（支持换行、软连字符、表引用展开、按目标语言格式化玩家称谓与占位符及私用区字形清理）。 |
 | `internal/sqpack/texture.go` / `bc7.go` | 纯 Go `.tex` 贴图解码器（支持 BGRA8、BGRA4444、BGRA5551、L8/A8、DXT1/3/5、BC4/5 及 BC7 模式 0..7）与有界图像缓存。 |
 | `internal/sqpack/model.go` / `material.go` / `imc.go` / `chara_meta.go` / `havok.go` | 纯 Go 只读 3D 模型与骨骼动画资源解析器：支持 SqPack Type 3 模型块解压、`.mdl`（v5 与 7.0 v6 变长骨骼表、`UV1` 与 `BINORMAL0` 解码）、`.mtrl`（`ShaderKeys` 与 `ShaderCRC32` 7.x 材质常量表、32/16 行 ColorTable）与 `.stm` 双通道染色模板、`.imc` 材质变体、`.pbd` 种族体型变形矩阵、`.eqdp`/`.eqp` 装备槽位可见性规则、`.cmp` 肤色/发色/瞳色/唇彩/面妆调色板、`.sgb` 房屋家具/庭具场景引用及 Havok Binary Tagfile v3（`.sklb` 骨架与 `.pap` `idle` 动作第 0 帧 `POLAR32` 站姿蒙皮矩阵）解码。 |
-| `internal/sqpack/scd.go` | 纯 Go 只读 `.scd` 音频容器解析器，支持 Ogg Vorbis 加密块（v2/v3 XOR）还原、`MARK` / Vorbis 标签循环点与采样率提取及未知编码兼容识别。 |
+| `internal/sqpack/scd.go` / `hca.go` / `hca_tables.go` | 纯 Go 只读 `.scd` 音频容器解析器与零外部依赖 CRI HCA 解码器：支持 Ogg Vorbis 加密块（v2/v3 XOR）还原与 CRI HCA（codec 0x1A）解密重组、`MARK` / Vorbis / HCA `loop` 循环点与采样率提取、兼容 `mygo/audio.Decoder` 的带 IMDCT 预热流式读取器 (`HCAStream`) 以及标准 16-bit PCM WAV 导出编码。 |
 | `internal/sqpack/cutscene.go` | 纯 Go 只读 `.cutb` 过场动画时间线音乐轨道 (`C070`) 提取与 `.luab` (Lua 5.1) 任务脚本过场/BGM 调用解析器。 |
 | `internal/sqpack/icon.go` | 纯 Go `060000` 图标索引与 `.dat` 资源存在性扫描、变体路径映射（含 `_hr1`/`hq`/`chs`/`en`/`ja`/`de`/`fr`）、区域采样缩略图缩放及 PNG 无损解码。 |
 | `internal/sqpack/icon_digest.go` | 按物理磁盘偏移顺序扫描 `060000` 图标跨版本指纹并生成紧凑缩略图载荷（`'T'+zlib .tex` / `'P'+PNG`）与解码还原。 |
@@ -58,7 +58,7 @@
 | `internal/exporter/schema.go` | 复用 `sqpack` 的 EXDSchema YAML 对齐能力，并从 `exd/root.exl` 读取 7,900+ 全量表清单。 |
 | `internal/exporter/exporter.go` | 生成带 UTF-8 BOM 的 RFC 4180 / SaintCoinach 三行表头 CSV，支持本地目录清理重解包与 Zip 打包导出（含实时进度与中断）。 |
 | `internal/exporter/icon_exporter.go` | 按 SaintCoinach 路径分布（`ui/icon/000000/[chs/hq/]000000[_hr1].png`）提供多线程无损 PNG 解码到本地目录与流式 Zip 压缩包导出器。 |
-| `internal/exporter/diff_exporter.go` / `diff_xlsx.go` / `diff_nga.go` | 版本对比全量差异导出引擎：支持图标高清优先批量导出（`图标ID.png`、可选变更旧图）、物品及其他实体图标按 `编号_名称.png` 批量导出、BGM 批量导出（`.ogg`/`.scd`），以及自适应列宽且本地化可读的 Excel (`.xlsx`)、CSV/JSON/Markdown 与 NGA 论坛 BBSCODE (`.txt`) 变更报告导出。 |
+| `internal/exporter/diff_exporter.go` / `diff_xlsx.go` / `diff_nga.go` | 版本对比全量差异导出引擎：支持图标高清优先批量导出（`图标ID.png`、可选变更旧图）、物品及其他实体图标按 `编号_名称.png` 批量导出、BGM 批量导出（`.ogg`/`.wav`/`.scd`），以及自适应列宽且本地化可读的 Excel (`.xlsx`)、CSV/JSON/Markdown 与 NGA 论坛 BBSCODE (`.txt`) 变更报告导出。 |
 | `internal/exporter/action_exporter.go` / `action_xlsx.go` / `action_image.go` | 职业技能表导出引擎：支持纯 Go 多工作表 Excel（`.xlsx`）生成、高清完整与单张 ≤ 4 MB 均衡切分详细长图导出，以及仅含图标与名称的四列紧凑精简网格图导出。 |
 | `internal/updater/updater.go` | 基于 GitHub Release（含限流重定向回退与 `SHA256SUMS.txt` 校验）的应用内置自更新客户端，支持静默后台下载、可回滚原子文件替换与旧版备份清理。 |
 | `internal/uiapp/fonts.go` | 使用 `//go:embed` 内嵌 Google Sans (`Regular`/`Medium`/`Bold`) 与 FF14 游戏特殊字符图标字体（`FFXIV_Lodestone_SSF.ttf`，用于 HQ 与金币等游戏内字形），并在应用初始化时通过 `ui.RegisterFont` 注册。 |
@@ -80,8 +80,8 @@
 | `internal/uiapp/view_companions.go` | 宠物检索与阅读工作台（含内置页内搜索栏、种族与行为下拉筛选、范围攻击与萌宠之王特效筛选、图鉴大图预览、萌宠之王数值/特技、三段图鉴说明与召唤道具直跳）。 |
 | `internal/uiapp/view_tripletriad.go` | 九宫幻卡检索与阅读工作台（含内置页内搜索栏、星级与类型下拉筛选、EX/对局/副本/可兑换筛选、卡面大图与四向菱形数值面板、金碟币回收、说明、幻卡道具直跳、获取来源及可掉落 NPC 列表与地图定位）。 |
 | `internal/uiapp/view_actions.go` / `view_action_export.go` | 「数据 / 技能」三栏工作台与技能表导出弹窗（左侧按职能分组的可玩职业列表、中央支持 PvE 职业技能/职能技能/职业特性与 PvP 一般/极限技相关/共通/职能分组卡片网格、对战加速提示及跨职业检索、右侧完整咏唱/复唱/消耗/距离/范围指标、技能说明与关联直跳，并支持导出详细完整/均分切分长图、精简图标名称图与 Excel 工作簿）。 |
-| `internal/uiapp/audio_player.go` | 基于 `mygo/audio` 与 `audio/vorbis` 的纯 Go Ogg Vorbis 音频流播放器，支持播放/暂停/停止、拖拽进度、循环区间、曲终自动切歌回调及音量与静音控制。 |
-| `internal/uiapp/view_music.go` | 「资源 / 音乐」双栏工作台（汇集游戏 BGM 与管弦乐琴曲目、超 50 条自动折叠的使用场景与关联任务/副本/坐骑直跳、内置试听播放器、循环控制、收藏与加入播放列表浮层及 `.ogg`/`.scd` 导出，支持复用展示详情）。 |
+| `internal/uiapp/audio_player.go` | 基于 `mygo/audio`、`audio/vorbis` 与自研 `sqpack.HCAStream` 的纯 Go Ogg Vorbis / CRI HCA 双格式音频流播放器，支持播放/暂停/停止、拖拽进度、循环区间、曲终自动切歌回调及音量与静音控制。 |
+| `internal/uiapp/view_music.go` | 「资源 / 音乐」双栏工作台（汇集游戏 BGM 与管弦乐琴曲目、超 50 条自动折叠的使用场景与关联任务/副本/坐骑直跳、内置试听播放器、循环控制、收藏与加入播放列表浮层及 `.ogg`/`.wav`/`.hca`/`.scd` 导出，支持复用展示详情）。 |
 | `internal/uiapp/view_playlists.go` | 「工具 / 列表播放」双栏播放列表管理与队列播放工作台（最多 5 个自定义播放列表，支持新建、上下排序、重命名、清空/删除确认、曲目排序与移除、播放全部及列表循环/随机播放/单曲循环，并与右上角全局迷你播放器实时联动）。 |
 | `internal/uiapp/view_icons.go` | 「资源 / 图标」三栏工作台与导出弹窗（左侧每 1000 编号分组且隐藏空组、中央虚拟化图标网格自动跳过空编号、右侧高清/多语言变体属性预览与反向引用跳转，并按 SaintCoinach 规范导出单个 PNG、本地目录或 Zip 压缩包）。 |
 | `internal/uiapp/view_recent.go` | 「最近」浏览记录工作台：汇总最近打开过的物品、任务、理符、副本、坐骑、宠物、幻卡与音乐（上限 500 条），支持类型筛选、页内搜索、分页与右侧复用对应详情阅读或试听面板。 |
@@ -159,7 +159,7 @@
    - `internal/i18n` 采用 `//go:embed locales/*.json` 配合单元测试校验全量键对齐与 `{key}` 占位符一致性，并在首次未保存语言偏好时通过各平台非阻塞 API（Windows `GetUserPreferredUILanguages` 等、macOS `AppleLocale`、`LC_ALL`/`LANG`）自动推断系统语言，欢迎页与「设置」均可随时切换并持久化。
    - 切换为日语或英语且已挂载国际服客户端时，`gamedata` 会将主数据列切换为对应的 `ja` / `en` 读取并独立保存于 `backups/ja` 与 `backups/en`，同时始终保留 `NameZh` / `NameJa` / `NameEn` 三语联合检索；物品、任务、理符与成就/称号详情按 `SecondaryDataLangs` 统一展示副语言（中文→日语+英语，日语→仅英语，英语→仅日语）。
 6. **纯 Go 音乐解析、按需试听与无明文哈希的版本音频对比**：
-   - `internal/sqpack/scd.go` 直接从只读 `.scd` 容器拆解 Ogg Vorbis 加密块（v2/v3 XOR）并交由 `mygo/audio/vorbis` 零 cgo 播放，同时针对空占位或非 Ogg（如 CRI HCA）轨道平稳降级并提供 `.scd` 原始容器导出。
+   - `internal/sqpack/scd.go` 与 `hca.go` 直接从只读 `.scd` 容器拆解 Ogg Vorbis 加密块（v2/v3 XOR）与 CRI HCA 加密流（codec 0x1A），分别交由 `mygo/audio/vorbis` 与纯 Go 实现的 `HCAStream`（零 cgo、零外部解码库，支持 IMDCT 重叠缓冲预热精准 Seek 与无缝循环）流式播放，并支持导出 `.ogg`、解码无损 `.wav`、标准 `.hca` 与原始 `.scd` 容器；其余未知编码平稳降级为仅导出 `.scd`。
    - 为避免启动时全量解压近 4 GB BGM 带来的数十秒延迟，`ArchiveReader.ReadFileDigest` 直接按 SqPack `.index`/`.dat` 的连续压缩分块区间流式计算 MD5（同一版本冷启动后的二次启动直接复用已有版本快照中的 BGM 摘要），并在「版本对比」界面严格仅向玩家呈现“内容有变化”而隐藏新旧 MD5 明文，同时对不含 `bgms` 字段的历史旧版快照平滑跳过，不误报全量新增。
 7. **纯 Go 图标后台静默扫描、版本指纹缓存与 SaintCoinach 兼容导出**：
    - `internal/sqpack/icon.go` 基于 `060000.win32.index`/`.index2` 与 `.dat` 头的按偏移序读校验（识别并剔除 `fileType == fileTypeEmpty` 或体积为 0 的空占位编号，多协程合并小跨度文件头批量读取，并按游戏版本与 `.index` 元数据指纹在应用数据目录 `cache/` 持久化缓存有效图标列表），仅显示包含至少 1 个有效图标的非空 1,000 号段分组，在网格中跳过无资源编号并支持按 `maxThumbSide = 128` 区域采样缩略图缓存。

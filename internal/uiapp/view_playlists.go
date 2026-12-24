@@ -216,9 +216,10 @@ func (a *App) movePlaylistTrack(playlistID string, index, delta int) bool {
 			a.playlistPlayIdx = index
 		}
 		for i, v := range a.playlistShuffleOrder {
-			if v == index {
+			switch v {
+			case index:
 				a.playlistShuffleOrder[i] = target
-			} else if v == target {
+			case target:
 				a.playlistShuffleOrder[i] = index
 			}
 		}

@@ -73,7 +73,7 @@ func (a *App) renderLeveListPane() {
 							})
 						}
 					}
-					kitSelect("leve-assign-select", &a.leveQuery.AssignmentTypeID, typeOpts, 136, 200, true, func() {
+					kitSelect("leve-assign-select", &a.leveQuery.AssignmentTypeID, typeOpts, 136, 200, func() {
 						a.leveQuery.Page = 1
 						a.refreshLeves()
 						a.markDirty()
@@ -143,19 +143,6 @@ func (a *App) renderLeveListPane() {
 			})
 		})
 	})
-}
-
-func leveKindPillKind(kind string) pillKind {
-	switch kind {
-	case "craft":
-		return pillWarning
-	case "gathering":
-		return pillPositive
-	case "company":
-		return pillAccent
-	default:
-		return pillNeutral
-	}
 }
 
 // renderLeveListRow 绘制单条理符列表行（供「理符」页面与「收藏」理符标签页复用）。

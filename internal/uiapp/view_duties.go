@@ -77,7 +77,7 @@ func (a *App) renderDutyListPane() {
 							})
 						}
 					}
-					kitSelect("duty-type-select", &a.dutyQuery.ContentTypeID, typeOpts, 132, 220, true, func() {
+					kitSelect("duty-type-select", &a.dutyQuery.ContentTypeID, typeOpts, 132, 220, func() {
 						a.dutyQuery.Page = 1
 						a.refreshDuties()
 						a.markDirty()
@@ -110,7 +110,7 @@ func (a *App) renderDutyListPane() {
 							label: fmt.Sprintf("%s (%d)", ex.Name, ex.Count),
 						})
 					}
-					kitSelect("duty-exp-select", &a.dutyQuery.ExpansionID, expOpts, 118, 210, true, func() {
+					kitSelect("duty-exp-select", &a.dutyQuery.ExpansionID, expOpts, 118, 210, func() {
 						a.dutyQuery.Page = 1
 						a.refreshDuties()
 						a.markDirty()

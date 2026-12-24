@@ -77,7 +77,7 @@ func (a *App) renderQuestListPane() {
 							})
 						}
 					}
-					kitSelect("quest-sec-select", &a.questQuery.SectionID, secOpts, 136, 220, true, func() {
+					kitSelect("quest-sec-select", &a.questQuery.SectionID, secOpts, 136, 220, func() {
 						a.questQuery.Page = 1
 						a.refreshQuests()
 						a.markDirty()

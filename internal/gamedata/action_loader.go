@@ -41,6 +41,9 @@ var aozActionNeededFields = []string{"Action", "Rank"}
 
 var aozActionTransientNeededFields = []string{"Description", "Number"}
 
+// pvpBaseParamValueNeededFields 同时声明新版与旧版 EXDSchema 列名，以兼容历史 .xivsnap 快照。
+var pvpBaseParamValueNeededFields = []string{"ActionSpeedPercentModifier", "Unknown2"}
+
 type actionLoaderInput struct {
 	appLang             i18n.Lang
 	classJobs           *sqpack.SchemaSheet
@@ -890,7 +893,11 @@ func buildActionData(in actionLoaderInput) actionIndices {
 		pvpHaste := 0
 		if jm.pvpBaseParamID > 0 && in.pvpBaseParamValues != nil {
 			if pbRow, ok := in.pvpBaseParamValues.Rows[jm.pvpBaseParamID]; ok {
-				rate := in.pvpBaseParamValues.Int(pbRow, "Unknown2")
+				rate := in.pvpBaseParamValues.Int(pbRow, "ActionSpeedPercentModifier")
+				if rate == 0 {
+					// 兼容历史 .xivsnap 快照内封存的旧版 EXDSchema 列名
+					rate = in.pvpBaseParamValues.Int(pbRow, "Unknown2")
+				}
 				if rate > 0 && rate < 100 {
 					pvpHaste = 100 - rate
 				}

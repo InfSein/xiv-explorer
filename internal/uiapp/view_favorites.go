@@ -1327,7 +1327,7 @@ func (a *App) renderFavoritesItemsTab() {
 									})
 								}
 							})
-							kitSelect("fav-item-sort", &a.favItemSort, a.favItemSortOptions(), 126, 176, true, func() {
+							kitSelect("fav-item-sort", &a.favItemSort, a.favItemSortOptions(), 126, 176, func() {
 								a.favItemPage = 1
 								a.favItemPageStr = "1"
 								resetScroll(a.favItemScroll)

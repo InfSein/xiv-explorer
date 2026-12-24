@@ -52,7 +52,6 @@ var (
 
 	// 品牌主强调色：克制沉稳的以太靛蓝（仅用于主行动按钮、激活筛选、可点击数据项与焦点环）
 	pAether50  = oklchColor{0.962, 0.018, 254}
-	pAether100 = oklchColor{0.928, 0.034, 254}
 	pAether200 = oklchColor{0.865, 0.060, 254}
 	pAether300 = oklchColor{0.775, 0.098, 252}
 	pAether400 = oklchColor{0.680, 0.132, 252}
@@ -98,9 +97,8 @@ const (
 	lineProse float32 = 1.62
 	lineTight float32 = 1.0
 
-	strokeWidth  float32 = 1
-	hairline     float32 = 0.01 // MyGo 向上取整为 1 物理像素
-	materialTint float32 = 0.68 // 浅色 Mica 窗口材质微透明叠层
+	strokeWidth float32 = 1
+	hairline    float32 = 0.01 // MyGo 向上取整为 1 物理像素
 
 	titleBarHeight         float32 = 40
 	globalControlBarHeight float32 = 32
@@ -130,7 +128,6 @@ const (
 	emptyPlaceholder = "–"
 
 	motionFast = 120 * time.Millisecond
-	motionBase = 190 * time.Millisecond
 )
 
 type radiusScale struct {
@@ -349,11 +346,6 @@ func fontStackForLang(lang i18n.Lang) string {
 	return fontStack
 }
 
-// applyAppTheme 根据用户配置与系统深浅色状态，为当前帧注入默认中文界面主题令牌。
-func applyAppTheme(mode string) uiTokens {
-	return applyAppThemeWithLang(mode, i18n.LangZH)
-}
-
 // buildAppThemeWithLang 根据用户主题模式、系统暗色状态与界面语言构造（并缓存）配套的 MyGo 主题与色彩令牌。
 func buildAppThemeWithLang(systemDark bool, mode string, lang i18n.Lang) (*ui.Theme, uiTokens) {
 	ensureDefaultFonts()
@@ -412,14 +404,6 @@ func buildAppThemeWithLang(systemDark bool, mode string, lang i18n.Lang) (*ui.Th
 	themeMu.Unlock()
 
 	return th, t
-}
-
-// applyAppThemeWithLang 兼容辅助函数：读取当前上下文系统主题并返回对应色彩令牌。
-func applyAppThemeWithLang(mode string, lang i18n.Lang) uiTokens {
-	c := ui.Current()
-	dark := ui.Untrack(func() bool { return c.Theme().Dark })
-	_, t := buildAppThemeWithLang(dark, mode, lang)
-	return t
 }
 
 // studioColors 返回 3D 模型影棚画布与悬浮标签的明暗色彩令牌。
@@ -570,11 +554,7 @@ func formatInt(n int) string {
 	return out.String()
 }
 
-// formatStars 将配方或采集星级格式化为纯文本。
-func formatStars(stars int) string {
-	return formatStarsForLang(i18n.LangZH, stars)
-}
-
+// formatStarsForLang 将配方或采集星级格式化为纯文本。
 func formatStarsForLang(lang i18n.Lang, stars int) string {
 	if stars <= 0 {
 		return ""
@@ -1219,61 +1199,6 @@ func kitSidebarItemReactive(key any, icoLine, icoFill *ui.SVG, label string, rig
 	return b
 }
 
-// kitSidebarItem 绘制侧边栏导航行（30px 高、圆角 8px、半透明叠加选中态、线面图标切换）。
-func kitSidebarItem(key any, icoLine, icoFill *ui.SVG, label, rightMeta string, selected bool, accentDot bool) ui.Element {
-	t := themeOf()
-	b := ui.ButtonBase().Key(key).Label(label).Group().Style(
-		style.Width(style.Fill),
-		style.Height(30),
-		style.Padding(0, 10),
-		style.Radius(t.radius.lg),
-		style.Justify(style.SpaceBetween),
-		style.Align(style.Center),
-		style.Cursor(style.CursorPointer),
-		colorTransition(motionFast),
-	)
-
-	if selected {
-		b.Style(style.Background(t.tint(1.75)), style.Hover(style.Background(t.tint(2.25))))
-	} else {
-		b.Style(style.Hover(style.Background(t.tint(1))))
-	}
-
-	b.Children(func() {
-		ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Grow(1), style.Shrink(1)).Children(func() {
-			ico := icoLine
-			var icoColAttr style.Attr
-			if selected {
-				if icoFill != nil {
-					ico = icoFill
-				}
-				icoColAttr = style.TextColor(t.primary)
-			} else {
-				icoColAttr = style.Of(style.TextColor(t.muted), style.GroupHover(style.TextColor(t.foreground)))
-			}
-			if ico != nil {
-				ui.Icon(ico).Style(style.Width(iconMd), style.Height(iconMd), style.NoShrink(true), icoColAttr)
-			}
-			var textAttr style.Attr
-			if selected {
-				textAttr = style.Of(style.FontWeight(500), style.TextColor(t.foreground))
-			} else {
-				textAttr = style.Of(style.FontWeight(400), style.TextColor(t.subdued), style.GroupHover(style.TextColor(t.foreground)))
-			}
-			ui.Text(label).Style(style.FontSize(t.text.sm), textAttr, style.SingleLine(true), style.Grow(1), style.Shrink(1))
-		})
-		ui.Row().Style(style.Gap(6), style.Align(style.Center), style.NoShrink(true)).Children(func() {
-			if accentDot {
-				drawStatusDot(t.success)
-			}
-			if rightMeta != "" {
-				numText(rightMeta).Style(style.FontSize(t.text.micro), style.TextColor(t.muted), style.SingleLine(true))
-			}
-		})
-	})
-	return b
-}
-
 // kitSegmentedTabs 绘制分段切换器（柔和轨道 + 浅/深色一致抬升的激活滑块）。
 func kitSegmentedTabs(scope string, selected int, labels []string, onChange func(int)) {
 	t := themeOf()
@@ -1698,7 +1623,7 @@ type selectOption[T comparable] struct {
 }
 
 // kitSelect 绘制下拉选择框（触发器使用清晰 1px 描边，弹出面板使用浮层海拔）。
-func kitSelect[T comparable](key any, val *T, opts []selectOption[T], width, popupWidth float32, flat bool, onChange func()) {
+func kitSelect[T comparable](key any, val *T, opts []selectOption[T], width, popupWidth float32, onChange func()) {
 	t := themeOf()
 	sig := ui.NewSignal(*val)
 	sel := ui.SelectBase(sig)
@@ -1852,9 +1777,10 @@ func kitResizer(key any, size *float32, minW, maxW, gap float32, label string, f
 func kitAlert(tone surfaceTone, text string) {
 	t := themeOf()
 	ico := icoInfo
-	if tone == toneDanger || tone == toneWarning {
+	switch tone {
+	case toneDanger, toneWarning:
 		ico = icoAlertCircle
-	} else if tone == toneSuccess {
+	case toneSuccess:
 		ico = icoCheck
 	}
 	kitBlock(ui.Row().Style(style.Width(style.Fill), style.Padding(10, 12), style.Gap(8), style.Align(style.Center)), tone).Children(func() {
@@ -2026,12 +1952,6 @@ var (
 	icoRefresh = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 12a8.5 8.5 0 1 1-8.5-8.5c2.38 0 4.66.95 6.36 2.64L20.5 8.2"/><polyline points="20.5 3.5 20.5 8.2 15.8 8.2"/></svg>`))
 
 	icoMapPin = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-6.5-5.2-6.5-10.5a6.5 6.5 0 1 1 13 0C18.5 15.8 12 21 12 21Z"/><circle cx="12" cy="10.5" r="2.2"/></svg>`))
-
-	icoShield = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 6v6c0 4.5 3 7.8 7 9 4-1.2 7-4.5 7-9V6l-7-3Z"/><polyline points="9 12 11.2 14.2 15.5 9.8"/></svg>`))
-
-	icoLayers = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 3 3 8 12 13 21 8 12 3"/><polyline points="3 13 12 18 21 13"/><polyline points="3 17.5 12 22.5 21 17.5"/></svg>`))
-
-	icoLock = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 1 1 8 0v3"/></svg>`))
 
 	icoAlertCircle = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12.5"/><circle cx="12" cy="16" r="0.8" fill="currentColor"/></svg>`))
 

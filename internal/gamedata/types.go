@@ -1265,6 +1265,7 @@ type MusicAudioDetail struct {
 	LoopEndSample   int64
 	VorbisTitle     string
 	OggData         []byte
+	HCAData         []byte
 	RawSCD          []byte
 }
 

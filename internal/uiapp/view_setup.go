@@ -789,7 +789,7 @@ func (a *App) renderSettingsView() {
 					})
 
 					// 1. 语言与外观设置
-					drawSettingsSection(a.t("settings.section_appearance"), "",
+					appearanceRows := []func(){
 						func() {
 							ui.Row().Style(style.Width(style.Fill), style.Padding(14, 16), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Gap(16)).Children(func() {
 								ui.Text(a.t("lang.label")).Style(style.FontSize(t.text.sm), style.FontWeight(500), style.TextColor(t.foreground), style.Grow(1), style.Shrink(1))
@@ -806,7 +806,13 @@ func (a *App) renderSettingsView() {
 								})
 							})
 						},
-					)
+					}
+					if a.showWindowMaterialSetting() {
+						appearanceRows = append(appearanceRows, func() {
+							a.renderWindowMaterialRow()
+						})
+					}
+					drawSettingsSection(a.t("settings.section_appearance"), "", appearanceRows...)
 
 					// 2. 数据来源路径配置
 					pathDirty := normalizeUserPathInput(a.draftCNPath) != strings.TrimSpace(a.cfg.CNPath) ||
@@ -879,7 +885,22 @@ func (a *App) renderSettingsView() {
 					// 4. AI 服务配置
 					a.renderAISettingsSection()
 
-					// 5. 运行状态与本地目录
+					// 5. 应用更新
+					drawSettingsSection(a.t("settings.section_updates"), "",
+						func() {
+							ui.Row().Style(style.Width(style.Fill), style.Padding(14, 16), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Gap(16)).Children(func() {
+								ui.Column().Style(style.Gap(2), style.Grow(1), style.Shrink(1)).Children(func() {
+									ui.Text(a.t("settings.auto_update_title")).Style(style.FontSize(t.text.sm), style.FontWeight(500), style.TextColor(t.foreground))
+									ui.Text(a.t("settings.auto_update_desc")).Style(style.FontSize(t.text.xs), style.TextColor(t.muted))
+								})
+								kitSwitch("settings-auto-update", &a.autoUpdate, a.t("settings.auto_update_title"), func() {
+									a.SetAutoUpdate(a.autoUpdate)
+								})
+							})
+						},
+					)
+
+					// 6. 运行状态与本地目录
 					cnState := a.t("settings.state_unconfigured")
 					if a.status != nil && a.status.HasCN {
 						cnState = a.tf("settings.state_loaded", "version", a.status.CNVersion)
@@ -993,6 +1014,87 @@ func (a *App) renderThemeTile(mode, label string) {
 	})
 	btn.OnClick(func() {
 		a.SetThemeMode(mode)
+	})
+}
+
+// renderWindowMaterialRow 绘制仅限 Windows 平台的「窗口材质」设置行。
+func (a *App) renderWindowMaterialRow() {
+	t := themeOf()
+	supported := a.winBackdropSupported
+	desc := a.t("settings.window_material_desc")
+	if !supported {
+		desc = a.t("settings.window_material_unsupported")
+	}
+	ui.Row().Style(style.Width(style.Fill), style.Padding(14, 16), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Gap(16)).Children(func() {
+		ui.Column().Style(style.Gap(2), style.Grow(1), style.Shrink(1)).Children(func() {
+			ui.Text(a.t("settings.window_material_title")).Style(style.FontSize(t.text.sm), style.FontWeight(500), style.TextColor(t.foreground))
+			ui.Text(desc).Style(style.FontSize(t.text.xs), style.TextColor(t.muted))
+		})
+		a.renderWindowMaterialSegmentedBar(supported)
+	})
+}
+
+// renderWindowMaterialSegmentedBar 绘制 Windows 窗口材质四段切换器（纯色 / Mica / Mica Alt / 亚克力）。
+func (a *App) renderWindowMaterialSegmentedBar(supported bool) {
+	t := themeOf()
+	cur := config.WindowMaterialNone
+	if supported {
+		cur = a.WindowMaterial()
+	}
+	options := []struct {
+		value string
+		label string
+		tip   string
+	}{
+		{config.WindowMaterialNone, a.t("settings.window_material_none"), a.t("settings.window_material_none_tip")},
+		{config.WindowMaterialMica, a.t("settings.window_material_mica"), a.t("settings.window_material_mica_tip")},
+		{config.WindowMaterialTabbed, a.t("settings.window_material_tabbed"), a.t("settings.window_material_tabbed_tip")},
+		{config.WindowMaterialAcrylic, a.t("settings.window_material_acrylic"), a.t("settings.window_material_acrylic_tip")},
+	}
+	ui.Row().Key("settings-window-material-track").Style(
+		style.Padding(3), style.Gap(3), style.Radius(t.radius.md),
+		style.Background(t.segTrack), style.Align(style.Center), style.NoShrink(true),
+	).Children(func() {
+		for _, opt := range options {
+			active := cur == opt.value
+			btn := ui.ButtonBase().Key("settings-window-material-"+opt.value).Label(opt.label).Tooltip(opt.tip).Disabled(!supported).Style(
+				style.Height(28), style.Padding(0, 10, 0, 10), style.Radius(t.radius.sm),
+				style.Justify(style.Center), style.Align(style.Center),
+				colorTransition(motionFast),
+			)
+			if supported {
+				btn.Style(style.Cursor(style.CursorPointer))
+			}
+			if active {
+				btn.Style(style.Background(t.segActive), style.BorderWidth(hairline), style.BorderColor(t.border))
+			} else if supported {
+				btn.Group().Style(style.Hover(style.Background(t.tint(0.75))))
+			}
+			btn.Children(func() {
+				fg := t.muted
+				fw := 500
+				switch {
+				case !supported:
+					fg = t.idle
+					if active {
+						fg = t.muted
+					}
+				case active:
+					fg = t.foreground
+					fw = 600
+				}
+				tx := ui.Text(opt.label).Style(style.FontSize(t.text.xs), style.FontWeight(style.Weight(fw)), style.TextColor(fg), style.SingleLine(true))
+				if supported && !active {
+					tx.Style(style.GroupHover(style.TextColor(t.subdued)))
+				}
+			})
+			val := opt.value
+			btn.OnClick(func() {
+				if supported && !active {
+					a.SetWindowMaterial(val)
+				}
+			})
+		}
 	})
 }
 

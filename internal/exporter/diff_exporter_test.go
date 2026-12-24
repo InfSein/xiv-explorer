@@ -3,6 +3,7 @@ package exporter
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/binary"
 	"encoding/csv"
 	"encoding/json"
 	"encoding/xml"
@@ -880,5 +881,138 @@ func TestDiffExportNGABBCodeLayoutAndCompliance(t *testing.T) {
 	assertValidNGABBCodeRules(t, manyOut)
 	if !strings.Contains(manyOut, "[collapse=成就（共 35 条）]") {
 		t.Fatalf("超过 30 条时应自动折叠表格:\n%s", manyOut)
+	}
+}
+
+func buildTestHCASCDForDiffExport() []byte {
+	var hdr bytes.Buffer
+	hdr.Write([]byte{'H', 'C', 'A', 0x00})
+	_ = binary.Write(&hdr, binary.BigEndian, uint16(0x0200))
+	_ = binary.Write(&hdr, binary.BigEndian, uint16(0))
+	hdr.Write([]byte{'f', 'm', 't', 0x00})
+	hdr.WriteByte(2)
+	hdr.Write([]byte{0x00, 0xBB, 0x80}) // 48000 Hz
+	_ = binary.Write(&hdr, binary.BigEndian, uint32(2))
+	_ = binary.Write(&hdr, binary.BigEndian, uint16(128))
+	_ = binary.Write(&hdr, binary.BigEndian, uint16(256))
+	hdr.Write([]byte{'c', 'o', 'm', 'p'})
+	_ = binary.Write(&hdr, binary.BigEndian, uint16(0x100))
+	hdr.Write([]byte{1, 15, 1, 0, 128, 64, 0, 0, 0, 0})
+	hdr.Write([]byte{'c', 'i', 'p', 'h'})
+	_ = binary.Write(&hdr, binary.BigEndian, uint16(0))
+	_ = binary.Write(&hdr, binary.BigEndian, uint16(0))
+
+	crc16 := func(data []byte) uint16 {
+		var sum uint16
+		for _, b := range data {
+			sum ^= uint16(b) << 8
+			for i := 0; i < 8; i++ {
+				if sum&0x8000 != 0 {
+					sum = (sum << 1) ^ 0x8005
+				} else {
+					sum <<= 1
+				}
+			}
+		}
+		return sum
+	}
+	hdrBytes := hdr.Bytes()
+	binary.BigEndian.PutUint16(hdrBytes[6:8], uint16(len(hdrBytes)))
+	binary.BigEndian.PutUint16(hdrBytes[len(hdrBytes)-2:], crc16(hdrBytes[:len(hdrBytes)-2]))
+
+	streamData := make([]byte, 2*0x100)
+	for f := 0; f < 2; f++ {
+		frame := streamData[f*0x100 : (f+1)*0x100]
+		frame[0], frame[1] = 0xFF, 0xFF
+		binary.BigEndian.PutUint16(frame[0x100-2:], crc16(frame[:0x100-2]))
+	}
+
+	const (
+		tablesOff   = 0x30
+		audioTblOff = 0x60
+		entryOff    = 0x80
+		extraHdrLen = 0x18
+	)
+	xorTbl := [256]byte{
+		0x3A, 0x32, 0x32, 0x32, 0x03, 0x7E, 0x12, 0xF7, 0xB2, 0xE2, 0xA2, 0x67, 0x32, 0x32, 0x22, 0x32,
+		0x32, 0x52, 0x16, 0x1B, 0x3C, 0xA1, 0x54, 0x7B, 0x1B, 0x97, 0xA6, 0x93, 0x1A, 0x4B, 0xAA, 0xA6,
+		0x7A, 0x7B, 0x1B, 0x97, 0xA6, 0xF7, 0x02, 0xBB, 0xAA, 0xA6, 0xBB, 0xF7, 0x2A, 0x51, 0xBE, 0x03,
+		0xF4, 0x2A, 0x51, 0xBE, 0x03, 0xF4, 0x2A, 0x51, 0xBE, 0x12, 0x06, 0x56, 0x27, 0x32, 0x32, 0x36,
+		0x32, 0xB2, 0x1A, 0x3B, 0xBC, 0x91, 0xD4, 0x7B, 0x58, 0xFC, 0x0B, 0x55, 0x2A, 0x15, 0xBC, 0x40,
+		0x92, 0x0B, 0x5B, 0x7C, 0x0A, 0x95, 0x12, 0x35, 0xB8, 0x63, 0xD2, 0x0B, 0x3B, 0xF0, 0xC7, 0x14,
+		0x51, 0x5C, 0x94, 0x86, 0x94, 0x59, 0x5C, 0xFC, 0x1B, 0x17, 0x3A, 0x3F, 0x6B, 0x37, 0x32, 0x32,
+		0x30, 0x32, 0x72, 0x7A, 0x13, 0xB7, 0x26, 0x60, 0x7A, 0x13, 0xB7, 0x26, 0x50, 0xBA, 0x13, 0xB4,
+		0x2A, 0x50, 0xBA, 0x13, 0xB5, 0x2E, 0x40, 0xFA, 0x13, 0x95, 0xAE, 0x40, 0x38, 0x18, 0x9A, 0x92,
+		0xB0, 0x38, 0x00, 0xFA, 0x12, 0xB1, 0x7E, 0x00, 0xDB, 0x96, 0xA1, 0x7C, 0x08, 0xDB, 0x9A, 0x91,
+		0xBC, 0x08, 0xD8, 0x1A, 0x86, 0xE2, 0x70, 0x39, 0x1F, 0x86, 0xE0, 0x78, 0x7E, 0x03, 0xE7, 0x64,
+		0x51, 0x9C, 0x8F, 0x34, 0x6F, 0x4E, 0x41, 0xFC, 0x0B, 0xD5, 0xAE, 0x41, 0xFC, 0x0B, 0xD5, 0xAE,
+		0x41, 0xFC, 0x3B, 0x70, 0x71, 0x64, 0x33, 0x32, 0x12, 0x32, 0x32, 0x36, 0x70, 0x34, 0x2B, 0x56,
+		0x22, 0x70, 0x3A, 0x13, 0xB7, 0x26, 0x60, 0xBA, 0x1B, 0x94, 0xAA, 0x40, 0x38, 0x00, 0xFA, 0xB2,
+		0xE2, 0xA2, 0x67, 0x32, 0x32, 0x12, 0x32, 0xB2, 0x32, 0x32, 0x32, 0x32, 0x75, 0xA3, 0x26, 0x7B,
+		0x83, 0x26, 0xF9, 0x83, 0x2E, 0xFF, 0xE3, 0x16, 0x7D, 0xC0, 0x1E, 0x63, 0x21, 0x07, 0xE3, 0x01,
+	}
+	streamSize := uint32(len(streamData))
+	subInfoSize := uint32(extraHdrLen + len(hdrBytes))
+	totalSize := entryOff + 0x20 + int(subInfoSize) + len(streamData)
+	buf := make([]byte, totalSize)
+	copy(buf[0:8], "SEDBSSCF")
+	binary.LittleEndian.PutUint32(buf[0x08:0x0c], 3)
+	binary.LittleEndian.PutUint16(buf[0x0e:0x10], tablesOff)
+	binary.LittleEndian.PutUint32(buf[0x10:0x14], uint32(totalSize))
+	binary.LittleEndian.PutUint16(buf[tablesOff+0x04:tablesOff+0x06], 1)
+	binary.LittleEndian.PutUint32(buf[tablesOff+0x0c:tablesOff+0x10], audioTblOff)
+	binary.LittleEndian.PutUint32(buf[audioTblOff:audioTblOff+4], entryOff)
+	binary.LittleEndian.PutUint32(buf[entryOff+0x00:entryOff+0x04], streamSize)
+	binary.LittleEndian.PutUint32(buf[entryOff+0x04:entryOff+0x08], 2)
+	binary.LittleEndian.PutUint32(buf[entryOff+0x08:entryOff+0x0c], 48000)
+	binary.LittleEndian.PutUint32(buf[entryOff+0x0c:entryOff+0x10], 26) // ScdFormatHCA
+	binary.LittleEndian.PutUint32(buf[entryOff+0x18:entryOff+0x1c], subInfoSize)
+
+	subInfoPos := entryOff + 0x20
+	buf[subInfoPos+0x00] = 2
+	buf[subInfoPos+0x01] = extraHdrLen
+	binary.LittleEndian.PutUint16(buf[subInfoPos+0x02:subInfoPos+0x04], uint16(len(hdrBytes)))
+	copy(buf[subInfoPos+extraHdrLen:], hdrBytes)
+
+	keyXor := byte(streamSize & 0x7F)
+	keyStart := byte((streamSize & 0x3F) + uint32(len(hdrBytes)))
+	enc := buf[subInfoPos+int(subInfoSize):]
+	for i := range streamData {
+		enc[i] = streamData[i] ^ xorTbl[(int(keyStart)+i)&0xFF] ^ keyXor
+	}
+	return buf
+}
+
+func TestDiffExportHCAAudioToWAV(t *testing.T) {
+	gameSvc, backupSvc, _, _ := buildTestDiffFixture(t)
+	diffExp := NewDiffService(gameSvc, backupSvc)
+	hcaSCD := buildTestHCASCDForDiffExport()
+	diffExp.audioResolver = func(filePath, region string) ([]byte, error) {
+		return hcaSCD, nil
+	}
+
+	audDir := filepath.Join(t.TempDir(), "hca-bgm-out")
+	if err := diffExp.StartExport(DiffExportOptions{
+		Query: backup.VersionDiffQuery{
+			Region:     snapshot.RegionCN,
+			From:       "7.55",
+			To:         backup.LiveVersionID,
+			Filter:     "added",
+			EntityType: "bgm",
+		},
+		Kind:        DiffExportAudio,
+		Lang:        i18n.LangZH,
+		AudioFormat: DiffAudioOGG,
+		OutputPath:  audDir,
+	}, nil); err != nil {
+		t.Fatalf("启动 HCA 音乐导出失败: %v", err)
+	}
+	prog := waitForDiffExportDone(t, diffExp)
+	if !prog.IsCompleted || prog.SuccessCount != 1 {
+		t.Fatalf("HCA 音乐导出异常: %+v", prog)
+	}
+	got, err := os.ReadFile(filepath.Join(audDir, "205_星海回响_序章.wav"))
+	if err != nil || len(got) < 44 || string(got[0:4]) != "RIFF" || string(got[8:12]) != "WAVE" {
+		t.Fatalf("CRI HCA 曲目应自动解码导出为有效 .wav: len=%d err=%v", len(got), err)
 	}
 }
